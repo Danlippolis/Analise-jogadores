@@ -83,6 +83,7 @@ def test_manual_profile_overrides_group(conn):
     pid = count(conn, "SELECT internal_id FROM core.external_id WHERE entity = 'player' AND external_id = '50003'")
     with conn.transaction():
         conn.execute("INSERT INTO core.player_role (player_id, season, profile) VALUES (%s, %s, 'dm')", (pid, SEASON))
+    db.refresh_mart(conn)
     assert count(conn, "SELECT position_group FROM mart.player_group WHERE player_id = %s", pid) == "dm"
 
 
@@ -168,3 +169,16 @@ def test_two_leagues_skills_adjusted_by_level(conn, tmp_path):
     p = next(x for x in data["players"] if x["sk"])
     assert all(len(v) == 2 for v in p["sk"].values()) and all(len(v) == 3 for v in p["m"].values())
     assert info["competitions"] == 2
+
+
+def test_mart_is_materialized_and_fast(conn):
+    import time
+    TA = [(1000 + i, f"A{i}") for i in range(20)]
+    ingest_players(conn, FakeApi(players_items(n_players=1100, league=71, teams=TA), league=71, teams=TA), 71, SEASON)
+    kinds = dict(conn.execute("""SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                 WHERE n.nspname = 'mart' AND c.relname IN ('player_season', 'player_skill', 'player_card')""").fetchall())
+    assert kinds == {"player_season": "m", "player_skill": "m", "player_card": "v"}
+    t = time.monotonic()
+    conn.execute("SELECT count(*) FROM mart.player_card").fetchone()
+    conn.execute("SELECT count(*) FROM mart.player_skill").fetchone()
+    assert time.monotonic() - t < 2

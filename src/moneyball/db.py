@@ -50,6 +50,17 @@ def migrate(conn: psycopg.Connection, folder: Path | None = None) -> list[str]:
     return applied
 
 
+def refresh_mart(conn: psycopg.Connection) -> float:
+    """Recalcula as views materializadas do mart. Devolve os segundos gastos."""
+    import time
+    t = time.monotonic()
+    with conn.transaction():
+        conn.execute("SELECT mart.refresh()")
+    took = time.monotonic() - t
+    log.info("mart recalculado em %.1f s", took)
+    return took
+
+
 # ---------- controle de carga ----------
 
 def start_run(conn: psycopg.Connection, job: str, params: dict) -> int:

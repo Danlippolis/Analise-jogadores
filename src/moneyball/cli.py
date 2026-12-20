@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> None:
     rep.add_argument("--group", default="MID")
     rep.add_argument("--metric", default="rating")
 
+    sub.add_parser("refresh", help="recalcula o mart (depois de mudar pesos, nível de liga ou perfis à mão)")
+
     exp = sub.add_parser("export", help="gera o JSON da página a partir do mart")
     exp.add_argument("--out", type=Path, default=Path("site/data.json"))
 
@@ -79,7 +81,11 @@ def main(argv: list[str] | None = None) -> None:
                         break
             if any(r["status"] != "ok" for r in results) or len(results) < len(leagues):
                 sys.exit(2)
+        elif a.cmd == "refresh":
+            db.migrate(conn)
+            print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
         elif a.cmd in ("export", "serve"):
+            db.migrate(conn)
             out = a.out if a.cmd == "export" else Path("site/data.json")
             print(json.dumps(export.write(conn, out)))
         elif a.cmd == "report":

@@ -17,7 +17,10 @@ def _plain(v):
     return v
 
 
-def build(conn: psycopg.Connection) -> dict:
+def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
+    if refresh:  # pega mudanças manuais (pesos, nível de liga, perfis) feitas depois da última carga
+        from . import db
+        db.refresh_mart(conn)
     comps = conn.execute("""SELECT DISTINCT pc.competition_id, pc.competition, pc.season, cl.strength, cl.rating, cl.note,
                                    x.external_id
                             FROM mart.player_card pc

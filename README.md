@@ -89,6 +89,8 @@ erDiagram
 
 ### Decisões
 
+- **Mart materializado.** As etapas do `mart` (temporada, grupo, métricas, percentis, ajustado, score e skills) são views materializadas com índice, recalculadas por `mart.refresh()` ao fim de cada carga e antes de cada exportação. Depois de mudar pesos, nível de liga, perfis manuais ou `etl.setting` à mão, rode `python -m moneyball refresh` (ou `SELECT mart.refresh();`).
+
 - **Id interno + mapa por fonte.** O id da API-Football não vira chave: quando entrarem salários (Capology) e valores (Transfermarkt), cada fonte só ganha linhas em `core.external_id`.
 - **Upsert idempotente.** Rodar a mesma carga de novo não duplica nada. Cada página é uma transação: se uma falha, as anteriores ficam.
 - **Campos nulos não apagam dados.** Na atualização de jogador/time, `COALESCE(novo, atual)`.

@@ -83,12 +83,14 @@ def ingest_players(conn: psycopg.Connection, api: ApiFootball, league_ext: int, 
             teams_done.append(team_ext)
             log.info("time %s/%s (id %s): %s linhas", n, len(team_ids), team_ext, rows - team_rows_before)
         db.finish_run(conn, run_id, "ok", api.requests_used, rows)
+        db.refresh_mart(conn)
         return {"run_id": run_id, "status": "ok", "teams": len(teams_done), "pages": pages, "rows": rows,
                 "requests": api.requests_used}
     except QuotaExhausted as e:
         # o que já entrou fica (cada página é uma transação); rode de novo amanhã para completar
         db.finish_run(conn, run_id, "failed", api.requests_used, rows, f"cota: {e}")
         log.error("parou por cota depois de %s times: %s", len(teams_done), e)
+        db.refresh_mart(conn)
         return {"run_id": run_id, "status": "partial", "teams": len(teams_done), "pages": pages, "rows": rows,
                 "requests": api.requests_used}
     except Exception as e:
