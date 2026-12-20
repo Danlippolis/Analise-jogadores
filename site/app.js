@@ -336,7 +336,9 @@
   }
 
   function profileRows(id) {
-    return D.players.filter(function (p) { return p.id === id; }).sort(function (a, b) { return b.season - a.season || b.mins - a.mins; });
+    var rows = D.players.filter(function (p) { return p.id === id; }).sort(function (a, b) { return b.season - a.season || b.mins - a.mins; });
+    var played = rows.filter(function (p) { return p.mins > 0; });
+    return played.length ? played : rows; // linhas de 0 minuto (só inscrito) não viram botão
   }
 
   function skillList(p) {
