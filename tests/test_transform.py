@@ -10,8 +10,8 @@ def test_payload_hash_ignores_key_order():
 def test_league_rows():
     comp, seasons = league_rows(leagues_body()["response"][0])
     assert comp == {"external_id": "71", "name": "Serie A", "country": "Brazil", "kind": "League", "logo_url": "x.png"}
-    assert [s["season"] for s in seasons] == [2025, 2026]
-    assert seasons[1]["is_current"] is True
+    assert [s["season"] for s in seasons] == [2025, 2024, 2026]
+    assert seasons[2]["is_current"] is True
 
 
 def test_player_rows_keeps_only_requested_competition():
