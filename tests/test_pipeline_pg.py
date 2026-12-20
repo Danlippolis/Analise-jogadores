@@ -252,3 +252,10 @@ def test_roles_from_lineups_stats_and_manual(conn, tmp_path):
     data = json.loads((tmp_path / "data.json").read_text())
     p = next(x for x in data["players"] if x["id"] == _pid(conn, 50021))
     assert p["group"] == "w" and p["groupSrc"] == "lineup" and p["roles"]["w"] >= 5 and p["roleShare"] > 0.5
+
+
+def test_role_tie_broken_by_stats():
+    from moneyball.roles import nearest, pick
+    assert pick({"am": 7, "dm": 7}) == ("dm", 0.5)          # sem estatística: ordem fixa
+    cents = {"dm": [2.0, -1.0], "am": [-1.0, 2.0]}
+    assert nearest([-0.5, 1.5], cents, ("dm", "am")) == "am"

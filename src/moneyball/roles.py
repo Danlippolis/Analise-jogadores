@@ -91,6 +91,16 @@ def classify(conn: psycopg.Connection, season: int) -> dict:
             groups.setdefault(info["profile"], []).append(z(st[2]))
     centroids = {r: [sum(col) / len(vs) for col in zip(*vs)] for r, vs in groups.items() if len(vs) >= MIN_CENTROID}
 
+    # empate na escalação (ex.: 7 jogos de volante e 7 de meia ofensivo): decide o perfil estatístico
+    for pid, info in out.items():
+        c, st = Counter(info["detail"]), stats.get(pid)
+        top = max(c.values())
+        tied = tuple(r for r in PROFILES if c.get(r) == top)
+        if len(tied) > 1 and st:
+            role = nearest(z(st[2]), centroids, tied)
+            if role:
+                info["profile"] = role
+
     for pid, (pos, minutes, vec) in stats.items():
         if pid in out or minutes < min_minutes:
             continue
