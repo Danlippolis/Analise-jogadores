@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import random
 
+from moneyball.api_football import PlanLimit
+
 LEAGUE, SEASON = 71, 2026
 TEAMS = [(1001, "Time A"), (1002, "Time B"), (1003, "Time C")]
 POSITIONS = ["Goalkeeper", "Defender", "Defender", "Midfielder", "Midfielder", "Attacker"]
@@ -41,7 +43,7 @@ def _stat(team: tuple[int, str], pos: str, minutes: int, rnd: random.Random, lea
     }
 
 
-def players_pages(n_players: int = 45, per_page: int = 20, seed: int = 7) -> list[dict]:
+def players_items(n_players: int = 45, seed: int = 7) -> list[dict]:
     rnd = random.Random(seed)
     items = []
     for i in range(n_players):
@@ -57,30 +59,59 @@ def players_pages(n_players: int = 45, per_page: int = 20, seed: int = 7) -> lis
                                  "nationality": "Brazil", "height": "181 cm", "weight": "77 kg",
                                  "injured": False, "photo": "p.png"},
                       "statistics": stats})
-    chunks = [items[i:i + per_page] for i in range(0, len(items), per_page)]
+    return items
+
+
+def players_pages(n_players: int = 45, per_page: int = 20, seed: int = 7) -> list[dict]:
+    """Páginas da liga inteira (formato de /players?league=&season=)."""
+    return _paginate(players_items(n_players, seed), per_page)
+
+
+def _paginate(items: list[dict], per_page: int = 20) -> list[dict]:
+    chunks = [items[i:i + per_page] for i in range(0, len(items), per_page)] or [[]]
     return [{"get": "players", "errors": [], "results": len(c), "paging": {"current": k + 1, "total": len(chunks)},
              "response": c} for k, c in enumerate(chunks)]
 
 
-class FakeApi:
-    """Mesma interface de ApiFootball (get/pages/requests_used), lendo as respostas acima."""
+def teams_body() -> dict:
+    return {"get": "teams", "errors": [], "results": len(TEAMS), "paging": {"current": 1, "total": 1},
+            "response": [{"team": {"id": t, "name": n, "country": "Brazil", "logo": "t.png"}, "venue": {}} for t, n in TEAMS]}
 
-    def __init__(self, pages: list[dict] | None = None) -> None:
-        self._pages = pages if pages is not None else players_pages()
+
+class FakeApi:
+    """Mesma interface de ApiFootball (get/pages/requests_used). Responde /players por time, como a API,
+    e pode imitar o limite de páginas do plano grátis (page_cap)."""
+
+    def __init__(self, items: list[dict] | None = None, per_page: int = 20, page_cap: int | None = None) -> None:
+        self.items = items if items is not None else players_items()
+        self.per_page, self.page_cap = per_page, page_cap
         self.requests_used = 0
 
     def get(self, endpoint: str, **params) -> dict:
         self.requests_used += 1
         if endpoint == "leagues":
             return leagues_body()
+        if endpoint == "teams":
+            return teams_body()
         if endpoint == "players":
-            return self._pages[params.get("page", 1) - 1]
+            page = params.get("page", 1)
+            if self.page_cap and page > self.page_cap:
+                raise PlanLimit(f"plan: Free plans are limited to a maximum value of {self.page_cap} for the Page parameter")
+            team = params.get("team")
+            items = [it for it in self.items
+                     if team is None or any(str(st["team"]["id"]) == str(team) for st in it["statistics"])]
+            return _paginate(items, self.per_page)[page - 1]
         raise KeyError(endpoint)
 
     def pages(self, endpoint: str, **params):
         page = 1
         while True:
-            body = self.get(endpoint, **params, page=page)
+            try:
+                body = self.get(endpoint, **params, page=page)
+            except PlanLimit:
+                if page > 1:
+                    return
+                raise
             yield page, body
             if page >= body["paging"]["total"]:
                 return

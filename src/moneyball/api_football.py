@@ -17,7 +17,11 @@ class ApiError(RuntimeError):
 
 
 class QuotaExhausted(ApiError):
-    pass
+    """Acabou a cota do dia (ou o teto desta execução)."""
+
+
+class PlanLimit(ApiError):
+    """O plano não permite o pedido (temporada fora do plano, página além do limite etc.)."""
 
 
 @dataclass
@@ -70,20 +74,32 @@ class ApiFootball:
             if errors:
                 msg = "; ".join(f"{k}: {v}" for k, v in errors.items()) if isinstance(errors, dict) else str(errors)
                 keys = set(errors) if isinstance(errors, dict) else set()
-                if keys & {"requests", "rateLimit"} or "limit" in msg.lower():
-                    raise QuotaExhausted(msg)
                 if "plan" in keys:
-                    msg += " | o plano grátis da API-Football só cobre temporadas passadas: rode com --season " \
-                           "(ou a variável SEASON do repositório) ou assine um plano pago"
+                    if "season" in msg.lower():
+                        msg += " | o plano grátis da API-Football só cobre temporadas passadas: rode com --season " \
+                               "(ou a variável SEASON do repositório) ou assine um plano pago"
+                    raise PlanLimit(msg)
+                if keys & {"requests", "rateLimit"}:
+                    raise QuotaExhausted(msg)
                 raise ApiError(msg)
             return body
         raise ApiError(f"{endpoint} {params}: falhou depois de 3 tentativas")
 
     def pages(self, endpoint: str, **params: Any) -> Iterator[tuple[int, dict]]:
-        """Percorre todas as páginas (o /players devolve 20 por página)."""
+        """Percorre todas as páginas (o /players devolve 20 por página).
+
+        Se o plano limitar o número de páginas (o grátis só aceita até a 3), para ali e avisa no log.
+        """
         page = 1
         while True:
-            body = self.get(endpoint, **params, page=page)
+            try:
+                body = self.get(endpoint, **params, page=page)
+            except PlanLimit as e:
+                if page > 1 and "page" in str(e).lower():
+                    log.warning("%s %s: o plano só deixa ler até a página %s; o resto ficou de fora (%s)",
+                                endpoint, params, page - 1, e)
+                    return
+                raise
             yield page, body
             total = (body.get("paging") or {}).get("total") or 1
             if page >= total:

@@ -7,7 +7,7 @@ import psycopg
 
 from . import db
 from .api_football import ApiFootball, QuotaExhausted
-from .transform import SOURCE, league_rows, merge_team_stats, payload_hash, player_rows
+from .transform import SOURCE, league_rows, merge_team_stats, payload_hash, player_rows, team_rows
 
 log = logging.getLogger(__name__)
 
@@ -47,30 +47,54 @@ def load_players_page(conn: psycopg.Connection, body: dict, *, run_id: int, para
         return db.upsert_player_stats(conn, rows)
 
 
+def load_teams(conn: psycopg.Connection, body: dict, run_id: int, params: dict, team_cache: dict[str, int]) -> list[str]:
+    """Grava a resposta de /teams. Devolve os ids externos dos times, na ordem da API."""
+    with conn.transaction():
+        db.save_raw(conn, source=SOURCE, endpoint="teams", params=params, page=None,
+                    payload=body, payload_hash=payload_hash(body), run_id=run_id)
+        ext_ids = []
+        for item in body.get("response") or []:
+            t = team_rows(item)
+            team_cache[t["external_id"]] = db.upsert_entity(conn, SOURCE, "team", t)
+            ext_ids.append(t["external_id"])
+    return ext_ids
+
+
 def ingest_players(conn: psycopg.Connection, api: ApiFootball, league_ext: int, season: int) -> dict:
-    """Carga completa de uma liga e temporada: 1 chamada em /leagues + todas as páginas de /players."""
+    """Carga completa de uma liga e temporada, time por time.
+
+    1 chamada em /leagues, 1 em /teams e as páginas de /players de cada time (~2 por time). Ir por time
+    cabe no plano grátis, que só aceita até a página 3 por consulta: a liga inteira tem ~60 páginas.
+    """
     params = {"league": league_ext, "season": season}
     run_id = db.start_run(conn, "api_football.players", params)
     rows = pages = 0
+    teams_done: list[str] = []
     try:
         comp_id, seasons = load_league(conn, api.get("leagues", id=league_ext), run_id, {"id": league_ext})
         if season not in seasons:
             raise ValueError(f"temporada {season} não existe para a liga {league_ext} (há: {sorted(seasons)[-5:]})")
         team_cache: dict[str, int] = {}
-        for page, body in api.pages("players", **params):
-            n = load_players_page(conn, body, run_id=run_id, params={**params, "page": page}, page=page,
-                                  league_ext=league_ext, season=season, competition_id=comp_id, team_cache=team_cache)
-            rows += n
-            pages = page
-            total = (body.get("paging") or {}).get("total")
-            log.info("página %s/%s: %s linhas", page, total, n)
+        team_ids = load_teams(conn, api.get("teams", **params), run_id, params, team_cache)
+        log.info("%s times", len(team_ids))
+        for n, team_ext in enumerate(team_ids, 1):
+            team_rows_before = rows
+            for page, body in api.pages("players", team=team_ext, **params):
+                rows += load_players_page(conn, body, run_id=run_id, params={**params, "team": team_ext, "page": page},
+                                          page=page, league_ext=league_ext, season=season, competition_id=comp_id,
+                                          team_cache=team_cache)
+                pages += 1
+            teams_done.append(team_ext)
+            log.info("time %s/%s (id %s): %s linhas", n, len(team_ids), team_ext, rows - team_rows_before)
         db.finish_run(conn, run_id, "ok", api.requests_used, rows)
-        return {"run_id": run_id, "status": "ok", "pages": pages, "rows": rows, "requests": api.requests_used}
+        return {"run_id": run_id, "status": "ok", "teams": len(teams_done), "pages": pages, "rows": rows,
+                "requests": api.requests_used}
     except QuotaExhausted as e:
         # o que já entrou fica (cada página é uma transação); rode de novo amanhã para completar
         db.finish_run(conn, run_id, "failed", api.requests_used, rows, f"cota: {e}")
-        log.error("parou por cota depois de %s páginas: %s", pages, e)
-        return {"run_id": run_id, "status": "partial", "pages": pages, "rows": rows, "requests": api.requests_used}
+        log.error("parou por cota depois de %s times: %s", len(teams_done), e)
+        return {"run_id": run_id, "status": "partial", "teams": len(teams_done), "pages": pages, "rows": rows,
+                "requests": api.requests_used}
     except Exception as e:
         db.finish_run(conn, run_id, "failed", api.requests_used, rows, repr(e)[:2000])
         raise

@@ -84,6 +84,12 @@ def league_rows(item: dict) -> tuple[dict, list[dict]]:
     return comp, seasons
 
 
+def team_rows(item: dict) -> dict:
+    """Um item de /teams -> time."""
+    t = item.get("team", {})
+    return {"external_id": str(t["id"]), "name": t.get("name"), "country": t.get("country"), "logo_url": t.get("logo")}
+
+
 def player_rows(item: dict, league_id: int, season: int) -> tuple[dict, list[dict], list[dict]]:
     """Um item de /players -> (jogador, times, estatísticas por time).
 

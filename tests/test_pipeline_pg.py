@@ -7,7 +7,7 @@ import pytest
 from moneyball import db
 from moneyball.pipeline import ingest_players
 
-from fake_api import FakeApi, LEAGUE, SEASON, players_pages
+from fake_api import FakeApi, LEAGUE, SEASON, players_items
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="defina TEST_DATABASE_URL para rodar")
@@ -32,11 +32,12 @@ def test_migrate_is_idempotent(conn):
 
 def test_ingest_loads_everything(conn):
     res = ingest_players(conn, FakeApi(), LEAGUE, SEASON)
-    assert res["status"] == "ok" and res["pages"] == 3
+    assert res["status"] == "ok" and res["teams"] == 3 and res["pages"] == 3
     assert count(conn, "SELECT count(*) FROM core.player") == 45
     assert count(conn, "SELECT count(*) FROM core.team") == 3
     assert count(conn, "SELECT count(*) FROM core.player_season_stats") == 46  # um jogador em 2 times
-    assert count(conn, "SELECT count(*) FROM raw.api_response") == 4           # 1 liga + 3 páginas
+    assert count(conn, "SELECT count(*) FROM raw.api_response") == 5           # liga + times + 1 página por time
+    assert count(conn, "SELECT count(*) FROM core.team WHERE country = 'Brazil'") == 3
     assert count(conn, "SELECT count(*) FROM mart.player_season") == 45
     assert count(conn, "SELECT status FROM etl.load_run") == "ok"
 
@@ -46,14 +47,14 @@ def test_rerun_does_not_duplicate(conn):
     ingest_players(conn, FakeApi(), LEAGUE, SEASON)
     assert count(conn, "SELECT count(*) FROM core.player") == 45
     assert count(conn, "SELECT count(*) FROM core.player_season_stats") == 46
-    assert count(conn, "SELECT count(*) FROM raw.api_response") == 4  # mesmas respostas, mesmo hash
+    assert count(conn, "SELECT count(*) FROM raw.api_response") == 5  # mesmas respostas, mesmo hash
 
 
 def test_update_overwrites_stats(conn):
     ingest_players(conn, FakeApi(), LEAGUE, SEASON)
-    pages = players_pages()
-    pages[0]["response"][0]["statistics"][0]["games"]["minutes"] = 1234
-    ingest_players(conn, FakeApi(pages), LEAGUE, SEASON)
+    items = players_items()
+    items[0]["statistics"][0]["games"]["minutes"] = 1234
+    ingest_players(conn, FakeApi(items), LEAGUE, SEASON)
     mins = count(conn, """SELECT s.minutes FROM core.player_season_stats s
                           JOIN core.external_id x ON x.entity = 'player' AND x.internal_id = s.player_id
                           WHERE x.external_id = '50000'""")
@@ -86,12 +87,27 @@ def test_manual_profile_overrides_group(conn):
 
 
 def test_failed_page_rolls_back_only_that_page(conn):
-    pages = players_pages()
-    pages[1]["response"][0]["statistics"][0]["games"]["minutes"] = -5  # viola a CHECK
+    items = players_items()
+    items[1]["statistics"][0]["games"]["minutes"] = -5  # jogador do 2º time: viola a CHECK
     with pytest.raises(Exception):
-        ingest_players(conn, FakeApi(pages), LEAGUE, SEASON)
-    assert count(conn, "SELECT count(*) FROM core.player") == 20       # só a página 1 entrou
+        ingest_players(conn, FakeApi(items), LEAGUE, SEASON)
+    assert count(conn, "SELECT count(*) FROM core.player") == 15       # só o 1º time entrou
     assert count(conn, "SELECT status FROM etl.load_run") == "failed"
+
+
+def test_free_plan_page_cap_by_team(conn):
+    # 120 jogadores em 3 times (~40 por time, 2 páginas cada); o plano grátis aceita até a página 3
+    items = players_items(n_players=120)
+    res = ingest_players(conn, FakeApi(items, page_cap=3), LEAGUE, SEASON)
+    assert res["status"] == "ok"
+    assert count(conn, "SELECT count(*) FROM core.player") == 120
+
+
+def test_page_cap_cuts_big_team_without_failing(conn):
+    items = players_items(n_players=45)
+    res = ingest_players(conn, FakeApi(items, per_page=5, page_cap=2), LEAGUE, SEASON)  # 10 por time, no máximo
+    assert res["status"] == "ok"
+    assert count(conn, "SELECT count(*) FROM core.player") < 45
 
 
 def test_score_and_export(conn, tmp_path):

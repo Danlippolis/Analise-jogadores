@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from moneyball.api_football import ApiError, ApiFootball, QuotaExhausted
+from moneyball.api_football import ApiError, ApiFootball, PlanLimit, QuotaExhausted
 
 
 def client(handler, **kw):
@@ -53,3 +53,20 @@ def test_plan_error_explains_season():
     with client(lambda r: httpx.Response(200, json=body)) as api, pytest.raises(ApiError) as e:
         api.get("players", league=71, season=2026)
     assert "--season" in str(e.value) and not isinstance(e.value, QuotaExhausted)
+
+
+def test_page_cap_stops_paging_quietly():
+    def handler(req):
+        page = int(req.url.params["page"])
+        if page > 3:
+            return httpx.Response(200, json={"errors": {"plan": "Free plans are limited to a maximum value of 3 for the Page parameter"}, "response": []})
+        return httpx.Response(200, json={"errors": [], "paging": {"current": page, "total": 58}, "response": []})
+
+    with client(handler) as api:
+        assert [p for p, _ in api.pages("players", league=71, season=2024)] == [1, 2, 3]
+
+
+def test_plan_season_error_is_plan_limit():
+    body = {"errors": {"plan": "Free plans do not have access to this season, try from 2022 to 2024."}, "response": []}
+    with client(lambda r: httpx.Response(200, json=body)) as api, pytest.raises(PlanLimit):
+        api.get("players", league=71, season=2026)

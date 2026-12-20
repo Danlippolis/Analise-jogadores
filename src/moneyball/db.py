@@ -87,7 +87,7 @@ def save_raw(conn: psycopg.Connection, *, source: str, endpoint: str, params: di
 
 _DIM = {
     "competition": ("core.competition", "competition_id", ("name", "country", "kind", "logo_url")),
-    "team": ("core.team", "team_id", ("name", "logo_url")),
+    "team": ("core.team", "team_id", ("name", "country", "logo_url")),
     "player": ("core.player", "player_id", ("name", "first_name", "last_name", "birth_date", "birth_place",
                                             "birth_country", "nationality", "height_cm", "weight_kg", "photo_url")),
 }

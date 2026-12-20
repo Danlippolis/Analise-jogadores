@@ -27,7 +27,7 @@ python -m moneyball ingest --league 71 --season 2026
 python -m moneyball report --season 2026 --group MID --metric recoveries90
 ```
 
-`ingest` também aplica as migrations pendentes antes de começar. Uma carga do Brasileirão usa cerca de 1 + 35 requisições (o `/players` devolve 20 jogadores por página), dentro das 100 por dia do plano grátis. Se a cota acabar no meio, o que já entrou fica gravado; é só rodar de novo depois.
+`ingest` também aplica as migrations pendentes antes de começar. A coleta vai **time por time**: 1 chamada da liga, 1 dos times e as páginas de `/players` de cada time. Assim cabe no plano grátis, que só aceita até a página 3 por consulta (a liga inteira tem ~60 páginas). Uma carga do Brasileirão usa ~62 requisições, dentro das 100 por dia. Time com mais de 60 jogadores cadastrados é cortado na 3ª página, com aviso no log. Se a cota acabar no meio, o que já entrou fica gravado; é só rodar de novo depois.
 
 ### Página
 
