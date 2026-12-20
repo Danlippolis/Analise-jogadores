@@ -56,3 +56,40 @@ def test_merge_team_stats_sums_duplicates():
     b = {"team_external_id": "1", "minutes": 45, "goals": 0, "captain": True, "position": None}
     out = merge_team_stats([a, b])
     assert len(out) == 1 and out[0]["minutes"] == 135 and out[0]["goals"] == 1
+
+
+def test_slot_role_by_formation():
+    from moneyball.transform import slot_role as s
+    roles = lambda f, gs: [s(f, g) for g in gs]  # noqa: E731
+    assert roles("4-2-3-1", ["1:1", "2:1", "2:2", "2:3", "2:4", "3:1", "3:2", "4:1", "4:2", "4:3", "5:1"]) == \
+        ["gk", "fb", "cb", "cb", "fb", "dm", "dm", "w", "am", "w", "st"]
+    assert roles("4-3-3", ["3:1", "3:2", "3:3", "4:1", "4:2", "4:3"]) == ["b2b", "dm", "b2b", "w", "st", "w"]
+    assert roles("4-4-2", ["3:1", "3:2", "4:1"]) == ["w", "b2b", "st"]
+    # três zagueiros: as pontas da linha de 5 são alas (laterais)
+    assert roles("3-5-2", ["2:1", "3:1", "3:3", "3:5"]) == ["cb", "fb", "dm", "fb"]
+    assert roles("3-4-2-1", ["3:1", "3:2", "4:1", "5:1"]) == ["fb", "b2b", "am", "st"]
+    assert roles("4-1-4-1", ["3:1", "4:1", "4:2"]) == ["dm", "w", "b2b"]
+    assert roles("4-1-2-1-2", ["3:1", "4:2", "5:1", "6:2"]) == ["dm", "b2b", "am", "st"]
+    assert roles("5-3-2", ["2:1", "2:3", "3:2"]) == ["fb", "cb", "dm"]
+
+
+def test_slot_role_rejects_bad_input():
+    from moneyball.transform import slot_role as s
+    assert s("4-4-2", "9:1") is None          # linha que não existe
+    assert s("4-4-2", "2:5") is None          # coluna que não existe
+    assert s("4-4-3", "1:1") is None          # não soma 11
+    assert s(None, "1:1") is None and s("4-4-2", None) is None and s("x", "1:1") is None
+
+
+def test_lineup_rows():
+    from moneyball.transform import lineup_rows
+    rows = lineup_rows([{"team": {"id": 1, "name": "A"}, "formation": "4-4-2",
+                         "startXI": [{"player": {"id": 10, "name": "G", "pos": "G", "grid": "1:1"}},
+                                     {"player": {"id": 11, "name": "Z", "pos": "D", "grid": "2:2"}},
+                                     {"player": {"id": None, "name": "?", "grid": "2:3"}}],
+                         "substitutes": [{"player": {"id": 12, "name": "R", "pos": "M", "grid": None}},
+                                         {"player": {"id": 11, "name": "Z", "pos": "D", "grid": None}}]}])
+    by = {r["player_external_id"]: r for r in rows}
+    assert set(by) == {"10", "11", "12"}
+    assert by["10"]["slot_role"] == "gk" and by["11"]["slot_role"] == "cb" and by["11"]["starter"]  # titular vence
+    assert by["12"]["slot_role"] is None and not by["12"]["starter"] and by["12"]["grid_row"] is None

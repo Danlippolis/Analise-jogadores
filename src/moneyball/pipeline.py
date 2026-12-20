@@ -7,7 +7,8 @@ import psycopg
 
 from . import db
 from .api_football import ApiFootball, QuotaExhausted
-from .transform import SOURCE, league_rows, merge_team_stats, payload_hash, player_rows, team_rows
+from .transform import (FINISHED, SOURCE, fixture_rows, league_rows, lineup_rows, merge_team_stats,
+                        payload_hash, player_rows, team_rows)
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,8 @@ def load_teams(conn: psycopg.Connection, body: dict, run_id: int, params: dict, 
     return ext_ids
 
 
-def ingest_players(conn: psycopg.Connection, api: ApiFootball, league_ext: int, season: int) -> dict:
+def ingest_players(conn: psycopg.Connection, api: ApiFootball, league_ext: int, season: int,
+                   refresh: bool = True) -> dict:
     """Carga completa de uma liga e temporada, time por time.
 
     1 chamada em /leagues, 1 em /teams e as páginas de /players de cada time (~2 por time). Ir por time
@@ -83,16 +85,118 @@ def ingest_players(conn: psycopg.Connection, api: ApiFootball, league_ext: int, 
             teams_done.append(team_ext)
             log.info("time %s/%s (id %s): %s linhas", n, len(team_ids), team_ext, rows - team_rows_before)
         db.finish_run(conn, run_id, "ok", api.requests_used, rows)
-        db.refresh_mart(conn)
+        if refresh:
+            db.refresh_mart(conn)
         return {"run_id": run_id, "status": "ok", "teams": len(teams_done), "pages": pages, "rows": rows,
                 "requests": api.requests_used}
     except QuotaExhausted as e:
         # o que já entrou fica (cada página é uma transação); rode de novo amanhã para completar
         db.finish_run(conn, run_id, "failed", api.requests_used, rows, f"cota: {e}")
         log.error("parou por cota depois de %s times: %s", len(teams_done), e)
-        db.refresh_mart(conn)
+        if refresh:
+            db.refresh_mart(conn)
         return {"run_id": run_id, "status": "partial", "teams": len(teams_done), "pages": pages, "rows": rows,
                 "requests": api.requests_used}
+    except Exception as e:
+        db.finish_run(conn, run_id, "failed", api.requests_used, rows, repr(e)[:2000])
+        raise
+
+
+# ---------- partidas e escalações ----------
+
+IDS_PER_CALL = 20  # limite de /fixtures?ids=
+MAX_LINEUP_ATTEMPTS = 3  # partida encerrada sem escalação na API: tenta de novo nas próximas cargas, até 3 vezes
+
+
+def _competition_id(conn: psycopg.Connection, api: ApiFootball, league_ext: int, run_id: int) -> int:
+    row = conn.execute("""SELECT internal_id FROM core.external_id
+                          WHERE source = %s AND entity = 'competition' AND external_id = %s""",
+                       (SOURCE, str(league_ext))).fetchone()
+    if row:
+        return row[0]
+    return load_league(conn, api.get("leagues", id=league_ext), run_id, {"id": league_ext})[0]
+
+
+def load_fixtures(conn: psycopg.Connection, body: dict, *, run_id: int, params: dict, competition_id: int,
+                  season: int) -> dict[str, int]:
+    """Grava a lista de partidas de /fixtures?league=&season=. Devolve {id externo: id interno}."""
+    with conn.transaction():
+        db.save_raw(conn, source=SOURCE, endpoint="fixtures", params=params, page=None,
+                    payload=body, payload_hash=payload_hash(body), run_id=run_id)
+        fx = [fixture_rows(it) for it in body.get("response") or [] if (it.get("fixture") or {}).get("id") is not None]
+        teams = {t["external_id"]: t for f in fx for t in (f["home"], f["away"]) if t}
+        team_ids = db.upsert_entities(conn, SOURCE, "team", list(teams.values()))
+        rows = [{"external_id": f["external_id"], "competition_id": competition_id, "season": season,
+                 "kickoff": f["kickoff"], "status": f["status"], "round": f["round"],
+                 "home_team_id": team_ids.get((f["home"] or {}).get("external_id")),
+                 "away_team_id": team_ids.get((f["away"] or {}).get("external_id"))} for f in fx]
+        return db.upsert_entities(conn, SOURCE, "fixture", rows)
+
+
+def load_lineup_batch(conn: psycopg.Connection, api: ApiFootball, batch: list[tuple[int, str]], *, run_id: int) -> int:
+    """Uma chamada /fixtures?ids= (até 20 partidas) e grava as escalações numa transação."""
+    ids = "-".join(ext for _, ext in batch)
+    body = api.get("fixtures", ids=ids)
+    by_ext = {str((it.get("fixture") or {}).get("id")): it for it in body.get("response") or []}
+    # se a resposta não trouxer o bloco de escalação, busca partida a partida (1 chamada cada)
+    extra = {ext: api.get("fixtures/lineups", fixture=ext) for _, ext in batch
+             if ext in by_ext and "lineups" not in by_ext[ext]}
+    rows = 0
+    with conn.transaction():
+        raw_id = db.save_raw(conn, source=SOURCE, endpoint="fixtures", params={"ids": ids}, page=None,
+                             payload=body, payload_hash=payload_hash(body), run_id=run_id)
+        for ext, lb in extra.items():
+            rid = db.save_raw(conn, source=SOURCE, endpoint="fixtures/lineups", params={"fixture": ext}, page=None,
+                              payload=lb, payload_hash=payload_hash(lb), run_id=run_id)
+            by_ext[ext] = {**by_ext[ext], "lineups": lb.get("response") or [], "_raw_id": rid}
+        for fixture_id, ext in batch:
+            item = by_ext.get(ext)
+            parsed = lineup_rows(item.get("lineups")) if item else []
+            if parsed:
+                teams = {r["team"]["external_id"]: r["team"] for r in parsed}
+                team_ids = db.upsert_entities(conn, SOURCE, "team", list(teams.values()))
+                player_ids = db.upsert_entities(conn, SOURCE, "player", [
+                    {"external_id": r["player_external_id"], "name": r["player_name"]} for r in parsed])
+                rows += db.upsert_lineups(conn, [
+                    {**r, "fixture_id": fixture_id, "player_id": player_ids[r["player_external_id"]],
+                     "team_id": team_ids[r["team"]["external_id"]], "raw_id": item.get("_raw_id", raw_id)}
+                    for r in parsed])
+            db.mark_lineup_attempt(conn, fixture_id, bool(parsed))
+    return rows
+
+
+def ingest_lineups(conn: psycopg.Connection, api: ApiFootball, league_ext: int, season: int) -> dict:
+    """Partidas da liga e escalações das encerradas que ainda não foram baixadas.
+
+    1 chamada para a lista de partidas e 1 a cada 20 partidas novas: a temporada inteira de uma liga
+    de 380 jogos custa ~20 chamadas; depois, só os jogos da rodada.
+    """
+    params = {"league": league_ext, "season": season}
+    run_id = db.start_run(conn, "api_football.lineups", params)
+    rows = done = 0
+    try:
+        comp_id = _competition_id(conn, api, league_ext, run_id)
+        load_fixtures(conn, api.get("fixtures", **params), run_id=run_id, params=params,
+                      competition_id=comp_id, season=season)
+        pending = conn.execute(
+            """SELECT f.fixture_id, x.external_id FROM core.fixture f
+               JOIN core.external_id x ON x.source = %s AND x.entity = 'fixture' AND x.internal_id = f.fixture_id
+               WHERE f.competition_id = %s AND f.season = %s AND f.status = ANY(%s)
+                 AND f.lineups_loaded_at IS NULL AND f.lineup_attempts < %s
+               ORDER BY f.kickoff, f.fixture_id""",
+            (SOURCE, comp_id, season, list(FINISHED), MAX_LINEUP_ATTEMPTS)).fetchall()
+        log.info("%s partidas encerradas sem escalação baixada", len(pending))
+        for i in range(0, len(pending), IDS_PER_CALL):
+            batch = pending[i:i + IDS_PER_CALL]
+            rows += load_lineup_batch(conn, api, batch, run_id=run_id)
+            done += len(batch)
+        db.finish_run(conn, run_id, "ok", api.requests_used, rows)
+        return {"run_id": run_id, "status": "ok", "fixtures": done, "pending": len(pending), "rows": rows,
+                "requests": api.requests_used}
+    except QuotaExhausted as e:
+        db.finish_run(conn, run_id, "failed", api.requests_used, rows, f"cota: {e}")
+        log.error("escalações: parou por cota depois de %s partidas: %s", done, e)
+        return {"run_id": run_id, "status": "partial", "fixtures": done, "rows": rows, "requests": api.requests_used}
     except Exception as e:
         db.finish_run(conn, run_id, "failed", api.requests_used, rows, repr(e)[:2000])
         raise

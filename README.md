@@ -51,6 +51,18 @@ Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, id
 - **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência antes do percentil, que passa a ser calculado com todas as ligas da temporada juntas. Por 90: × nível (ou ÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. Série A = 1,00 (Opta Power Rankings, ago/2026: 80,1 pontos); Série B = 0,85, **estimativa**, porque a Opta não publica a Série B. Para mudar: `UPDATE mart.competition_strength SET strength = 0.8 WHERE external_id = '72';`
 - O radar mostra o ajustado (cheio) e o da própria liga (tracejado). Um botão troca para só a própria liga.
 
+### Função do jogador (volante, ponta, lateral...)
+
+A API só dá o setor (goleiro, defensor, meio-campista, atacante). A função vem de três fontes, nesta ordem:
+
+1. **À mão** — `INSERT INTO core.player_role (player_id, season, profile) VALUES (…, 2026, 'dm');` vale por cima de tudo.
+2. **Escalação** — `ingest` baixa as partidas encerradas (`/fixtures?ids=`, 20 por chamada: ~20 chamadas por liga e temporada, depois só a rodada nova). A formação do time e a casa do titular no desenho dão a função naquele jogo (regra em `transform.slot_role`; ex.: no 4-2-3-1, a linha de 2 são volantes e as pontas da linha de 3 são pontas). Com pelo menos `role_min_starts` (5) jogos como titular, vale a função mais frequente, com a % de jogos nela.
+3. **Estatística** — quem tem menos jogos como titular e pelo menos `role_stats_min_minutes` (90) minutos recebe a função do centroide mais próximo (números por 90 padronizados), calculado a partir dos jogadores do passo 2 e restrito às funções compatíveis com o setor da API.
+
+Sem nada disso, fica o setor da API ("Meio-campistas (sem função)"). Percentis, score, skills e parecidos comparam dentro da função. Para recalcular depois de mudar algo: `python -m moneyball roles --season 2026`. Funções possíveis: `gk` goleiro, `cb` zagueiro, `fb` lateral/ala, `dm` volante, `b2b` meia central, `am` meia ofensivo, `w` ponta, `st` centroavante.
+
+Limitações: reservas não têm casa no desenho; a formação oficial nem sempre é a do jogo (ponta que joga por dentro conta como ponta); o lado (direito/esquerdo) não é usado.
+
 ### Agendado (GitHub Actions)
 
 `.github/workflows/ingest.yml` roda os testes e depois a carga todo dia às 06:37 (Brasília), e também pelo botão *Run workflow*. Cadastre em *Settings → Secrets and variables → Actions*:
@@ -74,6 +86,9 @@ erDiagram
   player ||--o{ player_market_value : vale
   player ||--o{ player_contract : tem
   player ||--o{ player_role : "perfil manual"
+  player ||--o{ player_role_auto : "função calculada"
+  fixture ||--o{ fixture_lineup : "escalação"
+  player ||--o{ fixture_lineup : "titular/reserva"
   external_id }o--|| player : "id por fonte"
   api_response ||--o{ player_season_stats : "origem (raw_id)"
 ```
@@ -81,7 +96,7 @@ erDiagram
 | Schema | O que guarda |
 |---|---|
 | `raw` | `api_response`: cada resposta da API em JSONB, com hash para não gravar duas vezes. Dá para reprocessar sem gastar cota. |
-| `core` | Entidades com **id interno** (`competition`, `season`, `team`, `player`) e `external_id`, que liga o id de cada fonte (API-Football, Capology, Transfermarkt) ao id interno. Fatos: `player_season_stats` (grão jogador × time × competição × temporada), `player_wage`, `player_market_value`, `player_contract`, `player_role`. |
+| `core` | Entidades com **id interno** (`competition`, `season`, `team`, `player`) e `external_id`, que liga o id de cada fonte (API-Football, Capology, Transfermarkt) ao id interno. Fatos: `player_season_stats` (grão jogador × time × competição × temporada), `player_wage`, `player_market_value`, `player_contract`, `player_role`; partidas: `fixture`, `fixture_lineup` (jogador × partida, com formação e casa no desenho) e `player_role_auto` (função calculada). |
 | `mart` (cobertura) | `team_coverage`: minutos somados por time contra a mediana da liga. Time bem abaixo de 100% provavelmente teve jogadores cortados pelo limite de páginas do plano. |
 | `etl` | `load_run` (cada execução: status, requisições, linhas, erro) e `setting` (parâmetros das views). |
 | `mart` (skills) | `competition_strength`/`competition_level` (nível da liga), `skill_def`/`skill_metric`, `player_metric_adj` (percentil ajustado entre ligas) e `player_skill`. |
@@ -95,7 +110,7 @@ erDiagram
 - **Upsert idempotente.** Rodar a mesma carga de novo não duplica nada. Cada página é uma transação: se uma falha, as anteriores ficam.
 - **Campos nulos não apagam dados.** Na atualização de jogador/time, `COALESCE(novo, atual)`.
 - **Percentil só no grupo de comparação.** Mesma competição, temporada e posição, com pelo menos `min_minutes` (450). Taxas (%) só valem com `min_attempts` (5) tentativas. Mudar: `UPDATE etl.setting SET value = '600' WHERE key = 'min_minutes';`
-- **Posição.** A API só diz Goalkeeper/Defender/Midfielder/Attacker. Para separar volante de meia, ou lateral de zagueiro, marque o perfil em `core.player_role`; ele passa a valer como grupo de comparação.
+- **Posição.** A API só diz Goalkeeper/Defender/Midfielder/Attacker; a função fina vem das escalações (veja *Função do jogador*).
 - **`passes.accuracy`.** Guardado cru em `passes_accuracy_raw` e fora das métricas até confirmar o que a fonte manda nesse campo (contagem ou %).
 
 ## Testes

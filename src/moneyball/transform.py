@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 SOURCE = "api_football"
@@ -182,4 +182,110 @@ def merge_team_stats(stats: list[dict]) -> list[dict]:
                 cur[key] = cur[key] + v
             elif cur.get(key) is None:
                 cur[key] = v
+    return list(out.values())
+
+
+# ---------- partidas e escalações ----------
+
+PROFILES = ("gk", "cb", "fb", "dm", "b2b", "am", "w", "st")
+
+
+def parse_grid(grid: Any) -> tuple[int, int] | None:
+    """'2:4' -> (2, 4): linha (1 = goleiro, cresce para o ataque) e coluna dentro da linha."""
+    m = re.fullmatch(r"\s*(\d+)\s*:\s*(\d+)\s*", str(grid or ""))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def slot_role(formation: str | None, grid: Any) -> str | None:
+    """Função do titular pela formação do time e pela casa dele no desenho.
+
+    Regras (as pontas de uma linha são as colunas 1 e n; o lado não importa):
+      linha 1: goleiro. Defesa: com 4+ na linha, as pontas são laterais; o resto, zagueiros.
+      Ataque (última linha): com 3+, as pontas são pontas; o resto, centroavantes.
+      Meio, linha com 4+: as pontas são pontas, ou alas (lateral) na 1ª linha larga de quem joga com 3 zagueiros.
+      Meio com uma linha só (4-3-3, 4-4-2, 3-5-2): o do centro de uma linha ímpar é volante; os outros, meias centrais.
+      Meio com 2+ linhas: a mais recuada tem volantes (com 3+, só o do centro; os outros são meias centrais);
+      a mais avançada tem meias ofensivos (com 3, as pontas são pontas; com 4+, o miolo é de meias centrais);
+      as intermediárias são de meias centrais.
+    """
+    rc = parse_grid(grid)
+    if not rc or not formation:
+        return None
+    try:
+        lines = [1] + [int(x) for x in str(formation).strip().split("-")]
+    except ValueError:
+        return None
+    if len(lines) < 3 or sum(lines) != 11 or min(lines) < 1:
+        return None
+    row, col = rc
+    if not (1 <= row <= len(lines) and 1 <= col <= lines[row - 1]):
+        return None
+    n = lines[row - 1]
+    outer = col in (1, n)
+    if row == 1:
+        return "gk"
+    if row == 2:
+        return "fb" if n >= 4 and outer else "cb"
+    if row == len(lines):
+        return "w" if n >= 3 and outer else "st"
+    mids = lines[2:-1]
+    idx, k = row - 3, len(mids)
+    if n >= 4 and outer:
+        first_wide = next(i for i, m in enumerate(mids) if m >= 4)
+        return "fb" if lines[1] == 3 and idx == first_wide else "w"
+    center = n % 2 == 1 and col == (n + 1) // 2
+    if k == 1:
+        return "dm" if n == 1 or center else "b2b"
+    if idx == 0:
+        return "dm" if n <= 2 or center else "b2b"
+    if idx == k - 1:
+        if n == 3 and outer:
+            return "w"
+        return "am" if n <= 3 else "b2b"
+    return "b2b"
+
+
+def _team(t: dict | None) -> dict | None:
+    if not t or t.get("id") is None:
+        return None
+    return {"external_id": str(t["id"]), "name": t.get("name"), "logo_url": t.get("logo")}
+
+
+def fixture_rows(item: dict) -> dict:
+    """Um item de /fixtures: partida, status e os dois times."""
+    f = item.get("fixture") or {}
+    try:
+        kickoff = datetime.fromisoformat(str(f.get("date"))) if f.get("date") else None
+    except ValueError:
+        kickoff = None
+    return {"external_id": str(f["id"]), "kickoff": kickoff, "status": _get(f, "status", "short"),
+            "round": _get(item, "league", "round"),
+            "home": _team(_get(item, "teams", "home")), "away": _team(_get(item, "teams", "away"))}
+
+
+FINISHED = ("FT", "AET", "PEN")
+
+
+def lineup_rows(lineups: list[dict] | None) -> list[dict]:
+    """O bloco 'lineups' de uma partida -> uma linha por jogador (titulares com função, reservas sem)."""
+    out: dict[str, dict] = {}
+    for block in lineups or []:
+        team = _team(block.get("team"))
+        if not team:
+            continue
+        formation = block.get("formation")
+        for kind, starter in (("startXI", True), ("substitutes", False)):
+            for entry in block.get(kind) or []:
+                p = (entry or {}).get("player") or {}
+                if p.get("id") is None:
+                    continue
+                ext = str(p["id"])
+                if ext in out and out[ext]["starter"]:
+                    continue  # o mesmo jogador duas vezes: vale a linha de titular
+                rc = parse_grid(p.get("grid")) if starter else None
+                out[ext] = {"player_external_id": ext, "player_name": p.get("name"), "team": team,
+                            "starter": starter, "formation": formation,
+                            "grid_row": rc[0] if rc else None, "grid_col": rc[1] if rc else None,
+                            "api_pos": p.get("pos"),
+                            "slot_role": slot_role(formation, p.get("grid")) if starter else None}
     return list(out.values())

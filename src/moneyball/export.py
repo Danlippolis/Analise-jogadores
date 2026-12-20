@@ -48,6 +48,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             "id": r["player_id"], "comp": r["competition_id"], "season": r["season"],
             "name": r["name"], "team": r["team"], "teams": r["teams"], "nat": r["nationality"], "age": r["age"],
             "photo": r["photo_url"], "pos": r["position"], "group": r["position_group"], "manual": r["group_is_manual"],
+            "groupSrc": r["group_source"], "roleStarts": r["role_starts"], "roleShare": r["role_share"],
+            "roles": r["role_detail"],
             "apps": r["appearances"], "mins": r["minutes"], "rating": r["rating"],
             "score": r["score"], "coverage": r["coverage"],
             "wage": r["wage_annual"], "wageCur": r["wage_currency"], "wageVerified": r["wage_verified"],

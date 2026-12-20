@@ -1,7 +1,8 @@
 """Linha de comando.
 
   python -m moneyball migrate
-  python -m moneyball ingest --league 71 --season 2026
+  python -m moneyball ingest --league 71 --season 2026   # jogadores, escalações, funções e mart
+  python -m moneyball roles --season 2026                 # recalcula as funções (volante, ponta...) e o mart
   python -m moneyball report --league 71 --season 2026 --group MID --metric recoveries90
   python -m moneyball export            # gera site/data.json a partir do mart
   python -m moneyball serve             # exporta e abre a página em http://localhost:8000
@@ -21,7 +22,8 @@ from pathlib import Path
 
 from . import db, export
 from .api_football import ApiFootball
-from .pipeline import ingest_players
+from . import roles
+from .pipeline import ingest_lineups, ingest_players
 
 
 def _env(name: str) -> str:
@@ -45,6 +47,10 @@ def main(argv: list[str] | None = None) -> None:
     ing.add_argument("--season", type=int, default=int(os.environ.get("SEASON", date.today().year)))
     ing.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
     ing.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)), help="segundos entre chamadas")
+    ing.add_argument("--no-lineups", action="store_true", help="não baixa as escalações (funções ficam como estão)")
+
+    rol = sub.add_parser("roles", help="recalcula a função de cada jogador (escalação + estatística) e o mart")
+    rol.add_argument("--season", type=int, default=int(os.environ.get("SEASON", date.today().year)))
 
     rep = sub.add_parser("report", help="top 15 de uma métrica, para conferir a carga")
     rep.add_argument("--league", type=int, default=71)
@@ -72,15 +78,30 @@ def main(argv: list[str] | None = None) -> None:
             db.migrate(conn)
             leagues = [int(x) for x in str(a.league).replace(" ", "").split(",") if x]
             results = []
-            with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:
-                for lg in leagues:
-                    res = ingest_players(conn, api, lg, a.season)
-                    results.append({"league": lg, **res})
-                    print(json.dumps(results[-1]))
-                    if res["status"] == "partial":  # cota acabou: as próximas ligas ficam para a próxima execução
-                        break
-            if any(r["status"] != "ok" for r in results) or len(results) < len(leagues):
+            expected = len(leagues) * (1 if a.no_lineups else 2)
+            try:
+                with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:
+                    for lg in leagues:
+                        res = ingest_players(conn, api, lg, a.season, refresh=False)
+                        results.append({"league": lg, "step": "players", **res})
+                        print(json.dumps(results[-1]))
+                        if res["status"] == "partial":  # cota acabou: o resto fica para a próxima execução
+                            break
+                        if not a.no_lineups:
+                            res = ingest_lineups(conn, api, lg, a.season)
+                            results.append({"league": lg, "step": "lineups", **res})
+                            print(json.dumps(results[-1]))
+                            if res["status"] == "partial":
+                                break
+            finally:  # mesmo com erro: o que entrou ganha função e aparece no mart
+                print(json.dumps(roles.classify(conn, a.season)))
+                db.refresh_mart(conn)
+            if any(r["status"] != "ok" for r in results) or len(results) < expected:
                 sys.exit(2)
+        elif a.cmd == "roles":
+            db.migrate(conn)
+            print(json.dumps(roles.classify(conn, a.season)))
+            print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
         elif a.cmd == "refresh":
             db.migrate(conn)
             print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")

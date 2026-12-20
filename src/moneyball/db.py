@@ -101,6 +101,8 @@ _DIM = {
     "team": ("core.team", "team_id", ("name", "country", "logo_url")),
     "player": ("core.player", "player_id", ("name", "first_name", "last_name", "birth_date", "birth_place",
                                             "birth_country", "nationality", "height_cm", "weight_kg", "photo_url")),
+    "fixture": ("core.fixture", "fixture_id", ("competition_id", "season", "kickoff", "status", "round",
+                                              "home_team_id", "away_team_id")),
 }
 
 
@@ -200,3 +202,24 @@ def upsert_player_stats(conn: psycopg.Connection, rows: list[tuple[int, int, int
     with conn.cursor() as cur:
         cur.executemany(_STATS_SQL, params)
     return len(rows)
+
+
+_LINEUP_COLS = ("team_id", "starter", "formation", "grid_row", "grid_col", "api_pos", "slot_role", "raw_id")
+
+
+def upsert_lineups(conn: psycopg.Connection, rows: list[dict]) -> int:
+    """rows: dicts com fixture_id, player_id e as colunas de _LINEUP_COLS."""
+    if not rows:
+        return 0
+    sql = ("INSERT INTO core.fixture_lineup (fixture_id, player_id, " + ", ".join(_LINEUP_COLS) + ") VALUES ("
+           + ", ".join(["%s"] * (2 + len(_LINEUP_COLS))) + ") ON CONFLICT (fixture_id, player_id) DO UPDATE SET "
+           + ", ".join(f"{c} = EXCLUDED.{c}" for c in _LINEUP_COLS))
+    with conn.cursor() as cur:
+        cur.executemany(sql, [(r["fixture_id"], r["player_id"], *(r.get(c) for c in _LINEUP_COLS)) for r in rows])
+    return len(rows)
+
+
+def mark_lineup_attempt(conn: psycopg.Connection, fixture_id: int, loaded: bool) -> None:
+    conn.execute("""UPDATE core.fixture SET lineup_attempts = lineup_attempts + 1,
+                      lineups_loaded_at = CASE WHEN %s THEN now() ELSE lineups_loaded_at END
+                    WHERE fixture_id = %s""", (loaded, fixture_id))

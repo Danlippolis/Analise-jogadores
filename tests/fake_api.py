@@ -81,19 +81,76 @@ def teams_body(teams: list | None = None) -> dict:
             "response": [{"team": {"id": t, "name": n, "country": "Brazil", "logo": "t.png"}, "venue": {}} for t, n in teams]}
 
 
+FORMATION = "4-2-3-1"
+GRIDS = ["1:1", "2:1", "2:2", "2:3", "2:4", "3:1", "3:2", "4:1", "4:2", "4:3", "5:1"]
+# função de cada casa no 4-2-3-1: goleiro, lateral, zagueiro, zagueiro, lateral, volante, volante, ponta, meia, ponta, centro
+GRID_ROLES = ["gk", "fb", "cb", "cb", "fb", "dm", "dm", "w", "am", "w", "st"]
+
+
+def fixtures(teams: list, league: int = LEAGUE, repeats: int = 4, unfinished: int = 2) -> list[dict]:
+    """Turno e returno repetidos: com 3 times, 12 partidas e 8 por time; as últimas ainda não jogadas."""
+    pairs = [(a, b) for i, a in enumerate(teams) for b in teams[i + 1:]]
+    out = []
+    for r in range(repeats):
+        for a, b in pairs:
+            home, away = (a, b) if r % 2 == 0 else (b, a)
+            out.append({"fixture": {"id": 9000 + league * 100 + len(out), "date": f"2026-0{1 + r}-1{len(out) % 9}T19:00:00+00:00",
+                                    "status": {"short": "FT"}},
+                        "league": {"id": league, "season": SEASON, "round": f"Regular Season - {r + 1}"},
+                        "teams": {"home": {"id": home[0], "name": home[1], "logo": "t.png"},
+                                  "away": {"id": away[0], "name": away[1], "logo": "t.png"}}})
+    for f in out[len(out) - unfinished:]:
+        f["fixture"]["status"]["short"] = "NS"
+    return out
+
+
+def team_lineup(items: list[dict], team: tuple[int, str], k: int) -> dict:
+    """Os 11 primeiros do elenco (pelo time principal) no 4-2-3-1 e mais 4 no banco. Em 1 de cada 4 jogos
+    o 6º e o 8º trocam de casa (volante <-> ponta), para a função não ser sempre 100%."""
+    squad = sorted((it["player"] for it in items if it["statistics"][0]["team"]["id"] == team[0]), key=lambda p: p["id"])
+    grids = GRIDS[:]
+    if k % 4 == 0:
+        grids[5], grids[7] = grids[7], grids[5]
+    xi = [{"player": {"id": p["id"], "name": p["name"], "number": n + 1, "pos": "M", "grid": g}}
+          for n, (p, g) in enumerate(zip(squad[:11], grids))]
+    subs = [{"player": {"id": p["id"], "name": p["name"], "number": 20 + n, "pos": "M", "grid": None}}
+            for n, p in enumerate(squad[11:15])]
+    return {"team": {"id": team[0], "name": team[1], "logo": "t.png"}, "formation": FORMATION,
+            "startXI": xi, "substitutes": subs, "coach": {}}
+
+
 class FakeApi:
     """Mesma interface de ApiFootball (get/pages/requests_used). Responde /players por time, como a API,
     e pode imitar o limite de páginas do plano grátis (page_cap)."""
 
     def __init__(self, items: list[dict] | None = None, per_page: int = 20, page_cap: int | None = None,
-                 league: int = LEAGUE, teams: list | None = None) -> None:
+                 league: int = LEAGUE, teams: list | None = None, lineups_in_ids: bool = True) -> None:
         self.items = items if items is not None else players_items(league=league, teams=teams)
+        self.fixtures = fixtures(teams or TEAMS, league)
+        self.lineups_in_ids = lineups_in_ids  # False: imita resposta de ?ids= sem o bloco de escalação
+        self.calls: list[tuple[str, dict]] = []
         self.league, self.teams = league, teams
         self.per_page, self.page_cap = per_page, page_cap
         self.requests_used = 0
 
+    def lineups(self, ext: str) -> list[dict]:
+        k, f = next((k, f) for k, f in enumerate(self.fixtures) if str(f["fixture"]["id"]) == str(ext))
+        home, away = f["teams"]["home"], f["teams"]["away"]
+        return [team_lineup(self.items, (home["id"], home["name"]), k), team_lineup(self.items, (away["id"], away["name"]), k)]
+
     def get(self, endpoint: str, **params) -> dict:
         self.requests_used += 1
+        self.calls.append((endpoint, params))
+        if endpoint == "fixtures" and "ids" in params:
+            ids = str(params["ids"]).split("-")
+            assert len(ids) <= 20, "a API aceita até 20 ids"
+            resp = [dict(f, **({"lineups": self.lineups(i)} if self.lineups_in_ids else {}))
+                    for i in ids for f in self.fixtures if str(f["fixture"]["id"]) == i]
+            return {"get": "fixtures", "errors": [], "results": len(resp), "response": resp}
+        if endpoint == "fixtures":
+            return {"get": "fixtures", "errors": [], "results": len(self.fixtures), "response": self.fixtures}
+        if endpoint == "fixtures/lineups":
+            return {"get": "fixtures/lineups", "errors": [], "response": self.lineups(params["fixture"])}
         if endpoint == "leagues":
             return leagues_body(params.get("id", self.league))
         if endpoint == "teams":

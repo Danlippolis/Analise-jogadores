@@ -182,3 +182,73 @@ def test_mart_is_materialized_and_fast(conn):
     conn.execute("SELECT count(*) FROM mart.player_card").fetchone()
     conn.execute("SELECT count(*) FROM mart.player_skill").fetchone()
     assert time.monotonic() - t < 2
+
+
+def _roles_setup(conn, api=None):
+    from moneyball.pipeline import ingest_lineups
+    api = api or FakeApi()
+    ingest_players(conn, api, LEAGUE, SEASON, refresh=False)
+    res = ingest_lineups(conn, api, LEAGUE, SEASON)
+    return api, res
+
+
+def _pid(conn, ext):
+    return count(conn, "SELECT internal_id FROM core.external_id WHERE entity = 'player' AND external_id = %s", str(ext))
+
+
+def test_lineups_load_and_rerun_only_fetches_new(conn):
+    api, res = _roles_setup(conn)
+    assert res["status"] == "ok" and res["fixtures"] == 10       # 12 partidas, 2 ainda não jogadas
+    assert count(conn, "SELECT count(*) FROM core.fixture") == 12
+    assert count(conn, "SELECT count(*) FROM core.fixture_lineup") == 10 * 2 * 15
+    assert count(conn, "SELECT count(*) FROM core.fixture_lineup WHERE starter AND slot_role IS NULL") == 0
+    assert [e for e, p in api.calls if e == "fixtures"] == ["fixtures", "fixtures"]  # lista + 1 lote de ids
+    from moneyball.pipeline import ingest_lineups
+    api2 = FakeApi()
+    again = ingest_lineups(conn, api2, LEAGUE, SEASON)
+    assert again["fixtures"] == 0 and api2.requests_used == 1  # só a lista de partidas
+    assert count(conn, "SELECT count(*) FROM core.fixture_lineup") == 300
+
+
+def test_lineups_batches_of_20_and_fallback(conn):
+    from fake_api import TEAMS
+    T6 = TEAMS + [(1004, "Time D"), (1005, "Time E"), (1006, "Time F")]
+    api = FakeApi(players_items(n_players=90, teams=T6), teams=T6, lineups_in_ids=False)
+    _, res = _roles_setup(conn, api)
+    assert res["fixtures"] == 58
+    assert sum(1 for e, p in api.calls if e == "fixtures" and "ids" in p) == 3       # 20 + 20 + 18
+    assert sum(1 for e, p in api.calls if e == "fixtures/lineups") == 58              # sem bloco: 1 por partida
+    assert count(conn, "SELECT count(*) FROM core.fixture WHERE lineups_loaded_at IS NULL AND status = 'FT'") == 0
+
+
+def test_roles_from_lineups_stats_and_manual(conn, tmp_path):
+    from moneyball import export, roles
+    _roles_setup(conn)
+    summary = roles.classify(conn, SEASON)
+    assert summary["lineup"] == 33                    # 3 times x 11 titulares
+    got = dict(conn.execute("""SELECT x.external_id, ra.profile FROM core.player_role_auto ra
+                               JOIN core.external_id x ON x.entity = 'player' AND x.internal_id = ra.player_id
+                               WHERE ra.source = 'lineup'""").fetchall())
+    # time 1: elenco 50000, 50003, ... na ordem das casas do 4-2-3-1
+    assert [got[str(50000 + 3 * i)] for i in range(11)] == ["gk", "fb", "cb", "cb", "fb", "dm", "dm", "w", "am", "w", "st"]
+    share = count(conn, "SELECT share FROM core.player_role_auto WHERE player_id = %s", _pid(conn, 50015))
+    assert 0.5 < float(share) < 1                     # volante que às vezes jogou de ponta
+    for pos, profile in conn.execute("""SELECT ps.position, ra.profile FROM core.player_role_auto ra
+                                        JOIN mart.player_season ps USING (player_id) WHERE ra.source = 'stats'"""):
+        assert profile in roles.ALLOWED.get(pos, ("gk",))
+    db.refresh_mart(conn)
+    assert count(conn, "SELECT position_group FROM mart.player_group WHERE player_id = %s", _pid(conn, 50000)) == "gk"
+    assert count(conn, "SELECT group_source FROM mart.player_group WHERE player_id = %s", _pid(conn, 50015)) == "lineup"
+    # à mão continua valendo por cima
+    with conn.transaction():
+        conn.execute("INSERT INTO core.player_role (player_id, season, profile) VALUES (%s, %s, 'st')", (_pid(conn, 50015), SEASON))
+    db.refresh_mart(conn)
+    g = conn.execute("SELECT position_group, group_source FROM mart.player_group WHERE player_id = %s", (_pid(conn, 50015),)).fetchone()
+    assert g == ("st", "manual")
+    # score por função e export com a distribuição
+    assert count(conn, "SELECT count(*) FROM mart.player_score WHERE position_group IN ('dm', 'w', 'cb') AND score IS NOT NULL") > 0
+    export.write(conn, tmp_path / "data.json")
+    import json
+    data = json.loads((tmp_path / "data.json").read_text())
+    p = next(x for x in data["players"] if x["id"] == _pid(conn, 50021))
+    assert p["group"] == "w" and p["groupSrc"] == "lineup" and p["roles"]["w"] >= 5 and p["roleShare"] > 0.5
