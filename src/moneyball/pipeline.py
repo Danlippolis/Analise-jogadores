@@ -33,17 +33,13 @@ def load_players_page(conn: psycopg.Connection, body: dict, *, run_id: int, para
     with conn.transaction():
         raw_id = db.save_raw(conn, source=SOURCE, endpoint="players", params=params, page=page,
                              payload=body, payload_hash=payload_hash(body), run_id=run_id)
-        rows = []
-        for item in body.get("response") or []:
-            player, teams, stats = player_rows(item, league_ext, season)
-            if not stats:
-                continue
-            player_id = db.upsert_entity(conn, SOURCE, "player", player)
-            for t in teams:
-                if t["external_id"] not in team_cache:
-                    team_cache[t["external_id"]] = db.upsert_entity(conn, SOURCE, "team", t)
-            for s in merge_team_stats(stats):
-                rows.append((player_id, team_cache[s["team_external_id"]], competition_id, season, SOURCE, raw_id, s))
+        parsed = [player_rows(item, league_ext, season) for item in body.get("response") or []]
+        parsed = [(pl, tm, st) for pl, tm, st in parsed if st]
+        new_teams = {t["external_id"]: t for _, tm, _ in parsed for t in tm if t["external_id"] not in team_cache}
+        team_cache.update(db.upsert_entities(conn, SOURCE, "team", list(new_teams.values())))
+        player_ids = db.upsert_entities(conn, SOURCE, "player", [pl for pl, _, _ in parsed])
+        rows = [(player_ids[pl["external_id"]], team_cache[s["team_external_id"]], competition_id, season, SOURCE, raw_id, s)
+                for pl, _, st in parsed for s in merge_team_stats(st)]
         return db.upsert_player_stats(conn, rows)
 
 

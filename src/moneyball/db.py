@@ -115,6 +115,41 @@ def upsert_entity(conn: psycopg.Connection, source: str, entity: str, row: dict)
     return new_id
 
 
+def upsert_entities(conn: psycopg.Connection, source: str, entity: str, rows: list[dict]) -> dict[str, int]:
+    """Versão em lote de upsert_entity: poucas idas ao banco por página em vez de várias por jogador.
+
+    Devolve {id externo: id interno}. Mesmas regras: None não apaga o que já estava gravado.
+    """
+    table, pk, cols = _DIM[entity]
+    by_ext: dict[str, dict] = {}
+    for r in rows:
+        by_ext[r["external_id"]] = r  # o mesmo jogador duas vezes na página: fica o último
+    if not by_ext:
+        return {}
+    found = dict(conn.execute(
+        "SELECT external_id, internal_id FROM core.external_id WHERE source = %s AND entity = %s AND external_id = ANY(%s)",
+        (source, entity, list(by_ext))).fetchall())
+    with conn.cursor() as cur:
+        if found:
+            sets = ", ".join(f"{c} = COALESCE(%s, {c})" for c in cols)
+            cur.executemany(f"UPDATE {table} SET {sets}, updated_at = now() WHERE {pk} = %s",
+                            [(*[by_ext[e].get(c) for c in cols], i) for e, i in found.items()])
+        new = [e for e in by_ext if e not in found]
+        if new:
+            ph = ", ".join(["%s"] * len(cols))
+            cur.executemany(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({ph}) RETURNING {pk}",
+                            [[by_ext[e].get(c) for c in cols] for e in new], returning=True)
+            ids = []
+            while True:
+                ids.append(cur.fetchone()[0])
+                if not cur.nextset():
+                    break
+            cur.executemany("INSERT INTO core.external_id (source, entity, external_id, internal_id) VALUES (%s, %s, %s, %s)",
+                            [(source, entity, e, i) for e, i in zip(new, ids)])
+            found.update(zip(new, ids))
+    return found
+
+
 def upsert_seasons(conn: psycopg.Connection, competition_id: int, seasons: Iterable[dict]) -> int:
     rows = [(competition_id, s["season"], s["start_date"], s["end_date"], s["is_current"]) for s in seasons]
     if not rows:

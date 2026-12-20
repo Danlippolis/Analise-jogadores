@@ -18,8 +18,16 @@ def _plain(v):
 
 
 def build(conn: psycopg.Connection) -> dict:
-    comps = conn.execute("""SELECT DISTINCT competition_id, competition, season FROM mart.player_card
-                            ORDER BY season DESC, competition""").fetchall()
+    comps = conn.execute("""SELECT DISTINCT pc.competition_id, pc.competition, pc.season, cl.strength, cl.rating, cl.note,
+                                   x.external_id
+                            FROM mart.player_card pc
+                            JOIN mart.competition_level cl USING (competition_id)
+                            LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
+                                                        AND x.internal_id = pc.competition_id
+                            ORDER BY pc.season DESC, x.external_id, pc.competition""").fetchall()
+    skills = conn.execute("""SELECT d.skill, d.label_pt, d.applies, array_agg(m.metric ORDER BY m.weight DESC)
+                             FROM mart.skill_def d JOIN mart.skill_metric m USING (skill)
+                             GROUP BY d.skill, d.label_pt, d.applies, d.sort ORDER BY d.sort""").fetchall()
     metrics = conn.execute("SELECT metric, label_pt, direction, kind FROM mart.metric_def ORDER BY metric").fetchall()
     weights: dict[str, list] = {}
     for profile, metric, weight in conn.execute("SELECT profile, metric, weight FROM mart.profile_weight ORDER BY profile, weight DESC, metric"):
@@ -41,19 +49,37 @@ def build(conn: psycopg.Connection) -> dict:
             "score": r["score"], "coverage": r["coverage"],
             "wage": r["wage_annual"], "wageCur": r["wage_currency"], "wageVerified": r["wage_verified"],
             "value": r["market_value"], "valueCur": r["market_value_currency"],
-            "m": {},
+            "height": r["height_cm"], "weight": r["weight_kg"], "birth": r["birth_date"],
+            "m": {}, "sk": {},
         }
-    for pid, comp, season, metric, value, pct in conn.execute(
-            "SELECT player_id, competition_id, season, metric, value, percentile FROM mart.player_percentile"):
+    num = lambda v: None if v is None else float(v)  # noqa: E731
+    for pid, comp, season, metric, value, pct, pct_adj in conn.execute(
+            """SELECT pp.player_id, pp.competition_id, pp.season, pp.metric, pp.value, pp.percentile, pa.percentile_adj
+               FROM mart.player_percentile pp
+               LEFT JOIN mart.player_metric_adj pa USING (player_id, competition_id, season, metric)"""):
         p = players.get((pid, comp, season))
         if p is not None:
-            p["m"][metric] = [round(float(value), 4), None if pct is None else float(pct)]
+            # [valor, percentil na própria liga, percentil ajustado à dificuldade]
+            p["m"][metric] = [round(float(value), 4), num(pct), num(pct_adj)]
+    for pid, comp, season, gls, ast in conn.execute(
+            "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
+        p = players.get((pid, comp, season))
+        if p is not None:
+            p["gls"], p["ast"] = gls, ast
+    for pid, comp, season, skill, own, adj in conn.execute(
+            "SELECT player_id, competition_id, season, skill, own_level, adj_level FROM mart.player_skill"):
+        p = players.get((pid, comp, season))
+        if p is not None:
+            p["sk"][skill] = [num(own), num(adj)]
 
+    num = lambda v: None if v is None else float(v)  # noqa: E731
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)), "minAttempts": int(settings.get("min_attempts", 5))},
-        "competitions": [{"id": c, "name": n, "season": s} for c, n, s in comps],
+        "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
+                          "ext": ext} for c, n, s, st, rt, nt, ext in comps],
+        "skills": [{"key": k, "label": l, "applies": a, "metrics": list(ms)} for k, l, a, ms in skills],
         "metrics": [{"key": m, "label": l, "dir": d, "kind": k} for m, l, d, k in metrics],
         "weights": weights,
         "players": list(players.values()),

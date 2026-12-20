@@ -124,7 +124,7 @@ def test_score_and_export(conn, tmp_path):
     import json
     data = json.loads((tmp_path / "data.json").read_text())
     p = next(x for x in data["players"] if x["score"] is not None)
-    assert set(p["m"]) and all(len(v) == 2 for v in p["m"].values())
+    assert set(p["m"]) and all(len(v) == 3 for v in p["m"].values())
     assert data["lastLoad"]["status"] == "ok"
 
 
@@ -132,3 +132,39 @@ def test_team_coverage(conn):
     ingest_players(conn, FakeApi(), LEAGUE, SEASON)
     rows = conn.execute("SELECT team, players, pct_of_median FROM mart.team_coverage ORDER BY team").fetchall()
     assert len(rows) == 3 and all(r[2] > 0 for r in rows)
+
+
+TEAMS_B = [(2001, "Time D"), (2002, "Time E"), (2003, "Time F")]
+
+
+def test_two_leagues_skills_adjusted_by_level(conn, tmp_path):
+    from moneyball import export
+    ingest_players(conn, FakeApi(league=71), 71, SEASON)
+    # Série B com exatamente os mesmos números da A, em outros jogadores e times
+    items_b = players_items(league=72, id_offset=1000, teams=TEAMS_B)
+    ingest_players(conn, FakeApi(items_b, league=72, teams=TEAMS_B), 72, SEASON)
+    lv = dict(conn.execute("SELECT name, strength FROM mart.competition_level").fetchall())
+    assert {k: float(v) for k, v in lv.items()} == {"Serie A": 1.0, "Serie B": 0.85}
+    # mesmo valor bruto: o jogador da B fica com percentil ajustado menor (métrica "mais é melhor")
+    a, b = conn.execute("""
+        SELECT max(pa.percentile_adj) FILTER (WHERE x.external_id = '50000'),
+               max(pa.percentile_adj) FILTER (WHERE x.external_id = '51000')
+        FROM mart.player_metric_adj pa
+        JOIN core.external_id x ON x.entity = 'player' AND x.internal_id = pa.player_id
+        WHERE pa.metric = 'saves90'""").fetchone()
+    assert a is not None and b is not None and a > b
+    # na própria liga os dois têm o mesmo percentil
+    own = conn.execute("""SELECT array_agg(DISTINCT pp.percentile) FROM mart.player_percentile pp
+                          JOIN core.external_id x ON x.entity = 'player' AND x.internal_id = pp.player_id
+                          WHERE pp.metric = 'saves90' AND x.external_id IN ('50000', '51000')""").fetchone()[0]
+    assert len(own) == 1
+    skills = conn.execute("SELECT count(*), count(*) FILTER (WHERE adj_level BETWEEN 0 AND 100) FROM mart.player_skill").fetchone()
+    assert skills[0] > 0 and skills[0] == skills[1]
+    info = export.write(conn, tmp_path / "data.json")
+    import json
+    data = json.loads((tmp_path / "data.json").read_text())
+    assert {c["ext"] for c in data["competitions"]} == {"71", "72"}
+    assert {s["key"] for s in data["skills"]} >= {"finalizacao", "defesa", "gk_defesas"}
+    p = next(x for x in data["players"] if x["sk"])
+    assert all(len(v) == 2 for v in p["sk"].values()) and all(len(v) == 3 for v in p["m"].values())
+    assert info["competitions"] == 2

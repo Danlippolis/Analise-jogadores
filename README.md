@@ -11,6 +11,8 @@ A carga é feita pelo próprio código (upserts em Python com psycopg), sem pass
 3. **GitHub.** Em *Settings → Secrets and variables → Actions → New repository secret*, crie `DATABASE_URL` e `APIFOOTBALL_KEY` com os valores acima. Em *Settings → Pages → Build and deployment → Source*, escolha **GitHub Actions**.
 4. Em *Actions → ingest → Run workflow*, rode a primeira carga.
 
+**Ligas e ritmo:** o padrão é `71,72` (Série A e B), com 0,5 s entre chamadas e teto de 1.500 requisições, pensado para o plano Pro. No plano grátis crie as variáveis `REQUEST_INTERVAL` = `6.5` e `MAX_REQUESTS` = `90`, e use uma liga por vez em `LEAGUE_ID`.
+
 **Temporada:** o plano grátis da API-Football só libera temporadas passadas (hoje, 2022 a 2024). Para a carga agendada usar uma delas, crie a variável `SEASON` em *Settings → Secrets and variables → Actions → Variables*. Com plano pago, apague a variável, e a carga usa o ano atual.
 
 Sem os secrets, o workflow só roda os testes e avisa que pulou a carga. Não falha.
@@ -40,6 +42,14 @@ python -m moneyball report --season 2026 --group MID --metric recoveries90
 - ranking ordenável com as células coloridas pelo percentil.
 
 Para ver no seu computador: `python -m moneyball serve` e abra http://localhost:8000. O comando exporta e fecha a conexão com o banco antes de servir, para o Neon poder suspender.
+
+### Perfil do jogador
+
+Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, idade, altura, peso, minutos, nota, gols e assistências; radar e barras de **skills**; tabela de métricas com o percentil na liga e o ajustado; e jogadores parecidos em todas as ligas.
+
+- **Skills** (`mart.skill_def` + `mart.skill_metric`): Finalização, Criação, Passe, Drible, Defesa, Duelos e Disciplina para jogador de linha; Defesas e Gols evitados para goleiro. Cada skill é a média ponderada dos percentis das suas métricas.
+- **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência antes do percentil, que passa a ser calculado com todas as ligas da temporada juntas. Por 90: × nível (ou ÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. Série A = 1,00 (Opta Power Rankings, ago/2026: 80,1 pontos); Série B = 0,85, **estimativa**, porque a Opta não publica a Série B. Para mudar: `UPDATE mart.competition_strength SET strength = 0.8 WHERE external_id = '72';`
+- O radar mostra o ajustado (cheio) e o da própria liga (tracejado). Um botão troca para só a própria liga.
 
 ### Agendado (GitHub Actions)
 
@@ -74,6 +84,7 @@ erDiagram
 | `core` | Entidades com **id interno** (`competition`, `season`, `team`, `player`) e `external_id`, que liga o id de cada fonte (API-Football, Capology, Transfermarkt) ao id interno. Fatos: `player_season_stats` (grão jogador × time × competição × temporada), `player_wage`, `player_market_value`, `player_contract`, `player_role`. |
 | `mart` (cobertura) | `team_coverage`: minutos somados por time contra a mediana da liga. Time bem abaixo de 100% provavelmente teve jogadores cortados pelo limite de páginas do plano. |
 | `etl` | `load_run` (cada execução: status, requisições, linhas, erro) e `setting` (parâmetros das views). |
+| `mart` (skills) | `competition_strength`/`competition_level` (nível da liga), `skill_def`/`skill_metric`, `player_metric_adj` (percentil ajustado entre ligas) e `player_skill`. |
 | `mart` | Views: `player_season` (soma os times de quem trocou de clube, nota ponderada por minutos), `player_group`, `player_metric` (formato longo, uma linha por métrica) e `player_percentile`. `metric_def` é o catálogo de métricas, com rótulo e sentido. |
 
 ### Decisões

@@ -84,6 +84,9 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 small { color: var(--muted); }
 
 .sim { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.sim .simlink { text-decoration: none; color: inherit; text-align: left; border: 1px solid var(--border); background: var(--panel-2); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; }
+.sim .simlink:hover { border-color: var(--accent); }
+.sel a { color: inherit; text-decoration: none; }
 .sim button { text-align: left; border: 1px solid var(--border); background: var(--panel-2); border-radius: 10px; padding: 8px 10px; cursor: pointer; display: grid; gap: 2px; }
 .sim button:hover { border-color: var(--accent); }
 .sim b { font-size: 13px; }
@@ -111,5 +114,38 @@ small { color: var(--muted); }
 .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18); padding: 7px 9px; font-size: 12px; max-width: 260px; font-variant-numeric: tabular-nums; }
 .tip .m { color: var(--muted); }
 
+.title-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.views { display: flex; gap: 3px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 3px; }
+.views a { padding: 7px 12px; border-radius: 7px; color: var(--muted); font-weight: 600; font-size: 13px; text-decoration: none; }
+.views a[aria-current="page"] { background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+.views a:focus-visible { outline: 2px solid var(--accent); }
+.profile { display: grid; gap: 16px; }
+.pick label { max-width: 520px; }
+.hint-card { color: var(--muted); }
+.p-head { display: flex; gap: 16px; align-items: center; }
+.p-head > div { min-width: 0; flex: 1; }
+.p-head img { flex: none; width: 84px; height: 84px; border-radius: 50%; object-fit: cover; background: var(--panel-2); border: 1px solid var(--border); }
+.p-head h2 { font-size: 24px; text-transform: none; letter-spacing: -.01em; color: var(--text); margin: 0; }
+.p-head .sub { color: var(--muted); margin: 2px 0 8px; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
+.facts b { font-variant-numeric: tabular-nums; }
+.facts span { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chips button { border: 1px solid var(--border); background: var(--panel-2); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+.chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.lvl { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--panel-2); padding: 6px 10px; font-size: 12px; cursor: pointer; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.bars { display: grid; gap: 10px; }
+.bar-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) 72px; gap: 10px; align-items: center; font-size: 13px; }
+.bar-row .track { position: relative; height: 10px; border-radius: 5px; background: var(--grid); }
+.bar-row .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--s1); }
+.bar-row .own { position: absolute; top: -3px; width: 2px; height: 16px; background: var(--text); border-radius: 1px; }
+.bar-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.bar-row .num small { display: block; }
+.rank td a, .cmp a { color: inherit; text-decoration: none; }
+.rank td a:hover, .cmp a:hover { text-decoration: underline; }
+.radar .area.own { fill: none; stroke: var(--muted); stroke-dasharray: 4 3; stroke-width: 1.5; }
 @media (max-width: 980px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 600px) { .filters .grow { grid-column: auto; } main { padding: 10px; } .top { position: static; } }
+@media (max-width: 600px) { .p-head img { width: 64px; height: 64px; } .filters .grow { grid-column: auto; } main { padding: 10px; } .top { position: static; } }

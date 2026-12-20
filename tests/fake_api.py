@@ -11,9 +11,9 @@ TEAMS = [(1001, "Time A"), (1002, "Time B"), (1003, "Time C")]
 POSITIONS = ["Goalkeeper", "Defender", "Defender", "Midfielder", "Midfielder", "Attacker"]
 
 
-def leagues_body() -> dict:
+def leagues_body(league: int = LEAGUE) -> dict:
     return {"get": "leagues", "errors": [], "results": 1, "paging": {"current": 1, "total": 1}, "response": [{
-        "league": {"id": LEAGUE, "name": "Serie A", "type": "League", "logo": "x.png"},
+        "league": {"id": league, "name": {71: "Serie A", 72: "Serie B"}.get(league, f"Liga {league}"), "type": "League", "logo": "x.png"},
         "country": {"name": "Brazil", "code": "BR"},
         "seasons": [{"year": 2025, "start": "2025-03-29", "end": "2025-12-07", "current": False},
                     {"year": SEASON, "start": "2026-01-28", "end": "2026-12-02", "current": True}]}]}
@@ -43,18 +43,20 @@ def _stat(team: tuple[int, str], pos: str, minutes: int, rnd: random.Random, lea
     }
 
 
-def players_items(n_players: int = 45, seed: int = 7) -> list[dict]:
+def players_items(n_players: int = 45, seed: int = 7, league: int = LEAGUE, id_offset: int = 0,
+                  teams: list | None = None) -> list[dict]:
     rnd = random.Random(seed)
+    teams = teams or TEAMS
     items = []
     for i in range(n_players):
         pos = POSITIONS[i % len(POSITIONS)]
-        team = TEAMS[i % len(TEAMS)]
-        stats = [_stat(team, pos, rnd.randint(0, 2400), rnd)]
+        team = teams[i % len(teams)]
+        stats = [_stat(team, pos, rnd.randint(0, 2400), rnd, league=league)]
         if i == 3:  # trocou de time no meio do campeonato
-            stats.append(_stat(TEAMS[(i + 1) % 3], pos, 600, rnd))
+            stats.append(_stat(teams[(i + 1) % 3], pos, 600, rnd, league=league))
         if i == 4:  # também jogou outra competição: deve ser ignorada
             stats.append(_stat(team, pos, 900, rnd, league=73))
-        items.append({"player": {"id": 50000 + i, "name": f"Jogador {i}", "firstname": "J", "lastname": str(i),
+        items.append({"player": {"id": 50000 + id_offset + i, "name": f"Jogador {i}", "firstname": "J", "lastname": str(i),
                                  "age": 25, "birth": {"date": "2000-05-17", "place": "São Paulo", "country": "Brazil"},
                                  "nationality": "Brazil", "height": "181 cm", "weight": "77 kg",
                                  "injured": False, "photo": "p.png"},
@@ -73,26 +75,29 @@ def _paginate(items: list[dict], per_page: int = 20) -> list[dict]:
              "response": c} for k, c in enumerate(chunks)]
 
 
-def teams_body() -> dict:
-    return {"get": "teams", "errors": [], "results": len(TEAMS), "paging": {"current": 1, "total": 1},
-            "response": [{"team": {"id": t, "name": n, "country": "Brazil", "logo": "t.png"}, "venue": {}} for t, n in TEAMS]}
+def teams_body(teams: list | None = None) -> dict:
+    teams = teams or TEAMS
+    return {"get": "teams", "errors": [], "results": len(teams), "paging": {"current": 1, "total": 1},
+            "response": [{"team": {"id": t, "name": n, "country": "Brazil", "logo": "t.png"}, "venue": {}} for t, n in teams]}
 
 
 class FakeApi:
     """Mesma interface de ApiFootball (get/pages/requests_used). Responde /players por time, como a API,
     e pode imitar o limite de páginas do plano grátis (page_cap)."""
 
-    def __init__(self, items: list[dict] | None = None, per_page: int = 20, page_cap: int | None = None) -> None:
-        self.items = items if items is not None else players_items()
+    def __init__(self, items: list[dict] | None = None, per_page: int = 20, page_cap: int | None = None,
+                 league: int = LEAGUE, teams: list | None = None) -> None:
+        self.items = items if items is not None else players_items(league=league, teams=teams)
+        self.league, self.teams = league, teams
         self.per_page, self.page_cap = per_page, page_cap
         self.requests_used = 0
 
     def get(self, endpoint: str, **params) -> dict:
         self.requests_used += 1
         if endpoint == "leagues":
-            return leagues_body()
+            return leagues_body(params.get("id", self.league))
         if endpoint == "teams":
-            return teams_body()
+            return teams_body(self.teams)
         if endpoint == "players":
             page = params.get("page", 1)
             if self.page_cap and page > self.page_cap:

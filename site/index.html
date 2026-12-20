@@ -10,9 +10,15 @@
 </head>
 <body>
   <header class="top">
-    <div>
-      <h1>Moneyball</h1>
-      <p id="subtitle">Carregando dados…</p>
+    <div class="title-row">
+      <div>
+        <h1>Moneyball</h1>
+        <p id="subtitle">Carregando dados…</p>
+      </div>
+      <nav class="views" aria-label="Seção">
+        <a href="#ranking" id="navRank" aria-current="page">Ranking</a>
+        <a href="#perfil" id="navProfile">Perfil do jogador</a>
+      </nav>
     </div>
     <div class="filters" id="filters">
       <label>Competição
@@ -35,6 +41,48 @@
 
   <main>
     <p class="msg" id="msg" hidden></p>
+
+    <section id="viewProfile" class="profile" hidden>
+      <div class="card pick">
+        <label>Jogador
+          <input type="search" id="pSearch" list="pList" placeholder="Digite o nome do jogador" autocomplete="off">
+        </label>
+        <datalist id="pList"></datalist>
+      </div>
+      <div id="pEmpty" class="card hint-card">Escolha um jogador na busca acima ou clique num nome no ranking.</div>
+      <div id="pBody" hidden>
+        <section class="card p-head" id="pHead"></section>
+        <div class="grid">
+          <section class="card">
+            <div class="card-head">
+              <h2>Skills</h2>
+              <div class="seg" role="group" aria-label="Escala" id="pScale">
+                <button type="button" data-scale="adj" aria-pressed="true">Ajustado à liga</button>
+                <button type="button" data-scale="own" aria-pressed="false">Só a própria liga</button>
+              </div>
+            </div>
+            <div class="chart radar" id="pRadar"></div>
+            <div class="legend" id="pLegend"></div>
+            <p class="hint" id="pScaleNote"></p>
+          </section>
+          <section class="card">
+            <h2>Nível por skill</h2>
+            <div id="pBars" class="bars"></div>
+          </section>
+          <section class="card wide">
+            <h2>Métricas da temporada</h2>
+            <div class="table-wrap"><table class="rank" id="pMetrics"></table></div>
+          </section>
+          <section class="card wide">
+            <h2>Parecidos em todas as ligas</h2>
+            <p class="hint">Distância entre os percentis ajustados à liga, dentro do mesmo grupo de posição. 100 = idêntico.</p>
+            <div id="pSimilar"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <div id="viewRank">
 
     <section class="kpis" id="kpis"></section>
 
@@ -70,6 +118,7 @@
         <div class="table-wrap"><table class="rank" id="table"></table></div>
         <p class="hint">Clique numa linha para comparar (até 3). Cores: percentil no grupo, azul acima da mediana e vermelho abaixo. Score e percentis consideram só quem tem o mínimo de minutos definido no banco (<span id="dbMin"></span>).</p>
       </section>
+    </div>
     </div>
   </main>
 

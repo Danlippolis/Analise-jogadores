@@ -40,7 +40,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("migrate", help="aplica as migrations pendentes")
 
     ing = sub.add_parser("ingest", help="baixa jogadores e estatísticas de uma liga/temporada")
-    ing.add_argument("--league", type=int, default=int(os.environ.get("LEAGUE_ID", 71)), help="id da liga na API-Football (71 = Brasileirão Série A)")
+    ing.add_argument("--league", default=os.environ.get("LEAGUE_ID", "71"),
+                     help="id(s) da liga na API-Football, separados por vírgula (71 = Série A, 72 = Série B)")
     ing.add_argument("--season", type=int, default=int(os.environ.get("SEASON", date.today().year)))
     ing.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
     ing.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)), help="segundos entre chamadas")
@@ -67,8 +68,17 @@ def main(argv: list[str] | None = None) -> None:
             print("nada a aplicar" if not done else "aplicadas: " + ", ".join(done))
         elif a.cmd == "ingest":
             db.migrate(conn)
+            leagues = [int(x) for x in str(a.league).replace(" ", "").split(",") if x]
+            results = []
             with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:
-                print(json.dumps(ingest_players(conn, api, a.league, a.season)))
+                for lg in leagues:
+                    res = ingest_players(conn, api, lg, a.season)
+                    results.append({"league": lg, **res})
+                    print(json.dumps(results[-1]))
+                    if res["status"] == "partial":  # cota acabou: as próximas ligas ficam para a próxima execução
+                        break
+            if any(r["status"] != "ok" for r in results) or len(results) < len(leagues):
+                sys.exit(2)
         elif a.cmd in ("export", "serve"):
             out = a.out if a.cmd == "export" else Path("site/data.json")
             print(json.dumps(export.write(conn, out)))

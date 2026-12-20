@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       league:
-        description: "id da liga na API-Football (71 = Brasileirão Série A)"
-        default: "71"
+        description: "ids das ligas na API-Football, separados por vírgula (71 = Série A, 72 = Série B)"
+        default: "71,72"
       season:
         description: "temporada (ano). Vazio = variável SEASON do repositório ou ano atual"
         default: ""
@@ -70,7 +70,9 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
-          LEAGUE_ID: ${{ inputs.league || '71' }}
+          LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72' }}    # 71 = Série A, 72 = Série B
+          REQUEST_INTERVAL: ${{ vars.REQUEST_INTERVAL || '0.5' }}       # plano Pro: 300 req/min
+          MAX_REQUESTS: ${{ vars.MAX_REQUESTS || '1500' }}
           SEASON: ${{ inputs.season || vars.SEASON }}   # variável do repositório; vazio = ano atual
         run: |
           [ -n "$SEASON" ] || unset SEASON
