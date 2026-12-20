@@ -33,6 +33,18 @@ def _env(name: str) -> str:
     return v
 
 
+def _seasons(text: str) -> list[int]:
+    """'2024' / '2022,2023' / '2022-2025' -> lista de anos."""
+    out: list[int] = []
+    for part in str(text).replace(" ", "").split(","):
+        if "-" in part:
+            lo, hi = (int(x) for x in part.split("-"))
+            out.extend(range(lo, hi + 1))
+        elif part:
+            out.append(int(part))
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     ap = argparse.ArgumentParser(prog="moneyball")
@@ -44,13 +56,15 @@ def main(argv: list[str] | None = None) -> None:
     ing = sub.add_parser("ingest", help="baixa jogadores e estatísticas de uma liga/temporada")
     ing.add_argument("--league", default=os.environ.get("LEAGUE_ID", "71"),
                      help="id(s) da liga na API-Football, separados por vírgula (71 = Série A, 72 = Série B)")
-    ing.add_argument("--season", type=int, default=int(os.environ.get("SEASON", date.today().year)))
+    ing.add_argument("--season", default=os.environ.get("SEASON") or str(date.today().year),
+                     help="temporada(s), separadas por vírgula (ex.: 2022,2023,2024)")
     ing.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
     ing.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)), help="segundos entre chamadas")
     ing.add_argument("--no-lineups", action="store_true", help="não baixa as escalações (funções ficam como estão)")
 
     rol = sub.add_parser("roles", help="recalcula a função de cada jogador (escalação + estatística) e o mart")
-    rol.add_argument("--season", type=int, default=int(os.environ.get("SEASON", date.today().year)))
+    rol.add_argument("--season", default=os.environ.get("SEASON") or str(date.today().year),
+                     help="temporada(s), separadas por vírgula; 'all' = todas as que estão no banco")
 
     rep = sub.add_parser("report", help="top 15 de uma métrica, para conferir a carga")
     rep.add_argument("--league", type=int, default=71)
@@ -78,29 +92,42 @@ def main(argv: list[str] | None = None) -> None:
             db.migrate(conn)
             leagues = [int(x) for x in str(a.league).replace(" ", "").split(",") if x]
             results = []
-            expected = len(leagues) * (1 if a.no_lineups else 2)
+            seasons = _seasons(a.season)
+            expected = len(leagues) * len(seasons) * (1 if a.no_lineups else 2)
+            done_seasons: list[int] = []
             try:
                 with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:
-                    for lg in leagues:
-                        res = ingest_players(conn, api, lg, a.season, refresh=False)
-                        results.append({"league": lg, "step": "players", **res})
-                        print(json.dumps(results[-1]))
-                        if res["status"] == "partial":  # cota acabou: o resto fica para a próxima execução
-                            break
-                        if not a.no_lineups:
-                            res = ingest_lineups(conn, api, lg, a.season)
-                            results.append({"league": lg, "step": "lineups", **res})
+                    stop = False
+                    for season in seasons:
+                        done_seasons.append(season)
+                        for lg in leagues:
+                            res = ingest_players(conn, api, lg, season, refresh=False)
+                            results.append({"league": lg, "season": season, "step": "players", **res})
                             print(json.dumps(results[-1]))
-                            if res["status"] == "partial":
+                            if res["status"] == "partial":  # cota acabou: o resto fica para a próxima execução
+                                stop = True
                                 break
+                            if not a.no_lineups:
+                                res = ingest_lineups(conn, api, lg, season)
+                                results.append({"league": lg, "season": season, "step": "lineups", **res})
+                                print(json.dumps(results[-1]))
+                                if res["status"] == "partial":
+                                    stop = True
+                                    break
+                        if stop:
+                            break
             finally:  # mesmo com erro: o que entrou ganha função e aparece no mart
-                print(json.dumps(roles.classify(conn, a.season)))
+                for season in done_seasons:
+                    print(json.dumps(roles.classify(conn, season)))
                 db.refresh_mart(conn)
             if any(r["status"] != "ok" for r in results) or len(results) < expected:
                 sys.exit(2)
         elif a.cmd == "roles":
             db.migrate(conn)
-            print(json.dumps(roles.classify(conn, a.season)))
+            seasons = ([r[0] for r in conn.execute("SELECT DISTINCT season FROM core.player_season_stats ORDER BY 1")]
+                       if a.season == "all" else _seasons(a.season))
+            for season in seasons:
+                print(json.dumps(roles.classify(conn, season)))
             print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
         elif a.cmd == "refresh":
             db.migrate(conn)

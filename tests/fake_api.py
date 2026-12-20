@@ -19,14 +19,14 @@ def leagues_body(league: int = LEAGUE) -> dict:
                     {"year": SEASON, "start": "2026-01-28", "end": "2026-12-02", "current": True}]}]}
 
 
-def _stat(team: tuple[int, str], pos: str, minutes: int, rnd: random.Random, league: int = LEAGUE) -> dict:
+def _stat(team: tuple[int, str], pos: str, minutes: int, rnd: random.Random, league: int = LEAGUE, season: int = SEASON) -> dict:
     n = minutes / 90
     r = lambda k: int(rnd.random() * k * n)  # noqa: E731
     shots = r(2)
     duels = r(12) + 1
     return {
         "team": {"id": team[0], "name": team[1], "logo": "t.png"},
-        "league": {"id": league, "name": "Serie A", "country": "Brazil", "season": SEASON},
+        "league": {"id": league, "name": "Serie A", "country": "Brazil", "season": season},
         "games": {"appearences": max(1, int(n)), "lineups": int(n), "minutes": minutes, "number": None,
                   "position": pos, "rating": f"{6.3 + rnd.random():.6f}", "captain": False},
         "substitutes": {"in": 1, "out": 2, "bench": 3},
@@ -44,18 +44,18 @@ def _stat(team: tuple[int, str], pos: str, minutes: int, rnd: random.Random, lea
 
 
 def players_items(n_players: int = 45, seed: int = 7, league: int = LEAGUE, id_offset: int = 0,
-                  teams: list | None = None) -> list[dict]:
+                  teams: list | None = None, season: int = SEASON) -> list[dict]:
     rnd = random.Random(seed)
     teams = teams or TEAMS
     items = []
     for i in range(n_players):
         pos = POSITIONS[i % len(POSITIONS)]
         team = teams[i % len(teams)]
-        stats = [_stat(team, pos, rnd.randint(0, 2400), rnd, league=league)]
+        stats = [_stat(team, pos, rnd.randint(0, 2400), rnd, league=league, season=season)]
         if i == 3:  # trocou de time no meio do campeonato
-            stats.append(_stat(teams[(i + 1) % 3], pos, 600, rnd, league=league))
+            stats.append(_stat(teams[(i + 1) % 3], pos, 600, rnd, league=league, season=season))
         if i == 4:  # também jogou outra competição: deve ser ignorada
-            stats.append(_stat(team, pos, 900, rnd, league=73))
+            stats.append(_stat(team, pos, 900, rnd, league=73, season=season))
         items.append({"player": {"id": 50000 + id_offset + i, "name": f"Jogador {i}", "firstname": "J", "lastname": str(i),
                                  "age": 25, "birth": {"date": "2000-05-17", "place": "São Paulo", "country": "Brazil"},
                                  "nationality": "Brazil", "height": "181 cm", "weight": "77 kg",

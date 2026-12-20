@@ -48,10 +48,8 @@ def nearest(vec: list[float], centroids: dict[str, list[float]], allowed: tuple[
     return min(cands, key=lambda r: sum((a - b) ** 2 for a, b in zip(vec, centroids[r])))
 
 
-def classify(conn: psycopg.Connection, season: int) -> dict:
-    min_starts = _setting(conn, "role_min_starts", 5)
-    min_minutes = _setting(conn, "role_stats_min_minutes", 90)
-
+def _season_data(conn: psycopg.Connection, season: int) -> tuple[dict[int, Counter], dict[int, tuple]]:
+    """Jogos como titular por função e números por 90 de cada jogador na temporada."""
     starts: dict[int, Counter] = {}
     for pid, role, n in conn.execute(
             """SELECT fl.player_id, fl.slot_role, count(*) FROM core.fixture_lineup fl
@@ -59,7 +57,6 @@ def classify(conn: psycopg.Connection, season: int) -> dict:
                WHERE f.season = %s AND fl.starter AND fl.slot_role IS NOT NULL
                GROUP BY 1, 2""", (season,)):
         starts.setdefault(pid, Counter())[role] = n
-
     stats = {}
     cols = ", ".join(f"sum({c})::float" for c in FEATURES)
     for pid, pos, minutes, *vals in conn.execute(
@@ -67,28 +64,53 @@ def classify(conn: psycopg.Connection, season: int) -> dict:
                 FROM core.player_season_stats WHERE season = %s AND source = 'api_football'
                 GROUP BY player_id""", (season,)):
         stats[pid] = (pos, minutes or 0, [(v or 0.0) * 90 / minutes if minutes else 0.0 for v in vals])
+    return starts, stats
 
-    out: dict[int, dict] = {}
+
+def _by_lineup(starts: dict[int, Counter], min_starts: int) -> dict[int, dict]:
+    out = {}
     for pid, c in starts.items():
         if sum(c.values()) >= min_starts:
             role, share = pick(c)
             out[pid] = {"profile": role, "source": "lineup", "starts": sum(c.values()), "share": round(share, 3),
                         "detail": dict(c)}
+    return out
 
-    # padroniza cada número entre os jogadores de linha com minutos suficientes
+
+def _zscore(stats: dict[int, tuple]):
+    """Padroniza cada número entre os jogadores de linha da temporada com minutos suficientes."""
     base = [v for pos, m, v in stats.values() if pos != "Goalkeeper" and m >= CENTROID_MINUTES]
     if base:
         mean = [sum(col) / len(base) for col in zip(*base)]
         sd = [math.sqrt(sum((x - mu) ** 2 for x in col) / len(base)) or 1.0 for col, mu in zip(zip(*base), mean)]
     else:
         mean, sd = [0.0] * len(FEATURES), [1.0] * len(FEATURES)
-    z = lambda v: [(x - mu) / s for x, mu, s in zip(v, mean, sd)]  # noqa: E731
+    return lambda v: [(x - mu) / s for x, mu, s in zip(v, mean, sd)]
 
+
+def classify(conn: psycopg.Connection, season: int) -> dict:
+    min_starts = _setting(conn, "role_min_starts", 5)
+    min_minutes = _setting(conn, "role_stats_min_minutes", 90)
+
+    starts, stats = _season_data(conn, season)
+    out = _by_lineup(starts, min_starts)
+    z = _zscore(stats)
+
+    # centroides com os classificados pela escalação de todas as temporadas que têm escalação
+    # (cada temporada padronizada pela própria média): assim uma temporada sem escalação também é classificada
     groups: dict[str, list[list[float]]] = {}
-    for pid, info in out.items():
-        st = stats.get(pid)
-        if st and info["profile"] != "gk" and st[1] >= CENTROID_MINUTES:
-            groups.setdefault(info["profile"], []).append(z(st[2]))
+    seasons = [r[0] for r in conn.execute(
+        "SELECT DISTINCT f.season FROM core.fixture f WHERE f.lineups_loaded_at IS NOT NULL ORDER BY 1")]
+    for s in seasons:
+        if s == season:
+            lab, st_s, z_s = out, stats, z
+        else:
+            other_starts, st_s = _season_data(conn, s)
+            lab, z_s = _by_lineup(other_starts, min_starts), _zscore(st_s)
+        for pid, info in lab.items():
+            st = st_s.get(pid)
+            if st and info["profile"] != "gk" and st[1] >= CENTROID_MINUTES:
+                groups.setdefault(info["profile"], []).append(z_s(st[2]))
     centroids = {r: [sum(col) / len(vs) for col in zip(*vs)] for r, vs in groups.items() if len(vs) >= MIN_CENTROID}
 
     # empate na escalação (ex.: 7 jogos de volante e 7 de meia ofensivo): decide o perfil estatístico

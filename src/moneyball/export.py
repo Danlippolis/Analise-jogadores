@@ -39,7 +39,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     last_run = conn.execute("""SELECT finished_at, status FROM etl.load_run WHERE status IN ('ok', 'failed')
                                ORDER BY run_id DESC LIMIT 1""").fetchone()
 
-    cur = conn.execute("SELECT * FROM mart.player_card ORDER BY competition_id, season, player_id")
+    # só quem entrou em campo: inscritos sem minuto não têm o que mostrar e pesariam no arquivo
+    cur = conn.execute("SELECT * FROM mart.player_card WHERE minutes > 0 ORDER BY competition_id, season, player_id")
     cols = [d.name for d in cur.description]
     players = {}
     for row in cur:
@@ -51,7 +52,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             "groupSrc": r["group_source"], "roleStarts": r["role_starts"], "roleShare": r["role_share"],
             "roles": r["role_detail"],
             "apps": r["appearances"], "mins": r["minutes"], "rating": r["rating"],
-            "score": r["score"], "coverage": r["coverage"],
+            "score": r["score"], "coverage": r["coverage"], "scoreAdj": r["score_adj"],
             "wage": r["wage_annual"], "wageCur": r["wage_currency"], "wageVerified": r["wage_verified"],
             "value": r["market_value"], "valueCur": r["market_value_currency"],
             "height": r["height_cm"], "weight": r["weight_kg"], "birth": r["birth_date"],
@@ -65,7 +66,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         p = players.get((pid, comp, season))
         if p is not None:
             # [valor, percentil na própria liga, percentil ajustado à dificuldade]
-            p["m"][metric] = [round(float(value), 4), num(pct), num(pct_adj)]
+            p["m"][metric] = [round(float(value), 3), num(pct), num(pct_adj)]
     for pid, comp, season, gls, ast in conn.execute(
             "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
         p = players.get((pid, comp, season))
@@ -77,7 +78,27 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         if p is not None:
             p["sk"][skill] = [num(own), num(adj)]
 
-    num = lambda v: None if v is None else float(v)  # noqa: E731
+    # carreira: uma linha por temporada × competição × time (quem trocou de time no ano tem duas)
+    ids = {k[0] for k in players}
+    career: dict[int, list] = {}
+    for pid, season, comp, team, apps, mins, gls, ast, rating in conn.execute(
+            """SELECT st.player_id, st.season, st.competition_id, t.name, st.appearances, st.minutes, st.goals,
+                      st.assists, st.rating
+               FROM core.player_season_stats st JOIN core.team t USING (team_id)
+               WHERE st.source = 'api_football' AND st.minutes > 0
+               ORDER BY st.player_id, st.season, st.minutes DESC"""):
+        if pid in ids:
+            career.setdefault(pid, []).append([season, comp, team, apps, mins, gls, ast, num(rating) and round(num(rating), 2)])
+    # histórico de score por temporada (todas as competições do ano juntas, ponderadas pelos minutos)
+    hist: dict[int, list] = {}
+    for pid, season, mins, adj, own, group, comp, team in conn.execute(
+            """SELECT ss.player_id, ss.season, ss.minutes, ss.score_adj, ss.score_own, ss.position_group,
+                      ss.main_competition_id, t.name
+               FROM mart.player_season_score ss LEFT JOIN core.team t ON t.team_id = ss.main_team_id
+               WHERE ss.minutes > 0 ORDER BY ss.player_id, ss.season"""):
+        if pid in ids:
+            hist.setdefault(pid, []).append([season, num(adj), num(own), int(mins), group, comp, team])
+
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
@@ -88,6 +109,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "metrics": [{"key": m, "label": l, "dir": d, "kind": k} for m, l, d, k in metrics],
         "weights": weights,
         "players": list(players.values()),
+        "career": career,
+        "hist": hist,
     }
 
 

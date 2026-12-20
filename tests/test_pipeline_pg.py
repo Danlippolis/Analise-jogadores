@@ -259,3 +259,59 @@ def test_role_tie_broken_by_stats():
     assert pick({"am": 7, "dm": 7}) == ("dm", 0.5)          # sem estatística: ordem fixa
     cents = {"dm": [2.0, -1.0], "am": [-1.0, 2.0]}
     assert nearest([-0.5, 1.5], cents, ("dm", "am")) == "am"
+
+
+def test_seasons_parser():
+    from moneyball.cli import _seasons
+    assert _seasons("2026") == [2026]
+    assert _seasons("2022, 2024") == [2022, 2024]
+    assert _seasons("2022-2025") == [2022, 2023, 2024, 2025]
+
+
+def test_season_without_lineups_uses_other_seasons_centroids(conn):
+    from moneyball import roles
+    _roles_setup(conn)                                    # 2026 com escalações
+    roles.classify(conn, SEASON)
+    api25 = FakeApi(players_items(seed=11, season=2025))
+    ingest_players(conn, api25, LEAGUE, 2025, refresh=False)  # 2025 só com estatísticas
+    res = roles.classify(conn, 2025)
+    assert res["lineup"] == 0 and res["stats"] > 0 and res["centroids"]
+    db.refresh_mart(conn)
+    # com minutos, todo mundo tem função; sem função só quem não jogou
+    left = count(conn, """SELECT count(*) FROM mart.player_group g JOIN mart.player_season ps USING (player_id, competition_id, season)
+                          WHERE g.season = 2025 AND g.group_source = 'api' AND ps.minutes > 0""")
+    assert left == 0
+
+
+def test_adjusted_score_and_history(conn, tmp_path):
+    import json
+    from moneyball import export, roles
+    from fake_api import TEAMS
+    TB = [(2001, "B1"), (2002, "B2"), (2003, "B3")]
+    ingest_players(conn, FakeApi(league=71), 71, SEASON, refresh=False)
+    ingest_players(conn, FakeApi(players_items(league=72, id_offset=1000, teams=TB), league=72, teams=TB), 72, SEASON, refresh=False)
+    ingest_players(conn, FakeApi(players_items(seed=3, season=2025)), 71, 2025, refresh=False)
+    db.refresh_mart(conn)
+    # mesmos números na A e na B: na própria liga o score é igual; ajustado, o da B fica menor
+    pairs = conn.execute("""
+        SELECT a.score, a.score_adj, b.score, b.score_adj
+        FROM mart.player_card a
+        JOIN core.external_id xa ON xa.entity = 'player' AND xa.internal_id = a.player_id
+        JOIN core.external_id xb ON xb.entity = 'player' AND xb.external_id = (xa.external_id::int + 1000)::text
+        JOIN mart.player_card b ON b.player_id = xb.internal_id AND b.season = a.season
+        WHERE a.season = %s AND a.score IS NOT NULL AND xa.external_id::int < 51000""", (SEASON,)).fetchall()
+    assert pairs
+    for own_a, adj_a, own_b, adj_b in pairs:
+        assert own_a == own_b and adj_a >= adj_b
+    assert any(adj_a > adj_b for _, adj_a, _, adj_b in pairs)
+    # histórico: uma linha por jogador e temporada
+    two = conn.execute("""SELECT player_id FROM mart.player_season_score GROUP BY 1 HAVING count(*) = 2 LIMIT 1""").fetchone()
+    assert two
+    export.write(conn, tmp_path / "data.json")
+    data = json.loads((tmp_path / "data.json").read_text())
+    pid = str(_pid(conn, 50003))                          # trocou de time: duas linhas na carreira em 2026
+    seasons_2026 = [r for r in data["career"][pid] if r[0] == SEASON]
+    assert len(seasons_2026) == 2 and seasons_2026[0][4] >= seasons_2026[1][4]
+    assert [h[0] for h in data["hist"][str(two[0])]] == [2025, SEASON]
+    assert all(p["mins"] > 0 for p in data["players"])
+    assert any(p["scoreAdj"] is not None for p in data["players"])
