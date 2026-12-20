@@ -31,6 +31,7 @@ class ApiFootball:
     max_requests: int = 90             # teto desta execução (o grátis tem 100/dia)
     timeout: float = 30.0
     requests_used: int = 0
+    page_cap: int | None = None        # descoberto na 1ª recusa do plano; evita pedir páginas que ele não dá
     transport: httpx.BaseTransport | None = field(default=None, repr=False)  # para testes
     _last: float = field(default=0.0, repr=False)
     _client: httpx.Client | None = field(default=None, repr=False)
@@ -96,12 +97,17 @@ class ApiFootball:
                 body = self.get(endpoint, **params, page=page)
             except PlanLimit as e:
                 if page > 1 and "page" in str(e).lower():
-                    log.warning("%s %s: o plano só deixa ler até a página %s; o resto ficou de fora (%s)",
-                                endpoint, params, page - 1, e)
+                    self.page_cap = page - 1
+                    log.warning("%s %s: o plano só deixa ler até a página %s; o resto ficou de fora",
+                                endpoint, params, self.page_cap)
                     return
                 raise
             yield page, body
             total = (body.get("paging") or {}).get("total") or 1
             if page >= total:
+                return
+            if self.page_cap and page >= self.page_cap:
+                log.warning("%s %s: %s páginas, o plano só dá %s; o resto ficou de fora",
+                            endpoint, params, total, self.page_cap)
                 return
             page += 1

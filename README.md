@@ -72,6 +72,7 @@ erDiagram
 |---|---|
 | `raw` | `api_response`: cada resposta da API em JSONB, com hash para não gravar duas vezes. Dá para reprocessar sem gastar cota. |
 | `core` | Entidades com **id interno** (`competition`, `season`, `team`, `player`) e `external_id`, que liga o id de cada fonte (API-Football, Capology, Transfermarkt) ao id interno. Fatos: `player_season_stats` (grão jogador × time × competição × temporada), `player_wage`, `player_market_value`, `player_contract`, `player_role`. |
+| `mart` (cobertura) | `team_coverage`: minutos somados por time contra a mediana da liga. Time bem abaixo de 100% provavelmente teve jogadores cortados pelo limite de páginas do plano. |
 | `etl` | `load_run` (cada execução: status, requisições, linhas, erro) e `setting` (parâmetros das views). |
 | `mart` | Views: `player_season` (soma os times de quem trocou de clube, nota ponderada por minutos), `player_group`, `player_metric` (formato longo, uma linha por métrica) e `player_percentile`. `metric_def` é o catálogo de métricas, com rótulo e sentido. |
 

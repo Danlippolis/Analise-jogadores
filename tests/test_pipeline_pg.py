@@ -126,3 +126,9 @@ def test_score_and_export(conn, tmp_path):
     p = next(x for x in data["players"] if x["score"] is not None)
     assert set(p["m"]) and all(len(v) == 2 for v in p["m"].values())
     assert data["lastLoad"]["status"] == "ok"
+
+
+def test_team_coverage(conn):
+    ingest_players(conn, FakeApi(), LEAGUE, SEASON)
+    rows = conn.execute("SELECT team, players, pct_of_median FROM mart.team_coverage ORDER BY team").fetchall()
+    assert len(rows) == 3 and all(r[2] > 0 for r in rows)

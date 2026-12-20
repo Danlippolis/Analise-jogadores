@@ -70,3 +70,19 @@ def test_plan_season_error_is_plan_limit():
     body = {"errors": {"plan": "Free plans do not have access to this season, try from 2022 to 2024."}, "response": []}
     with client(lambda r: httpx.Response(200, json=body)) as api, pytest.raises(PlanLimit):
         api.get("players", league=71, season=2026)
+
+
+def test_page_cap_is_remembered():
+    calls = []
+
+    def handler(req):
+        page = int(req.url.params["page"])
+        calls.append(page)
+        if page > 3:
+            return httpx.Response(200, json={"errors": {"plan": "Free plans are limited to a maximum value of 3 for the Page parameter"}, "response": []})
+        return httpx.Response(200, json={"errors": [], "paging": {"current": page, "total": 5}, "response": []})
+
+    with client(handler) as api:
+        list(api.pages("players", team=1))
+        list(api.pages("players", team=2))
+    assert calls == [1, 2, 3, 4, 1, 2, 3]  # o 2º time não pede a página 4
