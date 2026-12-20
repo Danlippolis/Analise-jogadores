@@ -31,7 +31,7 @@
     if (k === 'wage' || k === 'value') return money(v);
     var m = MET[k];
     if (m && m.kind === 'rate') return NF[0].format(v * 100) + '%';
-    if (k === 'score' || k === 'mins') return NF[0].format(v);
+    if (k === 'score' || k === 'scoreAdj' || k === 'mins') return NF[0].format(v);
     return NF[Math.abs(v) >= 10 ? 1 : 2].format(v);
   }
   function pctBg(pc) {
@@ -40,8 +40,8 @@
     return 'background:rgba(var(' + (d >= 0 ? '--pos' : '--neg') + '),' + a.toFixed(3) + ')';
   }
   function key(p) { return p.comp + '|' + p.season + '|' + p.id; }
-  function label(k) { return k === 'score' ? 'Score do perfil' : k === 'wage' ? 'Salário anual' : k === 'value' ? 'Valor de mercado' : k === 'mins' ? 'Minutos' : (MET[k] ? MET[k].label : k); }
-  function val(p, k) { return k === 'score' ? p.score : k === 'wage' ? p.wage : k === 'value' ? p.value : k === 'mins' ? p.mins : (p.m[k] ? p.m[k][0] : null); }
+  function label(k) { return k === 'scoreAdj' ? 'Score ajustado à liga' : k === 'score' ? 'Score na função (liga)' : k === 'wage' ? 'Salário anual' : k === 'value' ? 'Valor de mercado' : k === 'mins' ? 'Minutos' : (MET[k] ? MET[k].label : k); }
+  function val(p, k) { return k === 'scoreAdj' ? p.scoreAdj : k === 'score' ? p.score : k === 'wage' ? p.wage : k === 'value' ? p.value : k === 'mins' ? p.mins : (p.m[k] ? p.m[k][0] : null); }
   function pct(p, k) { return p.m[k] ? p.m[k][1] : null; }
 
   // ---------- recorte atual ----------
@@ -50,8 +50,9 @@
   function slice() {
     var comp = ui.comp, pool = D.players.filter(function (p) { return p.comp + '|' + p.season === comp; });
     var groups = {};
-    pool.forEach(function (p) { groups[p.group] = (groups[p.group] || 0) + 1; });
-    if (!groups[ui.group]) ui.group = groups.dm ? 'dm' : groups.MID ? 'MID' : Object.keys(groups).sort(byOrder)[0];
+    // só funções com alguém no mínimo de minutos do score: as outras não teriam ranking
+    pool.forEach(function (p) { if (p.mins >= D.settings.minMinutes) groups[p.group] = (groups[p.group] || 0) + 1; });
+    if (!groups[ui.group]) ui.group = groups.dm ? 'dm' : Object.keys(groups).sort(byOrder)[0];
     var inGroup = pool.filter(function (p) { return p.group === ui.group; });
     var keys = (D.weights[ui.group] || []).map(function (w) { return w[0]; });
     var q = ui.search.trim().toLowerCase(), ageMax = +ui.ageMax || 0;
@@ -81,7 +82,7 @@
     $('fMinOut').textContent = ui.minMins + ' min';
     $('fAge').value = ui.ageMax;
     $('fSearch').value = ui.search;
-    var opts = ['score'].concat(C.hasWage ? ['wage'] : [], C.hasValue ? ['value'] : [], ['mins'], C.keys, D.metrics.map(function (m) { return m.key; }).filter(function (k) { return C.keys.indexOf(k) < 0; }));
+    var opts = ['score', 'scoreAdj'].concat(C.hasWage ? ['wage'] : [], C.hasValue ? ['value'] : [], ['mins'], C.keys, D.metrics.map(function (m) { return m.key; }).filter(function (k) { return C.keys.indexOf(k) < 0; }));
     if (opts.indexOf(ui.x) < 0) ui.x = C.hasWage ? 'wage' : (C.keys[0] || 'mins');
     if (opts.indexOf(ui.y) < 0) ui.y = 'score';
     var html = opts.map(function (k) { return '<option value="' + k + '">' + esc(label(k)) + '</option>'; }).join('');
@@ -239,7 +240,8 @@
       { k: 'name', l: 'Jogador', cls: 'l', get: function (p) { return p.name.toLowerCase(); }, dir: 1 },
       { k: 'age', l: 'Idade', get: function (p) { return p.age; }, dir: 1 },
       { k: 'mins', l: 'Min', get: function (p) { return p.mins; } },
-      { k: 'score', l: 'Score', get: function (p) { return p.score; } }
+      { k: 'score', l: 'Score', title: 'Score na função, dentro da própria liga', get: function (p) { return p.score; } },
+      { k: 'scoreAdj', l: 'Ajust.', title: 'Score ajustado à liga: comparável entre Série A e B', get: function (p) { return p.scoreAdj; } }
     ];
     if (C.hasWage) cols.push({ k: 'wage', l: 'Salário/ano', get: function (p) { return p.wage; } });
     if (C.hasValue) cols.push({ k: 'value', l: 'Valor', get: function (p) { return p.value; } });
@@ -262,6 +264,7 @@
           (p.groupSrc === 'stats' ? ' <span class="tag" title="Poucos jogos como titular: função estimada pelas estatísticas">est.</span>' : '') + '<span class="pc">' + esc(p.team) + (p.nat ? ' · ' + esc(p.nat) : '') + '</span></td>' +
         '<td>' + (fin(p.age) ? p.age : '—') + '</td><td>' + fmt('mins', p.mins) + '</td>' +
         '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' : '<span class="dim">—</span>') + '</td>' +
+        '<td>' + (fin(p.scoreAdj) ? '<b>' + fmt('scoreAdj', p.scoreAdj) + '</b>' : '<span class="dim">—</span>') + '</td>' +
         (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + '</td>' : '') +
         C.keys.map(function (k) { return '<td style="' + pctBg(pct(p, k)) + '" title="' + (fin(pct(p, k)) ? 'Percentil ' + NF[0].format(pct(p, k)) : 'Fora do percentil') + '">' + fmt(k, val(p, k)) + '</td>'; }).join('') + '</tr>';
     });
@@ -390,6 +393,102 @@
     return s + '</svg>';
   }
 
+
+  // ---------- jogador como entidade: cabeçalho, histórico de score e carreira ----------
+  function seasonScore(h) { return h[1]; }
+  function renderPlayerHead(p, rows) {
+    var latest = rows[0], car = D.career[p.id] || [], hist = D.hist[p.id] || [];
+    var tot = { apps: 0, mins: 0, gls: 0, ast: 0 }, seasons = {}, teams = {};
+    car.forEach(function (r) { seasons[r[0]] = 1; teams[r[2]] = 1; tot.apps += r[3] || 0; tot.mins += r[4] || 0; tot.gls += r[5] || 0; tot.ast += r[6] || 0; });
+    var scored = hist.filter(function (h) { return fin(seasonScore(h)); });
+    var last = scored[scored.length - 1], prev = scored[scored.length - 2];
+    var lc = compOf(latest);
+    var born = latest.birth ? new Date(latest.birth + 'T12:00:00').toLocaleDateString('pt-BR') : null;
+    var facts = [
+      ['Equipe atual', esc(latest.team) + ' <small>' + esc(lc.name + ' ' + lc.season) + '</small>'],
+      ['Função', roleHtml(latest)],
+      ['Temporadas', Object.keys(seasons).length], ['Equipes', Object.keys(teams).length],
+      ['Jogos', NF[0].format(tot.apps)], ['Minutos', NF[0].format(tot.mins)], ['Gols', tot.gls], ['Assist.', tot.ast]
+    ];
+    var delta = last && prev ? last[1] - prev[1] : null;
+    $('pHead').innerHTML = (latest.photo ? '<img src="' + esc(latest.photo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+      '<div><h2>' + esc(latest.name) + '</h2><p class="sub">' + (latest.nat ? esc(latest.nat) : '') +
+      (fin(latest.age) ? ' · ' + latest.age + ' anos' : '') + (born ? ' (' + born + ')' : '') +
+      (latest.height ? ' · ' + latest.height + ' cm' : '') + (latest.weight ? ' · ' + latest.weight + ' kg' : '') + '</p>' +
+      '<div class="facts">' + facts.map(function (f) { return '<div><span>' + f[0] + '</span> <b>' + f[1] + '</b></div>'; }).join('') + '</div>' +
+      '<p class="roles">Totais nas competições carregadas (Série A e B).</p></div>' +
+      '<div class="scorebox"><div class="k">Score ajustado' + (last ? ' · ' + last[0] : '') + '</div>' +
+      '<div class="big">' + (last ? NF[0].format(last[1]) : '—') + '</div>' +
+      '<div class="d">' + (last ? esc(ROLE[last[4]] || last[4]) + (delta != null ? ' · <span class="' + (delta >= 0 ? 'up' : 'down') + '">' + (delta >= 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> vs ' + prev[0] : '') : 'sem temporada com ' + D.settings.minMinutes + '+ min') + '</div></div>';
+  }
+
+  function renderHistory(p) {
+    var el = $('pHist'), hist = (D.hist[p.id] || []).slice().sort(function (a, b) { return a[0] - b[0]; });
+    if (!hist.length) { el.innerHTML = '<p class="hint">Sem temporadas carregadas.</p>'; $('pHistLegend').innerHTML = ''; return; }
+    var y0 = hist[0][0], y1 = hist[hist.length - 1][0];
+    if (y1 - y0 < 2) { y0 -= 1; y1 += 1; }
+    var W = Math.max(320, el.clientWidth || 700), H = 230, m = { l: 36, r: 16, t: 26, b: 30 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var sx = function (y) { return m.l + (y - y0) / (y1 - y0) * iw; }, sy = function (v) { return m.t + (1 - v / 100) * ih; };
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Score por temporada de ' + esc(p.name) + '">';
+    [0, 25, 50, 75, 100].forEach(function (v) {
+      s += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + sy(v) + '" y2="' + sy(v) + '"' + (v === 50 ? ' stroke-dasharray="3 3"' : '') + '/><text x="' + (m.l - 6) + '" y="' + (sy(v) + 4) + '" text-anchor="end">' + v + '</text>';
+    });
+    for (var y = y0; y <= y1; y++) s += '<text x="' + sx(y) + '" y="' + (H - 8) + '" text-anchor="middle">' + y + '</text>';
+    function path(j) {
+      var d = '', on = false;
+      hist.forEach(function (h) { if (fin(h[j])) { d += (on ? 'L' : 'M') + sx(h[0]).toFixed(1) + ' ' + sy(h[j]).toFixed(1); on = true; } else on = false; });
+      return d;
+    }
+    s += '<path class="hist-own" d="' + path(2) + '"/><path class="hist-adj" d="' + path(1) + '"/>';
+    hist.forEach(function (h, i) {
+      var x = sx(h[0]);
+      if (fin(h[1])) {
+        s += '<circle class="vx" cx="' + x.toFixed(1) + '" cy="' + sy(h[1]).toFixed(1) + '" r="5" fill="var(--s1)"/>' +
+             '<text class="pt-lbl" x="' + x.toFixed(1) + '" y="' + (sy(h[1]) - 10).toFixed(1) + '" text-anchor="middle">' + NF[0].format(h[1]) + '</text>';
+      } else {
+        s += '<circle class="gap" cx="' + x.toFixed(1) + '" cy="' + sy(0).toFixed(1) + '" r="4.5"/>';
+      }
+      s += '<circle class="hit" data-h="' + i + '" cx="' + x.toFixed(1) + '" cy="' + (fin(h[1]) ? sy(h[1]) : sy(0)).toFixed(1) + '" r="13"/>';
+    });
+    el.innerHTML = s + '</svg>';
+    el._hist = hist;
+    $('pHistLegend').innerHTML = '<span><i style="background:var(--s1)"></i>Ajustado à liga</span><span><i class="line"></i>Na própria liga</span><span><i style="background:var(--panel);border:1.5px solid var(--neutral)"></i>Sem score (&lt; ' + D.settings.minMinutes + ' min)</span>';
+  }
+
+  function renderCareer(p) {
+    var car = (D.career[p.id] || []).slice().sort(function (a, b) { return b[0] - a[0] || a[1] - b[1] || b[4] - a[4]; });
+    var rowsBy = {};
+    D.players.forEach(function (r) { if (r.id === p.id) rowsBy[r.comp + '|' + r.season] = r; });
+    var span = {};
+    car.forEach(function (r) { var k = r[1] + '|' + r[0]; span[k] = (span[k] || 0) + 1; });
+    var h = '<thead><tr><th class="l">Temporada</th><th class="l">Competição</th><th class="l">Equipe</th><th class="l">Função</th>' +
+      '<th>Jogos</th><th>Min</th><th>Gols</th><th>Assist.</th><th>Nota</th>' +
+      '<th title="Score na função, dentro da própria liga">Score liga</th><th title="Score ajustado à liga">Score ajust.</th></tr></thead><tbody>';
+    var seen = {}, lastSeason = null;
+    car.forEach(function (r) {
+      var gk = r[1] + '|' + r[0], pr = rowsBy[gk], c = D.competitions.filter(function (x) { return x.id === r[1] && x.season === r[0]; })[0];
+      var rk = pr ? key(pr) : '', first = !seen[gk];
+      h += '<tr' + (pr ? ' data-row="' + esc(rk) + '"' : '') + (rk === P.key ? ' class="on"' : '') + '>' +
+        '<td class="l season">' + (r[0] !== lastSeason ? r[0] : '') + '</td>' +
+        '<td class="l">' + (c ? esc(c.name) + (c.strength !== 1 ? ' <small>nível ' + NF[2].format(c.strength) + '</small>' : '') : '—') + '</td>' +
+        '<td class="l">' + esc(r[2]) + '</td>';
+      if (first) {
+        var n = span[gk];
+        h += '<td class="l" rowspan="' + n + '">' + (pr ? esc(ROLE[pr.group] || pr.group) + (pr.groupSrc === 'stats' ? ' <span class="tag" title="Função estimada pelas estatísticas">est.</span>' : '') : '—') + '</td>';
+      }
+      h += '<td>' + (r[3] == null ? '—' : r[3]) + '</td><td>' + NF[0].format(r[4]) + '</td><td>' + (r[5] == null ? '—' : r[5]) + '</td><td>' + (r[6] == null ? '—' : r[6]) + '</td>' +
+        '<td>' + (fin(r[7]) ? NF[2].format(r[7]) : '—') + '</td>';
+      if (first) {
+        var n2 = span[gk];
+        h += '<td class="sc" rowspan="' + n2 + '">' + (pr && fin(pr.score) ? NF[0].format(pr.score) : '<span class="dim">—</span>') + '</td>' +
+             '<td class="sc" rowspan="' + n2 + '">' + (pr && fin(pr.scoreAdj) ? NF[0].format(pr.scoreAdj) : '<span class="dim">—</span>') + '</td>';
+      }
+      h += '</tr>';
+      seen[gk] = 1; lastSeason = r[0];
+    });
+    $('pCareer').innerHTML = h + '</tbody>';
+  }
+
   function renderProfile() {
     if (!pIndex) buildPlayerIndex();
     var rows = P.id != null ? profileRows(P.id) : [];
@@ -399,18 +498,11 @@
     var p = rows.filter(function (r) { return key(r) === P.key; })[0] || rows[0];
     P.key = key(p);
     var c = compOf(p), skills = skillList(p);
-    var facts = [
-      ['Competição', esc(c.name) + ' ' + c.season + ' <span class="lvl" title="' + esc(c.note || '') + '">nível ' + NF[2].format(c.strength) + '</span>'],
-      ['Função', roleHtml(p)], ['Minutos', fmt('mins', p.mins)], ['Jogos', p.apps == null ? '—' : p.apps],
-      ['Nota', fin(p.rating) ? NF[2].format(p.rating) : '—'], ['Gols', p.gls == null ? '—' : p.gls], ['Assist.', p.ast == null ? '—' : p.ast],
-      ['Score na função', fin(p.score) ? NF[0].format(p.score) : '—']
-    ];
-    $('pHead').innerHTML = (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
-      '<div><h2>' + esc(p.name) + '</h2><p class="sub">' + esc(p.team) + (p.teams > 1 ? ' (e mais ' + (p.teams - 1) + ' time)' : '') + (p.nat ? ' · ' + esc(p.nat) : '') +
-      (fin(p.age) ? ' · ' + p.age + ' anos' : '') + (p.height ? ' · ' + p.height + ' cm' : '') + (p.weight ? ' · ' + p.weight + ' kg' : '') + '</p>' +
-      '<div class="facts">' + facts.map(function (f) { return '<div><span>' + f[0] + '</span> <b>' + f[1] + '</b></div>'; }).join('') + '</div>' +
-      rolesLine(p) +
-      (rows.length > 1 ? '<div class="chips">' + rows.map(function (r) { var rc = compOf(r); return '<button type="button" data-row="' + esc(key(r)) + '" aria-pressed="' + (key(r) === P.key) + '">' + esc(rc.name + ' ' + rc.season) + ' · ' + fmt('mins', r.mins) + ' min</button>'; }).join('') + '</div>' : '') + '</div>';
+    renderPlayerHead(p, rows);
+    renderHistory(p);
+    renderCareer(p);
+    $('pSelTitle').innerHTML = 'Temporada selecionada: <b>' + esc(c.name + ' ' + c.season) + '</b> · ' + esc(p.team) + ' · ' + esc(ROLE[p.group] || p.group) +
+      ' · ' + fmt('mins', p.mins) + ' min';
 
     Array.prototype.forEach.call($('pScale').querySelectorAll('button'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-scale') === P.scale)); });
     var eligible = p.mins >= D.settings.minMinutes;
@@ -486,7 +578,16 @@
       var hit = pIndex.filter(function (x) { return x.label === e.target.value; })[0];
       if (hit) location.hash = 'perfil-' + hit.id;
     });
-    $('pHead').addEventListener('click', function (e) { var b = e.target.closest('[data-row]'); if (b) { P.key = b.getAttribute('data-row'); renderProfile(); } });
+    $('pCareer').addEventListener('click', function (e) { var b = e.target.closest('[data-row]'); if (b) { P.key = b.getAttribute('data-row'); renderProfile(); } });
+    var hs = $('pHist');
+    hs.addEventListener('mousemove', function (e) {
+      var t = e.target.closest('.hit'); if (!t || !hs._hist) return untip();
+      var h = hs._hist[+t.getAttribute('data-h')], c = D.competitions.filter(function (x) { return x.id === h[5] && x.season === h[0]; })[0];
+      tip('<b>' + h[0] + '</b> · ' + esc(h[6] || '') + (c ? ' <span class="m">' + esc(c.name) + '</span>' : '') + '<br>' + esc(ROLE[h[4]] || h[4]) + ' · ' + NF[0].format(h[3]) + ' min' +
+        '<br>Score ajustado: <b>' + (fin(h[1]) ? NF[0].format(h[1]) : '—') + '</b> · na liga: ' + (fin(h[2]) ? NF[0].format(h[2]) : '—') +
+        (fin(h[1]) ? '' : '<br><span class="m">Menos de ' + D.settings.minMinutes + ' min: sem score</span>'), e);
+    });
+    hs.addEventListener('mouseleave', untip);
     $('pScale').addEventListener('click', function (e) { var b = e.target.closest('[data-scale]'); if (b) { P.scale = b.getAttribute('data-scale'); renderProfile(); } });
     var rd = $('pRadar');
     rd.addEventListener('mousemove', function (e) {

@@ -151,3 +151,22 @@ small { color: var(--muted); }
 @media (max-width: 600px) { .p-head img { width: 64px; height: 64px; } .filters .grow { grid-column: auto; } main { padding: 10px; } .top { position: static; } }
 .roles { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
 .roles b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* perfil do jogador */
+.p-head .scorebox { margin-left: auto; text-align: right; min-width: 150px; }
+.scorebox .big { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.scorebox .k { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.scorebox .d { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.scorebox .up { color: rgb(var(--pos)); } .scorebox .down { color: rgb(var(--neg)); }
+.chart .hist-own { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+.chart .hist-adj { stroke: var(--s1); stroke-width: 2; fill: none; }
+.chart .gap { fill: var(--panel); stroke: var(--neutral); stroke-width: 1.5; }
+.chart .pt-lbl { fill: var(--text); font-weight: 600; }
+.career td.sc { font-weight: 600; font-variant-numeric: tabular-nums; }
+.career tr[data-row] { cursor: pointer; }
+.career tr.on td { background: var(--panel-2); }
+.career tr.on td:first-child { box-shadow: inset 3px 0 0 var(--s1); }
+.career td.season { font-weight: 700; }
+.sel-title { margin: 6px 0 -4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.sel-title b { color: var(--text); }
+#pBody > .grid { margin-top: 16px; }

@@ -51,6 +51,16 @@ Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, id
 - **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência antes do percentil, que passa a ser calculado com todas as ligas da temporada juntas. Por 90: × nível (ou ÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. Série A = 1,00 (Opta Power Rankings, ago/2026: 80,1 pontos); Série B = 0,85, **estimativa**, porque a Opta não publica a Série B. Para mudar: `UPDATE mart.competition_strength SET strength = 0.8 WHERE external_id = '72';`
 - O radar mostra o ajustado (cheio) e o da própria liga (tracejado). Um botão troca para só a própria liga.
 
+### Score ajustado à liga e histórico
+
+- **Score na função (liga)** — `mart.player_score`: média ponderada dos percentis das métricas da função (`mart.profile_weight`), entre os jogadores da mesma função na mesma competição e temporada.
+- **Score ajustado** — `mart.player_score_adj`: a mesma conta com o percentil ajustado à dificuldade (`mart.player_metric_adj`), que junta todas as ligas da temporada. É o número para comparar Série A com Série B.
+- **Histórico** — `mart.player_season_score`: um score por jogador e temporada (competições do mesmo ano ponderadas pelos minutos), com função e equipe principais. Só com 450+ minutos (`etl.setting.min_minutes`).
+
+O perfil (`#perfil-<id>`) é do jogador, não de uma temporada: dados pessoais, totais de carreira, gráfico do score ano a ano e a tabela por temporada e equipe; clicar numa temporada mostra skills, métricas e parecidos dela.
+
+Temporadas anteriores entram com `python -m moneyball ingest --season 2022-2025` (ou o workflow com `season` = `2022,2023`). A carga diária só pega a temporada atual; as antigas não mudam.
+
 ### Função do jogador (volante, ponta, lateral...)
 
 A API só dá o setor (goleiro, defensor, meio-campista, atacante). A função vem de três fontes, nesta ordem:

@@ -53,6 +53,20 @@
       <div id="pBody" hidden>
         <section class="card p-head" id="pHead"></section>
         <div class="grid">
+          <section class="card wide">
+            <div class="card-head">
+              <h2>Score por temporada</h2>
+              <div class="legend" id="pHistLegend"></div>
+            </div>
+            <div class="chart" id="pHist"></div>
+            <p class="hint">Score ajustado à liga: posição do jogador entre todos da mesma função na temporada, somando Série A e B, com a produção de cada liga levada ao nível da referência (0 a 100). Só com 450+ minutos na temporada.</p>
+          </section>
+          <section class="card wide">
+            <h2>Carreira por temporada e equipe</h2>
+            <div class="table-wrap"><table class="rank career" id="pCareer"></table></div>
+            <p class="hint">Clique numa temporada para ver as skills, as métricas e os parecidos dela logo abaixo.</p>
+          </section>
+          <h3 class="sel-title wide" id="pSelTitle"></h3>
           <section class="card">
             <div class="card-head">
               <h2>Skills</h2>
