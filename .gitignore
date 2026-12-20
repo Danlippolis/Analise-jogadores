@@ -170,7 +170,7 @@ conda-meta/
 .ropeproject
 
 # mkdocs/Zensical documentation
-/site
+# /site  (mkdocs) desativado: site/ é a página do projeto
 
 # mypy
 .mypy_cache/
@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# projeto
+site/data.json
+site/*.tmp

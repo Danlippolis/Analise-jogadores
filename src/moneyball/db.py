@@ -1,0 +1,156 @@
+"""Conexão, migrations e gravação no Postgres (Neon)."""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any, Iterable
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+log = logging.getLogger(__name__)
+def _migrations_dir() -> Path:
+    """db/migrations do repositório: pela variável MONEYBALL_MIGRATIONS, pela pasta atual ou ao lado do código."""
+    import os
+    for cand in (os.environ.get("MONEYBALL_MIGRATIONS"), Path.cwd() / "db" / "migrations",
+                 Path(__file__).resolve().parents[2] / "db" / "migrations"):
+        if cand and Path(cand).is_dir():
+            return Path(cand)
+    raise FileNotFoundError("pasta db/migrations não encontrada: rode a partir da raiz do repositório "
+                            "ou defina MONEYBALL_MIGRATIONS")
+
+
+def connect(url: str) -> psycopg.Connection:
+    # autocommit: cada `with conn.transaction()` é uma transação de verdade (sem isso o psycopg abre uma
+    # transação implícita e os blocos viram savepoints dentro dela, e nada é gravado até o fim).
+    # prepare_threshold=None: o pooler do Neon (host com "-pooler") não guarda prepared statements.
+    return psycopg.connect(url, autocommit=True, prepare_threshold=None, application_name="moneyball-etl")
+
+
+# ---------- migrations ----------
+
+def migrate(conn: psycopg.Connection, folder: Path | None = None) -> list[str]:
+    """Aplica, em ordem, os .sql de db/migrations ainda não aplicados. Cada arquivo numa transação."""
+    folder = folder or _migrations_dir()
+    if not any(folder.glob("*.sql")):
+        raise FileNotFoundError(f"nenhuma migration em {folder}")
+    with conn.transaction():
+        conn.execute("""CREATE TABLE IF NOT EXISTS public.schema_migration (
+                          version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())""")
+    done = {r[0] for r in conn.execute("SELECT version FROM public.schema_migration")}
+    applied = []
+    for f in sorted(folder.glob("*.sql")):
+        if f.name in done:
+            continue
+        with conn.transaction():
+            conn.execute(f.read_text(encoding="utf-8"))
+            conn.execute("INSERT INTO public.schema_migration (version) VALUES (%s)", (f.name,))
+        log.info("migration aplicada: %s", f.name)
+        applied.append(f.name)
+    return applied
+
+
+# ---------- controle de carga ----------
+
+def start_run(conn: psycopg.Connection, job: str, params: dict) -> int:
+    with conn.transaction():
+        return conn.execute("INSERT INTO etl.load_run (job, params) VALUES (%s, %s) RETURNING run_id",
+                            (job, Jsonb(params))).fetchone()[0]
+
+
+def finish_run(conn: psycopg.Connection, run_id: int, status: str, requests_used: int,
+               rows: int, error: str | None = None) -> None:
+    with conn.transaction():
+        conn.execute("""UPDATE etl.load_run SET finished_at = now(), status = %s, requests_used = %s,
+                          rows_upserted = %s, error = %s WHERE run_id = %s""",
+                     (status, requests_used, rows, error, run_id))
+
+
+# ---------- raw ----------
+
+def save_raw(conn: psycopg.Connection, *, source: str, endpoint: str, params: dict, page: int | None,
+             payload: Any, payload_hash: str, run_id: int) -> int:
+    """Grava a resposta; se a mesma resposta já existe, devolve o raw_id dela."""
+    row = conn.execute(
+        """INSERT INTO raw.api_response (source, endpoint, params, page, payload, payload_hash, run_id)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (source, endpoint, payload_hash) DO NOTHING
+           RETURNING raw_id""",
+        (source, endpoint, Jsonb(params), page, Jsonb(payload), payload_hash, run_id)).fetchone()
+    if row:
+        return row[0]
+    return conn.execute("SELECT raw_id FROM raw.api_response WHERE source = %s AND endpoint = %s AND payload_hash = %s",
+                        (source, endpoint, payload_hash)).fetchone()[0]
+
+
+# ---------- dimensões com id interno ----------
+
+_DIM = {
+    "competition": ("core.competition", "competition_id", ("name", "country", "kind", "logo_url")),
+    "team": ("core.team", "team_id", ("name", "logo_url")),
+    "player": ("core.player", "player_id", ("name", "first_name", "last_name", "birth_date", "birth_place",
+                                            "birth_country", "nationality", "height_cm", "weight_kg", "photo_url")),
+}
+
+
+def upsert_entity(conn: psycopg.Connection, source: str, entity: str, row: dict) -> int:
+    """Acha a entidade pelo id da fonte (core.external_id); atualiza se existe, cria se não. Devolve o id interno.
+
+    Campos None não apagam o que já estava gravado (outra fonte pode ter preenchido).
+    """
+    table, pk, cols = _DIM[entity]
+    ext = row["external_id"]
+    found = conn.execute("SELECT internal_id FROM core.external_id WHERE source = %s AND entity = %s AND external_id = %s",
+                         (source, entity, ext)).fetchone()
+    values = [row.get(c) for c in cols]
+    if found:
+        sets = ", ".join(f"{c} = COALESCE(%s, {c})" for c in cols)
+        conn.execute(f"UPDATE {table} SET {sets}, updated_at = now() WHERE {pk} = %s", (*values, found[0]))
+        return found[0]
+    placeholders = ", ".join(["%s"] * len(cols))
+    new_id = conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({placeholders}) RETURNING {pk}",
+                          values).fetchone()[0]
+    conn.execute("INSERT INTO core.external_id (source, entity, external_id, internal_id) VALUES (%s, %s, %s, %s)",
+                 (source, entity, ext, new_id))
+    return new_id
+
+
+def upsert_seasons(conn: psycopg.Connection, competition_id: int, seasons: Iterable[dict]) -> int:
+    rows = [(competition_id, s["season"], s["start_date"], s["end_date"], s["is_current"]) for s in seasons]
+    if not rows:
+        return 0
+    with conn.cursor() as cur:
+        cur.executemany(
+            """INSERT INTO core.season (competition_id, season, start_date, end_date, is_current)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (competition_id, season) DO UPDATE
+               SET start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date, is_current = EXCLUDED.is_current""",
+            rows)
+    return len(rows)
+
+
+# ---------- fatos ----------
+
+STAT_COLS = ("position", "appearances", "lineups", "minutes", "rating", "captain", "sub_in", "sub_out", "bench",
+             "shots_total", "shots_on", "goals", "goals_conceded", "assists", "saves", "passes_total", "passes_key",
+             "passes_accuracy_raw", "tackles", "blocks", "interceptions", "duels_total", "duels_won",
+             "dribbles_attempts", "dribbles_success", "dribbled_past", "fouls_drawn", "fouls_committed",
+             "yellow", "yellow_red", "red", "pen_won", "pen_committed", "pen_scored", "pen_missed", "pen_saved")
+
+_STATS_SQL = (
+    "INSERT INTO core.player_season_stats (player_id, team_id, competition_id, season, source, raw_id, "
+    + ", ".join(STAT_COLS) + ") VALUES (" + ", ".join(["%s"] * (6 + len(STAT_COLS))) + ") "
+    "ON CONFLICT (player_id, team_id, competition_id, season, source) DO UPDATE SET "
+    + ", ".join(f"{c} = EXCLUDED.{c}" for c in STAT_COLS)
+    + ", raw_id = EXCLUDED.raw_id, loaded_at = now()"
+)
+
+
+def upsert_player_stats(conn: psycopg.Connection, rows: list[tuple[int, int, int, int, str, int, dict]]) -> int:
+    """rows: (player_id, team_id, competition_id, season, source, raw_id, stats)."""
+    if not rows:
+        return 0
+    params = [(*key, *(stats.get(c) for c in STAT_COLS)) for (*key, stats) in rows]
+    with conn.cursor() as cur:
+        cur.executemany(_STATS_SQL, params)
+    return len(rows)

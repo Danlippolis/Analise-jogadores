@@ -1,0 +1,88 @@
+"""Cliente da API-Football v3 com controle de ritmo e de cota."""
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Iterator
+
+import httpx
+
+log = logging.getLogger(__name__)
+BASE_URL = "https://v3.football.api-sports.io"
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+class QuotaExhausted(ApiError):
+    pass
+
+
+@dataclass
+class ApiFootball:
+    key: str
+    min_interval: float = 6.5          # o plano grátis aceita ~10 req/min
+    max_requests: int = 90             # teto desta execução (o grátis tem 100/dia)
+    timeout: float = 30.0
+    requests_used: int = 0
+    transport: httpx.BaseTransport | None = field(default=None, repr=False)  # para testes
+    _last: float = field(default=0.0, repr=False)
+    _client: httpx.Client | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        self._client = httpx.Client(base_url=BASE_URL, timeout=self.timeout,
+                                    headers={"x-apisports-key": self.key}, transport=self.transport)
+
+    def close(self) -> None:
+        if self._client:
+            self._client.close()
+
+    def __enter__(self) -> "ApiFootball":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def get(self, endpoint: str, **params: Any) -> dict:
+        """GET com espera entre chamadas e até 3 tentativas em 429/5xx."""
+        if self.requests_used >= self.max_requests:
+            raise QuotaExhausted(f"teto de {self.max_requests} requisições desta execução atingido")
+        for attempt in range(3):
+            wait = self.min_interval - (time.monotonic() - self._last)
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
+            self.requests_used += 1
+            r = self._client.get(f"/{endpoint}", params=params)
+            if r.status_code == 429 or r.status_code >= 500:
+                log.warning("%s %s: HTTP %s, tentativa %s", endpoint, params, r.status_code, attempt + 1)
+                time.sleep(self.min_interval * (attempt + 2))
+                continue
+            r.raise_for_status()
+            body = r.json()
+            remaining = r.headers.get("x-ratelimit-requests-remaining")
+            if remaining is not None:
+                log.info("%s %s · cota restante hoje: %s", endpoint, params, remaining)
+            errors = body.get("errors")
+            # a API responde 200 com {"errors": {...}} para chave inválida, cota esgotada etc.
+            if errors:
+                msg = "; ".join(f"{k}: {v}" for k, v in errors.items()) if isinstance(errors, dict) else str(errors)
+                keys = set(errors) if isinstance(errors, dict) else set()
+                if keys & {"requests", "rateLimit"} or "limit" in msg.lower():
+                    raise QuotaExhausted(msg)
+                raise ApiError(msg)
+            return body
+        raise ApiError(f"{endpoint} {params}: falhou depois de 3 tentativas")
+
+    def pages(self, endpoint: str, **params: Any) -> Iterator[tuple[int, dict]]:
+        """Percorre todas as páginas (o /players devolve 20 por página)."""
+        page = 1
+        while True:
+            body = self.get(endpoint, **params, page=page)
+            yield page, body
+            total = (body.get("paging") or {}).get("total") or 1
+            if page >= total:
+                return
+            page += 1

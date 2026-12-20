@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Moneyball · análise de jogadores</title>
+  <meta name="description" content="Score por perfil, percentis por posição, comparação e busca de jogadores parecidos, a partir das estatísticas da temporada.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Moneyball</h1>
+      <p id="subtitle">Carregando dados…</p>
+    </div>
+    <div class="filters" id="filters">
+      <label>Competição
+        <select id="fComp"></select>
+      </label>
+      <label>Grupo
+        <select id="fGroup"></select>
+      </label>
+      <label>Mínimo de minutos: <b id="fMinOut"></b>
+        <input type="range" id="fMin" min="0" max="3000" step="90">
+      </label>
+      <label>Idade máxima
+        <input type="number" id="fAge" min="15" max="45" placeholder="Qualquer">
+      </label>
+      <label class="grow">Buscar
+        <input type="search" id="fSearch" placeholder="Jogador, time ou nacionalidade">
+      </label>
+    </div>
+  </header>
+
+  <main>
+    <p class="msg" id="msg" hidden></p>
+
+    <section class="kpis" id="kpis"></section>
+
+    <div class="grid">
+      <section class="card">
+        <div class="card-head">
+          <h2>Dispersão</h2>
+          <div class="axes">
+            <label>X <select id="axX"></select></label>
+            <label>Y <select id="axY"></select></label>
+          </div>
+        </div>
+        <div class="chart" id="scatter"></div>
+        <div class="legend" id="scatterLegend"></div>
+      </section>
+
+      <section class="card">
+        <h2>Comparar</h2>
+        <div class="sel-list" id="selList"></div>
+        <div class="chart radar" id="radar"></div>
+        <p class="hint center">Percentil no grupo em cada métrica do perfil. Anel tracejado: mediana.</p>
+        <div id="cmp"></div>
+      </section>
+
+      <section class="card wide">
+        <h2>Parecidos com <span id="simName">—</span></h2>
+        <p class="hint">Distância entre os percentis das métricas do perfil, dentro do mesmo grupo. 100 = idêntico.</p>
+        <div id="similar"></div>
+      </section>
+
+      <section class="card wide">
+        <h2>Ranking <span class="hint inline" id="tableHint"></span></h2>
+        <div class="table-wrap"><table class="rank" id="table"></table></div>
+        <p class="hint">Clique numa linha para comparar (até 3). Cores: percentil no grupo, azul acima da mediana e vermelho abaixo. Score e percentis consideram só quem tem o mínimo de minutos definido no banco (<span id="dbMin"></span>).</p>
+      </section>
+    </div>
+  </main>
+
+  <div class="tip" id="tip" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

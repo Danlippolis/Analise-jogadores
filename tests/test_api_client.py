@@ -1,0 +1,48 @@
+import httpx
+import pytest
+
+from moneyball.api_football import ApiError, ApiFootball, QuotaExhausted
+
+
+def client(handler, **kw):
+    return ApiFootball("k", min_interval=0, transport=httpx.MockTransport(handler), **kw)
+
+
+def test_pages_follow_paging_and_send_key():
+    seen = []
+
+    def handler(req):
+        seen.append((req.headers["x-apisports-key"], req.url.params["page"]))
+        page = int(req.url.params["page"])
+        return httpx.Response(200, json={"errors": [], "paging": {"current": page, "total": 3}, "response": []})
+
+    with client(handler) as api:
+        assert [p for p, _ in api.pages("players", league=71, season=2026)] == [1, 2, 3]
+    assert seen == [("k", "1"), ("k", "2"), ("k", "3")]
+
+
+def test_quota_error_in_200_body():
+    body = {"errors": {"requests": "You have reached the request limit for the day"}, "response": []}
+    with client(lambda r: httpx.Response(200, json=body)) as api, pytest.raises(QuotaExhausted):
+        api.get("players")
+
+
+def test_other_error_in_body():
+    body = {"errors": {"token": "Error/Missing application key"}, "response": []}
+    with client(lambda r: httpx.Response(200, json=body)) as api, pytest.raises(ApiError) as e:
+        api.get("players")
+    assert not isinstance(e.value, QuotaExhausted)
+
+
+def test_retries_on_429_then_succeeds():
+    calls = iter([httpx.Response(429), httpx.Response(200, json={"errors": [], "response": [1]})])
+    with client(lambda r: next(calls)) as api:
+        assert api.get("leagues", id=71)["response"] == [1]
+        assert api.requests_used == 2
+
+
+def test_run_ceiling():
+    with client(lambda r: httpx.Response(200, json={"errors": [], "response": []}), max_requests=1) as api:
+        api.get("leagues")
+        with pytest.raises(QuotaExhausted):
+            api.get("leagues")

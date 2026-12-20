@@ -1,0 +1,90 @@
+name: ingest
+
+on:
+  schedule:
+    - cron: "37 9 * * *"          # todo dia 06:37 (Brasília)
+  workflow_dispatch:
+    inputs:
+      league:
+        description: "id da liga na API-Football (71 = Brasileirão Série A)"
+        default: "71"
+      season:
+        description: "temporada (ano)"
+        default: ""
+
+concurrency: ingest               # nunca duas cargas ao mesmo tempo
+
+permissions:
+  contents: read
+  pages: write                    # publicar a página no GitHub Pages
+  id-token: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: test }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/test
+
+  ingest:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e .
+      - name: Conferir secrets
+        id: check
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$APIFOOTBALL_KEY" ]; then
+            echo "::notice::Cadastre DATABASE_URL e APIFOOTBALL_KEY em Settings > Secrets and variables > Actions. Carga pulada."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Carga
+        if: steps.check.outputs.ok == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
+          LEAGUE_ID: ${{ inputs.league || '71' }}
+          SEASON: ${{ inputs.season }}
+        run: |
+          [ -n "$SEASON" ] || unset SEASON
+          python -m moneyball ingest
+      - name: Exportar dados da página
+        if: always() && steps.check.outputs.ok == 'true'   # mesmo com carga parcial, publica o que já está no banco
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m moneyball export --out site/data.json
+      - uses: actions/upload-pages-artifact@v3
+        if: always() && steps.check.outputs.ok == 'true'
+        with: { path: site }
+
+  deploy:
+    needs: ingest
+    if: always() && needs.ingest.outputs.ok == 'true' && needs.ingest.result != 'cancelled'
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.pages.outputs.page_url }}" }
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

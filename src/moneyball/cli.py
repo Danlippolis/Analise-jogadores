@@ -1,0 +1,106 @@
+"""Linha de comando.
+
+  python -m moneyball migrate
+  python -m moneyball ingest --league 71 --season 2026
+  python -m moneyball report --league 71 --season 2026 --group MID --metric recoveries90
+  python -m moneyball export            # gera site/data.json a partir do mart
+  python -m moneyball serve             # exporta e abre a página em http://localhost:8000
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+from datetime import date
+
+from dotenv import load_dotenv
+
+from pathlib import Path
+
+from . import db, export
+from .api_football import ApiFootball
+from .pipeline import ingest_players
+
+
+def _env(name: str) -> str:
+    v = os.environ.get(name)
+    if not v:
+        sys.exit(f"falta a variável de ambiente {name} (veja .env.example)")
+    return v
+
+
+def main(argv: list[str] | None = None) -> None:
+    load_dotenv()
+    ap = argparse.ArgumentParser(prog="moneyball")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("migrate", help="aplica as migrations pendentes")
+
+    ing = sub.add_parser("ingest", help="baixa jogadores e estatísticas de uma liga/temporada")
+    ing.add_argument("--league", type=int, default=int(os.environ.get("LEAGUE_ID", 71)), help="id da liga na API-Football (71 = Brasileirão Série A)")
+    ing.add_argument("--season", type=int, default=int(os.environ.get("SEASON", date.today().year)))
+    ing.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
+    ing.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)), help="segundos entre chamadas")
+
+    rep = sub.add_parser("report", help="top 15 de uma métrica, para conferir a carga")
+    rep.add_argument("--league", type=int, default=71)
+    rep.add_argument("--season", type=int, default=date.today().year)
+    rep.add_argument("--group", default="MID")
+    rep.add_argument("--metric", default="rating")
+
+    exp = sub.add_parser("export", help="gera o JSON da página a partir do mart")
+    exp.add_argument("--out", type=Path, default=Path("site/data.json"))
+
+    srv = sub.add_parser("serve", help="exporta e serve a página localmente")
+    srv.add_argument("--port", type=int, default=8000)
+
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    with db.connect(_env("DATABASE_URL")) as conn:
+        if a.cmd == "migrate":
+            done = db.migrate(conn)
+            print("nada a aplicar" if not done else "aplicadas: " + ", ".join(done))
+        elif a.cmd == "ingest":
+            db.migrate(conn)
+            with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:
+                print(json.dumps(ingest_players(conn, api, a.league, a.season)))
+        elif a.cmd in ("export", "serve"):
+            out = a.out if a.cmd == "export" else Path("site/data.json")
+            print(json.dumps(export.write(conn, out)))
+        elif a.cmd == "report":
+            rows = conn.execute(
+                """SELECT p.name, t.name, pp.minutes, round(pp.value::numeric, 2), pp.percentile
+                   FROM mart.player_percentile pp
+                   JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
+                                          AND x.external_id = %s AND x.internal_id = pp.competition_id
+                   JOIN core.player p USING (player_id)
+                   JOIN mart.player_season ps USING (player_id, competition_id, season)
+                   JOIN core.team t ON t.team_id = ps.main_team_id
+                   WHERE pp.season = %s AND pp.position_group = %s AND pp.metric = %s AND pp.eligible
+                   ORDER BY pp.percentile DESC, pp.value DESC LIMIT 15""",
+                (str(a.league), a.season, a.group, a.metric)).fetchall()
+            for r in rows:
+                print(f"{r[0]:<28} {r[1]:<22} {r[2]:>5} min  {r[3]:>7}  p{r[4]}")
+            if not rows:
+                print("sem linhas: confira liga, temporada, grupo (GK/DEF/MID/ATT) e métrica (mart.metric_def)")
+    # fora do "with": a conexão fecha antes, para o Neon poder suspender o compute enquanto a página roda
+    if a.cmd == "serve":
+        _serve(Path("site"), a.port)
+
+
+def _serve(folder: Path, port: int) -> None:
+    import functools
+    import http.server
+
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(folder))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as httpd:
+        print(f"abra http://localhost:{port}  (Ctrl+C para parar)")
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
