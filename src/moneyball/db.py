@@ -219,7 +219,11 @@ def upsert_lineups(conn: psycopg.Connection, rows: list[dict]) -> int:
     return len(rows)
 
 
-def mark_lineup_attempt(conn: psycopg.Connection, fixture_id: int, loaded: bool) -> None:
-    conn.execute("""UPDATE core.fixture SET lineup_attempts = lineup_attempts + 1,
-                      lineups_loaded_at = CASE WHEN %s THEN now() ELSE lineups_loaded_at END
-                    WHERE fixture_id = %s""", (loaded, fixture_id))
+def mark_lineup_attempts(conn: psycopg.Connection, marks: list[tuple[int, bool]]) -> None:
+    """marks: (fixture_id, veio escalação?)."""
+    if not marks:
+        return
+    with conn.cursor() as cur:
+        cur.executemany("""UPDATE core.fixture SET lineup_attempts = lineup_attempts + 1,
+                             lineups_loaded_at = CASE WHEN %s THEN now() ELSE lineups_loaded_at END
+                           WHERE fixture_id = %s""", [(loaded, fid) for fid, loaded in marks])

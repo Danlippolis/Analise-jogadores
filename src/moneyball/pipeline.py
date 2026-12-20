@@ -149,19 +149,20 @@ def load_lineup_batch(conn: psycopg.Connection, api: ApiFootball, batch: list[tu
             rid = db.save_raw(conn, source=SOURCE, endpoint="fixtures/lineups", params={"fixture": ext}, page=None,
                               payload=lb, payload_hash=payload_hash(lb), run_id=run_id)
             by_ext[ext] = {**by_ext[ext], "lineups": lb.get("response") or [], "_raw_id": rid}
+        parsed = {}
         for fixture_id, ext in batch:
             item = by_ext.get(ext)
-            parsed = lineup_rows(item.get("lineups")) if item else []
-            if parsed:
-                teams = {r["team"]["external_id"]: r["team"] for r in parsed}
-                team_ids = db.upsert_entities(conn, SOURCE, "team", list(teams.values()))
-                player_ids = db.upsert_entities(conn, SOURCE, "player", [
-                    {"external_id": r["player_external_id"], "name": r["player_name"]} for r in parsed])
-                rows += db.upsert_lineups(conn, [
-                    {**r, "fixture_id": fixture_id, "player_id": player_ids[r["player_external_id"]],
-                     "team_id": team_ids[r["team"]["external_id"]], "raw_id": item.get("_raw_id", raw_id)}
-                    for r in parsed])
-            db.mark_lineup_attempt(conn, fixture_id, bool(parsed))
+            parsed[fixture_id] = (lineup_rows(item.get("lineups")) if item else [], item.get("_raw_id", raw_id) if item else raw_id)
+        # tudo do lote de uma vez: poucas idas ao banco por chamada da API, não por partida
+        allr = [r for rs, _ in parsed.values() for r in rs]
+        team_ids = db.upsert_entities(conn, SOURCE, "team", list({r["team"]["external_id"]: r["team"] for r in allr}.values()))
+        player_ids = db.upsert_entities(conn, SOURCE, "player", list({
+            r["player_external_id"]: {"external_id": r["player_external_id"], "name": r["player_name"]} for r in allr}.values()))
+        rows += db.upsert_lineups(conn, [
+            {**r, "fixture_id": fid, "player_id": player_ids[r["player_external_id"]],
+             "team_id": team_ids[r["team"]["external_id"]], "raw_id": rid}
+            for fid, (rs, rid) in parsed.items() for r in rs])
+        db.mark_lineup_attempts(conn, [(fid, bool(rs)) for fid, (rs, _) in parsed.items()])
     return rows
 
 
