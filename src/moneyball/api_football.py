@@ -72,6 +72,9 @@ class ApiFootball:
                 keys = set(errors) if isinstance(errors, dict) else set()
                 if keys & {"requests", "rateLimit"} or "limit" in msg.lower():
                     raise QuotaExhausted(msg)
+                if "plan" in keys:
+                    msg += " | o plano grátis da API-Football só cobre temporadas passadas: rode com --season " \
+                           "(ou a variável SEASON do repositório) ou assine um plano pago"
                 raise ApiError(msg)
             return body
         raise ApiError(f"{endpoint} {params}: falhou depois de 3 tentativas")

@@ -46,3 +46,10 @@ def test_run_ceiling():
         api.get("leagues")
         with pytest.raises(QuotaExhausted):
             api.get("leagues")
+
+
+def test_plan_error_explains_season():
+    body = {"errors": {"plan": "Free plans do not have access to this season, try from 2022 to 2024."}, "response": []}
+    with client(lambda r: httpx.Response(200, json=body)) as api, pytest.raises(ApiError) as e:
+        api.get("players", league=71, season=2026)
+    assert "--season" in str(e.value) and not isinstance(e.value, QuotaExhausted)

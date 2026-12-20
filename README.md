@@ -11,6 +11,8 @@ A carga é feita pelo próprio código (upserts em Python com psycopg), sem pass
 3. **GitHub.** Em *Settings → Secrets and variables → Actions → New repository secret*, crie `DATABASE_URL` e `APIFOOTBALL_KEY` com os valores acima. Em *Settings → Pages → Build and deployment → Source*, escolha **GitHub Actions**.
 4. Em *Actions → ingest → Run workflow*, rode a primeira carga.
 
+**Temporada:** o plano grátis da API-Football só libera temporadas passadas (hoje, 2022 a 2024). Para a carga agendada usar uma delas, crie a variável `SEASON` em *Settings → Secrets and variables → Actions → Variables*. Com plano pago, apague a variável, e a carga usa o ano atual.
+
 Sem os secrets, o workflow só roda os testes e avisa que pulou a carga. Não falha.
 
 ## Rodar

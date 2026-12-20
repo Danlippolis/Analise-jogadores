@@ -9,7 +9,7 @@ on:
         description: "id da liga na API-Football (71 = Brasileirão Série A)"
         default: "71"
       season:
-        description: "temporada (ano)"
+        description: "temporada (ano). Vazio = variável SEASON do repositório ou ano atual"
         default: ""
 
 concurrency: ingest               # nunca duas cargas ao mesmo tempo
@@ -67,7 +67,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
           LEAGUE_ID: ${{ inputs.league || '71' }}
-          SEASON: ${{ inputs.season }}
+          SEASON: ${{ inputs.season || vars.SEASON }}   # variável do repositório; vazio = ano atual
         run: |
           [ -n "$SEASON" ] || unset SEASON
           python -m moneyball ingest
