@@ -332,17 +332,46 @@
   function pctAdj(p, k) { return p.m[k] ? p.m[k][2] : null; }
   var P = { id: null, key: null, scale: 'adj' }, pIndex = null;
 
+  // índice de jogadores: um por jogador (não por time ou temporada), buscável pelo nome sem acento
+  function norm(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
   function buildPlayerIndex() {
-    var best = {};
-    D.players.forEach(function (p) { var b = best[p.id]; if (!b || p.season > b.season || (p.season === b.season && p.mins > b.mins)) best[p.id] = p; });
-    var seen = {};
-    pIndex = Object.keys(best).map(function (id) {
-      var p = best[id], label = p.name + ' · ' + p.team + ' · ' + compOf(p).name + ' ' + p.season;
-      if (seen[label]) label += ' #' + id;
-      seen[label] = 1;
-      return { id: +id, label: label };
-    }).sort(function (a, b) { return a.label.localeCompare(b.label, 'pt-BR'); });
-    $('pList').innerHTML = pIndex.map(function (x) { return '<option value="' + esc(x.label) + '"></option>'; }).join('');
+    var by = {};
+    D.players.forEach(function (p) {
+      var b = by[p.id] || (by[p.id] = { id: p.id, latest: p, first: p.season, last: p.season, mins: 0 });
+      if (p.season > b.latest.season || (p.season === b.latest.season && p.mins > b.latest.mins)) b.latest = p;
+      b.first = Math.min(b.first, p.season); b.last = Math.max(b.last, p.season); b.mins += p.mins || 0;
+    });
+    var count = {};
+    Object.keys(by).forEach(function (id) { var n = by[id].latest.name; count[n] = (count[n] || 0) + 1; });
+    pIndex = Object.keys(by).map(function (id) {
+      var b = by[id], p = b.latest, born = p.birth ? p.birth.slice(0, 4) : null;
+      return {
+        id: +id, name: p.name, n: norm(p.name), last: b.last, mins: b.mins,
+        // nome repetido: o ano de nascimento separa os homônimos
+        label: p.name + (count[p.name] > 1 && born ? ' (' + born + ')' : ''),
+        sub: [ROLE[p.group] || '', fin(p.age) ? p.age + ' anos' : '', b.first === b.last ? String(b.first) : b.first + '–' + b.last].filter(Boolean).join(' · '),
+        photo: p.photo
+      };
+    });
+  }
+  function searchPlayers(q) {
+    q = norm(q).trim();
+    if (q.length < 2) return [];
+    var words = q.split(/\s+/);
+    return pIndex.filter(function (x) { return words.every(function (w) { return x.n.indexOf(w) >= 0; }); })
+      .map(function (x) { return { x: x, start: x.n.indexOf(q) === 0 || x.n.indexOf(' ' + q) >= 0 }; })
+      .sort(function (a, b) { return (b.start - a.start) || (b.x.last - a.x.last) || (b.x.mins - a.x.mins); })
+      .slice(0, 12).map(function (r) { return r.x; });
+  }
+  function showResults(list) {
+    var box = $('pResults');
+    box.hidden = !list.length;
+    $('pSearch').setAttribute('aria-expanded', String(!!list.length));
+    box.innerHTML = list.map(function (x, i) {
+      return '<button type="button" role="option" data-pid="' + x.id + '"' + (i === 0 ? ' class="first"' : '') + '>' +
+        (x.photo ? '<img src="' + esc(x.photo) + '" alt="" loading="lazy" onerror="this.remove()">' : '<span class="ph"></span>') +
+        '<span><b>' + esc(x.label) + '</b><small>' + esc(x.sub) + '</small></span></button>';
+    }).join('');
   }
 
   function profileRows(id) {
@@ -574,10 +603,17 @@
 
   function bindProfile() {
     window.addEventListener('hashchange', route);
-    $('pSearch').addEventListener('change', function (e) {
-      var hit = pIndex.filter(function (x) { return x.label === e.target.value; })[0];
-      if (hit) location.hash = 'perfil-' + hit.id;
+    var ps = $('pSearch'), box = $('pResults');
+    function go(id) { showResults([]); location.hash = 'perfil-' + id; ps.blur(); }
+    ps.addEventListener('input', function () { showResults(searchPlayers(ps.value)); });
+    ps.addEventListener('focus', function () { if (ps.value) { ps.select(); } });
+    ps.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { var r = searchPlayers(ps.value); if (r.length) { e.preventDefault(); go(r[0].id); } }
+      if (e.key === 'Escape') showResults([]);
     });
+    ps.addEventListener('blur', function () { setTimeout(function () { showResults([]); }, 150); });
+    box.addEventListener('mousedown', function (e) { e.preventDefault(); });  // não perde o foco antes do clique
+    box.addEventListener('click', function (e) { var b = e.target.closest('[data-pid]'); if (b) go(+b.getAttribute('data-pid')); });
     $('pCareer').addEventListener('click', function (e) { var b = e.target.closest('[data-row]'); if (b) { P.key = b.getAttribute('data-row'); renderProfile(); } });
     var hs = $('pHist');
     hs.addEventListener('mousemove', function (e) {

@@ -170,3 +170,19 @@ small { color: var(--muted); }
 .sel-title { margin: 6px 0 -4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .sel-title b { color: var(--text); }
 #pBody > .grid { margin-top: 16px; }
+/* busca de jogador: só pelo nome */
+.pick { position: relative; }
+.results { position: absolute; z-index: 20; left: 16px; right: 16px; max-width: 520px; top: calc(100% - 8px); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.14); padding: 4px; max-height: 60vh; overflow-y: auto; }
+.results button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 8px; padding: 7px 8px; cursor: pointer; color: var(--text); font: inherit; }
+.results button:hover, .results button.first { background: var(--panel-2); }
+.results img, .results .ph { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; background: var(--panel-2); flex: none; }
+.results b { display: block; font-size: 14px; }
+.results small { display: block; font-size: 12px; }
+@media (max-width: 600px) {
+  .p-head { flex-wrap: wrap; align-items: flex-start; }
+  .p-head > div:not(.scorebox) { flex: 1 1 calc(100% - 80px); }
+  .p-head .scorebox { margin-left: 0; text-align: left; flex: 1 1 100%; border-top: 1px solid var(--border); padding-top: 10px; display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: baseline; }
+  .p-head .scorebox .k { grid-column: 1 / -1; }
+  .scorebox .big { font-size: 34px; }
+  .facts { gap: 4px 14px; }
+}

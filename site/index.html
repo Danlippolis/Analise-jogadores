@@ -45,9 +45,9 @@
     <section id="viewProfile" class="profile" hidden>
       <div class="card pick">
         <label>Jogador
-          <input type="search" id="pSearch" list="pList" placeholder="Digite o nome do jogador" autocomplete="off">
+          <input type="search" id="pSearch" placeholder="Digite o nome do jogador" autocomplete="off" role="combobox" aria-controls="pResults" aria-expanded="false">
         </label>
-        <datalist id="pList"></datalist>
+        <div id="pResults" class="results" role="listbox" hidden></div>
       </div>
       <div id="pEmpty" class="card hint-card">Escolha um jogador na busca acima ou clique num nome no ranking.</div>
       <div id="pBody" hidden>
