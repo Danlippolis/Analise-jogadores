@@ -48,8 +48,16 @@ Para ver no seu computador: `python -m moneyball serve` e abra http://localhost:
 Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, idade, altura, peso, minutos, nota, gols e assistências; radar e barras de **skills**; tabela de métricas com o percentil na liga e o ajustado; e jogadores parecidos em todas as ligas.
 
 - **Skills** (`mart.skill_def` + `mart.skill_metric`): Finalização, Criação, Passe, Drible, Defesa, Duelos e Disciplina para jogador de linha; Defesas e Gols evitados para goleiro. Cada skill é a média ponderada dos percentis das suas métricas.
-- **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência antes do percentil, que passa a ser calculado com todas as ligas da temporada juntas. Por 90: × nível (ou ÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. Nível = média do Opta Power Rankings da liga ÷ a do Brasileirão (atualização de jul/2026): Série A 1,000 (84,8), Série B 0,853 (72,3), Premier League 1,098 (93,1). É uma proporção simples entre ratings, não um modelo. Para mudar: `UPDATE mart.competition_strength SET strength = …, rating = … WHERE external_id = '39';` e `python -m moneyball refresh`. Liga sem linha nessa tabela vale 1,00.
+- **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência (Brasileirão Série A) antes do percentil. Por 90: × nível (÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. O nível usado mistura dois números (veja *Tratamento das métricas*): o a priori da Opta (`strength_prior` = média da liga no Opta Power Rankings ÷ a do Brasileirão, jul/2026) e o medido com jogadores que trocaram de liga (`strength_movers`).
 - O radar mostra o ajustado (cheio) e o da própria liga (tracejado). Um botão troca para só a própria liga.
+
+### Tratamento das métricas (antes de comparar)
+
+Tudo em `012_method.sql` e `calibrate.py`, recalculado a cada carga (`db.refresh_mart`):
+
+1. **Posse de bola.** Desarmes, interceptações, bloqueios e recuperações passam pelo fator de posse da StatsBomb: valor × 2 / (1 + e^(−0,1 × (posse − 50))). A posse é a média do time na competição e temporada (`mart.team_possession`), tirada das estatísticas de cada partida que já vêm na chamada das escalações (`core.fixture_team_stats`, sem requisição extra).
+2. **Amostra pequena.** Cada métrica é puxada para a média da função na competição e temporada: (valor × minutos + média × K) / (minutos + K), com K = `shrink_minutes` (450). Com 450 minutos, metade é média; com 3.000, 87% é o próprio número. A tabela mostra o valor real; percentis e scores usam o tratado (`value_model`).
+3. **Nível medido.** `calibrate.py` usa jogadores de linha com 900+ minutos em duas ligas em temporadas vizinhas e estima, por mínimos quadrados, quanto a produção por 90 muda de uma liga para outra (12 métricas de volume). O nível usado é e^((n·θ_medido + n0·θ_Opta)/(n + n0)), com n = jogadores que trocaram e n0 = `movers_prior` (40). Limitações: quem troca de liga também troca de time e de papel, e quem sobe costuma vir de uma temporada acima do normal.
 
 ### Três escalas de score: liga, país e mundo
 

@@ -23,11 +23,12 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         from . import db
         db.refresh_mart(conn)
     comps = conn.execute("""SELECT DISTINCT pc.competition_id, pc.competition, pc.season, cl.strength, cl.rating, cl.note,
-                                   x.external_id, cl.country
+                                   x.external_id, cl.country, cs.strength_prior, cs.strength_movers, cs.movers
                             FROM mart.player_card pc
                             JOIN mart.competition_level cl USING (competition_id)
                             LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
                                                         AND x.internal_id = pc.competition_id
+                            LEFT JOIN mart.competition_strength cs ON cs.source = x.source AND cs.external_id = x.external_id
                             ORDER BY pc.season DESC, x.external_id, pc.competition""").fetchall()
     skills = conn.execute("""SELECT d.skill, d.label_pt, d.applies, array_agg(m.metric ORDER BY m.weight DESC)
                              FROM mart.skill_def d JOIN mart.skill_metric m USING (skill)
@@ -108,7 +109,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)), "minAttempts": int(settings.get("min_attempts", 5))},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
-                          "ext": ext, "country": country} for c, n, s, st, rt, nt, ext, country in comps],
+                          "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv}
+                         for c, n, s, st, rt, nt, ext, country, sp, sm, mv in comps],
         "skills": [{"key": k, "label": l, "applies": a, "metrics": list(ms)} for k, l, a, ms in skills],
         "metrics": [{"key": m, "label": l, "dir": d, "kind": k} for m, l, d, k in metrics],
         "weights": weights,

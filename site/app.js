@@ -351,6 +351,15 @@
     Germany: ['Alemanha', '🇩🇪'], France: ['França', '🇫🇷'], Portugal: ['Portugal', '🇵🇹'], Argentina: ['Argentina', '🇦🇷'],
     Netherlands: ['Holanda', '🇳🇱'], Belgium: ['Bélgica', '🇧🇪'], USA: ['Estados Unidos', '🇺🇸'], Mexico: ['México', '🇲🇽'],
     'Saudi-Arabia': ['Arábia Saudita', '🇸🇦'], Turkey: ['Turquia', '🇹🇷'], Japan: ['Japão', '🇯🇵'], World: ['Internacional', '🌍'] };
+  // explicação do nível da liga: o usado, o da Opta e o medido com quem trocou de liga
+  function levelNote(c) {
+    if (!c) return '';
+    var t = 'Nível usado: ' + NF[2].format(c.strength);
+    if (c.ext === '71') return t + ' (referência).';
+    if (fin(c.prior)) t += ' · Opta: ' + NF[2].format(c.prior);
+    if (fin(c.measured)) t += ' · medido com ' + c.movers + ' jogadores que trocaram de liga: ' + NF[2].format(c.measured);
+    return t + '.';
+  }
   function countryLabel(k) { var c = COUNTRY[k]; return c ? c[1] + ' ' + c[0] : (k || 'Sem país'); }
   function countryName(k) { return COUNTRY[k] ? COUNTRY[k][0] : (k || ''); }
   function curComp() {
@@ -564,7 +573,7 @@
       var rk = pr ? key(pr) : '', first = !seen[gk];
       h += '<tr' + (pr ? ' data-row="' + esc(rk) + '"' : '') + (rk === P.key ? ' class="on"' : '') + '>' +
         '<td class="l season">' + (r[0] !== lastSeason ? r[0] : '') + '</td>' +
-        '<td class="l">' + (c ? esc(c.name) + (SPLIT[c.ext] ? ' <small>' + seasonLabel(c, r[0]) + '</small>' : '') + (c.strength !== 1 ? ' <small>nível ' + NF[2].format(c.strength) + '</small>' : '') : '—') + '</td>' +
+        '<td class="l" title="' + esc(levelNote(c)) + '">' + (c ? esc(c.name) + (SPLIT[c.ext] ? ' <small>' + seasonLabel(c, r[0]) + '</small>' : '') + (c.strength !== 1 ? ' <small>nível ' + NF[2].format(c.strength) + '</small>' : '') : '—') + '</td>' +
         '<td class="l">' + esc(r[2]) + '</td>';
       if (first) {
         var n = span[gk];

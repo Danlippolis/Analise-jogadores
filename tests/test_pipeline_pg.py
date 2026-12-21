@@ -1,6 +1,7 @@
 """Testes de ponta a ponta num Postgres de verdade. Rodam só com TEST_DATABASE_URL definido.
 ATENÇÃO: apagam os schemas raw/core/etl/mart desse banco. Nunca aponte para o banco de produção."""
 import json
+import math
 import os
 
 import pytest
@@ -384,3 +385,62 @@ def test_pack_roundtrip_and_size(conn):
         for k, v in a["m"].items():
             assert b["m"][k][0] == v[0] and all((x is None and y is None) or abs(x - y) <= 0.5 for x, y in zip(v[1:], b["m"][k][1:]))
         assert all(b.get(k) == v for k, v in a.items() if k not in ("m", "sk") and v is not None and v is not False)
+
+
+def test_possession_adjusts_defensive_actions(conn):
+    _roles_setup(conn)
+    db.refresh_mart(conn)
+    assert count(conn, "SELECT count(*) FROM core.fixture_team_stats") == 20          # 10 jogos × 2 times
+    db.refresh_mart(conn)                                                               # reprocessar não duplica
+    assert count(conn, "SELECT count(*) FROM core.fixture_team_stats") == 20
+    poss = dict(conn.execute("SELECT t.name, tp.possession::float FROM mart.team_possession tp JOIN core.team t USING (team_id)"))
+    assert poss["Time A"] == 60
+    pid = _pid(conn, 50000)                                                             # só jogou pelo Time A
+    vals = dict((m, (float(v), float(p))) for m, v, p in conn.execute(
+        "SELECT metric, value, value_padj FROM mart.player_metric WHERE player_id = %s", (pid,)))
+    f = 2 / (1 + math.exp(-0.1 * (60 - 50)))
+    for m in ("tackles90", "interceptions90", "recoveries90"):
+        if vals.get(m) and vals[m][0]:
+            assert abs(vals[m][1] - vals[m][0] * f) < 1e-6
+    assert vals["passes90"][0] == vals["passes90"][1]                                   # métrica de ataque não muda
+
+
+def test_small_samples_shrink_toward_role_mean(conn):
+    ingest_players(conn, FakeApi(), LEAGUE, SEASON)
+    k = 450
+    rows = conn.execute("""SELECT pm.competition_id, g.position_group, pm.metric, pm.value_padj::float, pm.value_model::float, ps.minutes
+                           FROM mart.player_metric pm JOIN mart.player_season ps USING (player_id, competition_id, season)
+                           JOIN mart.player_group g USING (player_id, competition_id, season)
+                           WHERE pm.metric = 'passes90'""").fetchall()
+    means = {}
+    for comp, grp, metric, v, vm, mins in rows:
+        mean = (vm * (mins + k) - v * mins) / k                                         # média implícita na fórmula
+        means.setdefault(grp, set()).add(round(mean, 6))
+        assert min(v, mean) - 1e-6 <= vm <= max(v, mean) + 1e-6                          # fica entre o número e a média
+    assert all(len(s) == 1 for s in means.values())                                     # mesma média para a função
+
+
+def test_league_level_measured_with_movers(conn):
+    """Os mesmos jogadores, na Série A (2026) e na Série B (2025), produzindo 25% mais por 90 na B:
+    a B mede ~0,80 da A. O nível usado fica entre o medido e o da Opta (0,853)."""
+    from moneyball.calibrate import calibrate
+    TB = [(2001, "B1"), (2002, "B2"), (2003, "B3")]
+    ingest_players(conn, FakeApi(league=71), 71, SEASON, refresh=False)
+    ingest_players(conn, FakeApi(players_items(league=72, teams=TB, season=2025), league=72, teams=TB), 72, 2025, refresh=False)
+    cols = ("goals", "assists", "shots_total", "shots_on", "passes_key", "passes_total", "dribbles_success",
+            "duels_won", "duels_total", "dribbles_attempts", "tackles", "interceptions", "fouls_drawn")
+    with conn.transaction():
+        conn.execute("UPDATE core.player_season_stats SET minutes = 2700")
+        # B: mesmos números da A (mesmo jogador), escalados em 1,25
+        conn.execute(f"""UPDATE core.player_season_stats b SET {", ".join(f"{c} = round(a.{c} * 1.25 * 3)" for c in cols)}
+                         FROM core.player_season_stats a
+                         WHERE b.season = 2025 AND a.season = {SEASON} AND a.player_id = b.player_id""")
+        conn.execute(f"""UPDATE core.player_season_stats SET {", ".join(f"{c} = {c} * 3" for c in cols)} WHERE season = {SEASON}""")
+    db.refresh_mart(conn)
+    row = conn.execute("""SELECT strength::float, strength_movers::float, strength_prior::float, movers
+                          FROM mart.competition_strength WHERE external_id = '72'""").fetchone()
+    used, measured, prior, movers = row
+    assert movers >= 20 and 0.77 < measured < 0.83
+    assert min(measured, prior) <= used <= max(measured, prior)
+    assert count(conn, "SELECT strength FROM mart.competition_strength WHERE external_id = '71'") == 1
+    assert calibrate(conn)["changed"] is False                                          # estável ao repetir

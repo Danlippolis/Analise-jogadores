@@ -50,12 +50,50 @@ def migrate(conn: psycopg.Connection, folder: Path | None = None) -> list[str]:
     return applied
 
 
+TEAM_STATS_FROM_RAW = """
+INSERT INTO core.fixture_team_stats (fixture_id, team_id, possession, xg, shots_total, raw_id)
+SELECT DISTINCT ON (xf.internal_id, xt.internal_id)
+       xf.internal_id, xt.internal_id,
+       nullif(replace(st.poss, '%', ''), '')::numeric, nullif(st.xg, '')::numeric, nullif(st.shots, '')::int, r.raw_id
+FROM raw.api_response r
+CROSS JOIN LATERAL jsonb_array_elements(r.payload -> 'response') it
+CROSS JOIN LATERAL jsonb_array_elements(coalesce(it -> 'statistics', '[]')) ts
+CROSS JOIN LATERAL (
+  SELECT max(s ->> 'value') FILTER (WHERE s ->> 'type' = 'Ball Possession') AS poss,
+         max(s ->> 'value') FILTER (WHERE s ->> 'type' = 'expected_goals')  AS xg,
+         max(s ->> 'value') FILTER (WHERE s ->> 'type' = 'Total Shots')     AS shots
+  FROM jsonb_array_elements(coalesce(ts -> 'statistics', '[]')) s) st
+JOIN core.external_id xf ON xf.source = r.source AND xf.entity = 'fixture' AND xf.external_id = it -> 'fixture' ->> 'id'
+JOIN core.external_id xt ON xt.source = r.source AND xt.entity = 'team' AND xt.external_id = ts -> 'team' ->> 'id'
+WHERE r.source = 'api_football' AND r.endpoint = 'fixtures' AND r.params ? 'ids'
+  AND NOT EXISTS (SELECT 1 FROM core.fixture_team_stats f WHERE f.raw_id = r.raw_id)
+  AND NOT EXISTS (SELECT 1 FROM core.fixture_team_stats f WHERE f.fixture_id = xf.internal_id)
+ORDER BY xf.internal_id, xt.internal_id, r.fetched_at DESC
+ON CONFLICT DO NOTHING
+"""
+
+
+def load_team_stats_from_raw(conn: psycopg.Connection) -> int:
+    """Posse, xG e finalizações de cada time por partida, tirados das respostas de /fixtures?ids= já guardadas
+    em raw (a mesma chamada que traz as escalações): não gasta requisição. Só lê as respostas novas."""
+    with conn.transaction():
+        return conn.execute(TEAM_STATS_FROM_RAW).rowcount
+
+
 def refresh_mart(conn: psycopg.Connection) -> float:
-    """Recalcula as views materializadas do mart. Devolve os segundos gastos."""
+    """Recalcula o mart: posse por partida (de raw), views materializadas e nível das ligas medido com
+    jogadores que trocaram de liga; se o nível mudar, recalcula de novo. Devolve os segundos gastos."""
     import time
+    from .calibrate import calibrate
     t = time.monotonic()
+    n = load_team_stats_from_raw(conn)
+    if n:
+        log.info("posse de bola: %s linhas novas (time × partida)", n)
     with conn.transaction():
         conn.execute("SELECT mart.refresh()")
+    if calibrate(conn)["changed"]:
+        with conn.transaction():
+            conn.execute("SELECT mart.refresh()")
     took = time.monotonic() - t
     log.info("mart recalculado em %.1f s", took)
     return took

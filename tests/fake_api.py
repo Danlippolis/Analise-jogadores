@@ -129,10 +129,22 @@ class FakeApi:
         self.items = items if items is not None else players_items(league=league, teams=teams)
         self.fixtures = fixtures(teams or TEAMS, league)
         self.lineups_in_ids = lineups_in_ids  # False: imita resposta de ?ids= sem o bloco de escalação
+        self.teams_list = teams or TEAMS
         self.calls: list[tuple[str, dict]] = []
         self.league, self.teams = league, teams
         self.per_page, self.page_cap = per_page, page_cap
         self.requests_used = 0
+
+    def team_stats(self, f: dict) -> list[dict]:
+        """Estatísticas da partida: o primeiro time da lista sempre tem 60% de posse, os outros 40%."""
+        def block(team, poss):
+            return {"team": {"id": team["id"], "name": team["name"]},
+                    "statistics": [{"type": "Ball Possession", "value": f"{poss}%"},
+                                   {"type": "Total Shots", "value": 12}, {"type": "expected_goals", "value": "1.20"}]}
+        first = (self.teams_list[0][0] if self.teams_list else None)
+        h, a = f["teams"]["home"], f["teams"]["away"]
+        hp = 60 if h["id"] == first else 40 if a["id"] == first else 50
+        return [block(h, hp), block(a, 100 - hp)]
 
     def lineups(self, ext: str) -> list[dict]:
         k, f = next((k, f) for k, f in enumerate(self.fixtures) if str(f["fixture"]["id"]) == str(ext))
@@ -145,7 +157,8 @@ class FakeApi:
         if endpoint == "fixtures" and "ids" in params:
             ids = str(params["ids"]).split("-")
             assert len(ids) <= 20, "a API aceita até 20 ids"
-            resp = [dict(f, **({"lineups": self.lineups(i)} if self.lineups_in_ids else {}))
+            resp = [dict(f, **({"lineups": self.lineups(i)} if self.lineups_in_ids else {}),
+                         statistics=self.team_stats(f))
                     for i in ids for f in self.fixtures if str(f["fixture"]["id"]) == i]
             return {"get": "fixtures", "errors": [], "results": len(resp), "response": resp}
         if endpoint == "fixtures":
