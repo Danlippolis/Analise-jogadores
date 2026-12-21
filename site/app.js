@@ -734,9 +734,27 @@
     return data;
   }
 
+  // validação dos pesos: correlação entre o score médio do elenco e o saldo de gols por jogo, numa temporada fora do ajuste
+  function renderValidation() {
+    var v = (D.validation || []).filter(function (x) { return fin(x.corr); });
+    $('validCard').hidden = !v.length;
+    if (!v.length) return;
+    var max = Math.max.apply(null, v.map(function (x) { return Math.abs(x.corr); }).concat([0.5]));
+    $('valid').innerHTML = v.map(function (x) {
+      var main = x.variant === 'ajustado';
+      return '<div class="bar-row"><span>' + esc(x.label) + '</span><span class="track"><i class="fill" style="width:' + (100 * Math.max(0, x.corr) / max).toFixed(0) +
+        '%;background:' + (main ? 'var(--s1)' : 'var(--neutral)') + '"></i></span><span class="num"><b>' + NF[2].format(x.corr) + '</b></span></div>';
+    }).join('');
+    var t = v[0];
+    $('validHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre o score médio do elenco, ponderado por minutos, e o saldo de gols por jogo do time ' +
+      '(padronizado dentro da liga), em ' + t.test + ', com ' + t.teams + ' times. Os pesos ajustados foram calculados só com ' + t.train +
+      ', então ' + t.test + ' é um teste fora da amostra. Os pesos em uso hoje são os ajustados, recalculados com todas as temporadas completas.';
+  }
+
   function render() {
     slice();
     renderControls();
+    renderValidation();
     renderKpis();
     renderScatter();
     renderCompare();

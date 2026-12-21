@@ -115,6 +115,10 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "metrics": [{"key": m, "label": l, "dir": d, "kind": k} for m, l, d, k in metrics],
         "weights": weights,
         "players": list(players.values()),
+        "validation": [{"variant": v, "label": l, "train": t, "test": ts, "teams": n, "corr": num(c)}
+                       for v, l, t, ts, n, c in conn.execute(
+                           """SELECT variant, label, train_seasons, test_season, teams, corr FROM mart.score_validation
+                              ORDER BY array_position(ARRAY['manual_com_nota', 'manual', 'ajustado', 'nota_api'], variant)""")],
         "career": career,
         "hist": hist,
     }

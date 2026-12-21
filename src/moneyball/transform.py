@@ -260,6 +260,7 @@ def fixture_rows(item: dict) -> dict:
         kickoff = None
     return {"external_id": str(f["id"]), "kickoff": kickoff, "status": _get(f, "status", "short"),
             "round": _get(item, "league", "round"),
+            "home_goals": _get(item, "goals", "home"), "away_goals": _get(item, "goals", "away"),
             "home": _team(_get(item, "teams", "home")), "away": _team(_get(item, "teams", "away"))}
 
 

@@ -59,6 +59,12 @@ Tudo em `012_method.sql` e `calibrate.py`, recalculado a cada carga (`db.refresh
 2. **Amostra pequena.** Cada métrica é puxada para a média da função na competição e temporada: (valor × minutos + média × K) / (minutos + K), com K = `shrink_minutes` (450). Com 450 minutos, metade é média; com 3.000, 87% é o próprio número. A tabela mostra o valor real; percentis e scores usam o tratado (`value_model`).
 3. **Nível medido.** `calibrate.py` usa jogadores de linha com 900+ minutos em duas ligas em temporadas vizinhas e estima, por mínimos quadrados, quanto a produção ofensiva por 90 (gols, assistências, finalizações, passes decisivos, dribles, faltas sofridas) muda de uma liga para outra. Ações defensivas e passes ficam de fora: mudam com o patamar do time novo, não só com o nível da liga. O nível usado é e^((n·θ_medido + n0·θ_Opta)/(n + n0)), com n = jogadores que trocaram e n0 = `movers_prior` (40). Limitações: quem troca de liga também troca de time e de papel, e quem sobe costuma vir de uma temporada acima do normal.
 
+### Pesos do score: ajustados e validados contra resultado
+
+`weights.py`, a cada carga. A nota da API saiu do score (conta não divulgada e repete métricas que já estão lá). Para cada função, cada time-temporada vira uma linha: percentil médio, ponderado por minutos, dos jogadores da função em cada métrica do perfil → saldo de gols por jogo do time, padronizado dentro da liga e temporada. Uma regressão com pesos ≥ 0 diz quanto cada métrica acompanha o resultado; o peso final é metade manual, metade ajustado (`weights_prior_share`). `mart.profile_weight` guarda `weight_prior` (manual), `weight_fit` (ajustado) e `weight` (usado).
+
+Validação em `mart.score_validation`: ajusta com as temporadas completas mais antigas e mede, na mais recente, a correlação entre o score médio do elenco e o saldo de gols, para pesos manuais com a nota, manuais sem a nota, ajustados e a nota sozinha. A página mostra o resultado no fim do ranking. Limitação: time forte infla números individuais, então acompanhar o resultado não prova causa; prova que o score separa elencos fortes de fracos.
+
 ### Três escalas de score: liga, país e mundo
 
 Sempre contra os jogadores da mesma função e temporada, com 450+ minutos:

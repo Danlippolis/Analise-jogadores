@@ -444,3 +444,43 @@ def test_league_level_measured_with_movers(conn):
     assert min(measured, prior) <= used <= max(measured, prior)
     assert count(conn, "SELECT strength FROM mart.competition_strength WHERE external_id = '71'") == 1
     assert calibrate(conn)["changed"] is False                                          # estável ao repetir
+
+
+def test_rating_left_the_score_and_validation_runs(conn):
+    from moneyball import roles
+    from moneyball.pipeline import ingest_lineups
+    for season in (2025, SEASON):
+        api = FakeApi(players_items(season=season, seed=season), season=season, unfinished=0)
+        ingest_players(conn, api, LEAGUE, season, refresh=False)
+        ingest_lineups(conn, api, LEAGUE, season)
+        roles.classify(conn, season)
+    with conn.transaction():
+        conn.execute("UPDATE etl.setting SET value = '1' WHERE key = 'weights_min_teams'")
+    db.refresh_mart(conn)
+    assert count(conn, "SELECT count(*) FROM mart.profile_weight WHERE metric = 'rating'") == 0
+    res = dict(conn.execute("SELECT team_id, points FROM mart.team_season_result WHERE season = %s", (SEASON,)).fetchall())
+    assert max(res.values()) > min(res.values())                                         # placar veio do raw
+    rows = conn.execute("SELECT variant, test_season, train_seasons, teams FROM mart.score_validation ORDER BY variant").fetchall()
+    assert [r[0] for r in rows] == ["ajustado", "manual", "manual_com_nota", "nota_api"]
+    assert all(r[1] == SEASON and r[2] == "2025" and r[3] == 3 for r in rows)
+    # com 3 times não há como ajustar: o peso final fica igual ao manual
+    assert count(conn, "SELECT count(*) FROM mart.profile_weight WHERE abs(weight - weight_prior) > 0.001") == 0
+
+
+def test_fit_finds_the_metric_that_tracks_results():
+    """60 times; o saldo de gols acompanha o percentil de gols dos centroavantes, não o de passes."""
+    import random
+    from moneyball.weights import Data, fit
+    rnd = random.Random(3)
+    d = Data.__new__(Data)
+    d.y, d.pct, d.roster = {}, {}, {}
+    d.prior = {"st": {"np_goals90": 1.0, "passes90": 1.0, "duel_pct": 1.0}}
+    for t in range(60):
+        key = (t, 1, 2024)
+        goals = rnd.uniform(0, 100)
+        d.y[key] = (goals - 50) / 29 + rnd.gauss(0, 0.3)
+        pk = (1000 + t, 1, 2024)
+        d.pct[pk] = {"role": "st", "m": {"np_goals90": goals, "passes90": rnd.uniform(0, 100), "duel_pct": rnd.uniform(0, 100)}}
+        d.roster[key] = [(pk, 2000)]
+    out = fit(d, {(1, 2024)}, share=0.0)["st"]
+    assert out["fit"]["np_goals90"] > 2 * max(out["fit"]["passes90"], out["fit"]["duel_pct"])

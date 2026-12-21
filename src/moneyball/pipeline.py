@@ -141,6 +141,7 @@ def load_fixtures(conn: psycopg.Connection, body: dict, *, run_id: int, params: 
         team_ids = db.upsert_entities(conn, SOURCE, "team", list(teams.values()))
         rows = [{"external_id": f["external_id"], "competition_id": competition_id, "season": season,
                  "kickoff": f["kickoff"], "status": f["status"], "round": f["round"],
+                 "home_goals": f["home_goals"], "away_goals": f["away_goals"],
                  "home_team_id": team_ids.get((f["home"] or {}).get("external_id")),
                  "away_team_id": team_ids.get((f["away"] or {}).get("external_id"))} for f in fx]
         return db.upsert_entities(conn, SOURCE, "fixture", rows)

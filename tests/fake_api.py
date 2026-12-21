@@ -88,16 +88,20 @@ GRIDS = ["1:1", "2:1", "2:2", "2:3", "2:4", "3:1", "3:2", "4:1", "4:2", "4:3", "
 GRID_ROLES = ["gk", "fb", "cb", "cb", "fb", "dm", "dm", "w", "am", "w", "st"]
 
 
-def fixtures(teams: list, league: int = LEAGUE, repeats: int = 4, unfinished: int = 2) -> list[dict]:
+def fixtures(teams: list, league: int = LEAGUE, repeats: int = 4, unfinished: int = 2, season: int = SEASON) -> list[dict]:
     """Turno e returno repetidos: com 3 times, 12 partidas e 8 por time; as últimas ainda não jogadas."""
     pairs = [(a, b) for i, a in enumerate(teams) for b in teams[i + 1:]]
     out = []
     for r in range(repeats):
         for a, b in pairs:
             home, away = (a, b) if r % 2 == 0 else (b, a)
-            out.append({"fixture": {"id": 9000 + league * 100 + len(out), "date": f"2026-0{1 + r}-1{len(out) % 9}T19:00:00+00:00",
+            # o primeiro time da lista ganha em casa por 2 a 1 e empata fora; os outros empatam 1 a 1
+            hg = 2 if home == teams[0] else 1
+            out.append({"fixture": {"id": (season - 2000) * 100000 + 9000 + league * 100 + len(out),
+                                    "date": f"{season}-0{1 + r}-1{len(out) % 9}T19:00:00+00:00",
                                     "status": {"short": "FT"}},
-                        "league": {"id": league, "season": SEASON, "round": f"Regular Season - {r + 1}"},
+                        "league": {"id": league, "season": season, "round": f"Regular Season - {r + 1}"},
+                        "goals": {"home": hg, "away": 1},
                         "teams": {"home": {"id": home[0], "name": home[1], "logo": "t.png"},
                                   "away": {"id": away[0], "name": away[1], "logo": "t.png"}}})
     for f in out[len(out) - unfinished:]:
@@ -125,9 +129,10 @@ class FakeApi:
     e pode imitar o limite de páginas do plano grátis (page_cap)."""
 
     def __init__(self, items: list[dict] | None = None, per_page: int = 20, page_cap: int | None = None,
-                 league: int = LEAGUE, teams: list | None = None, lineups_in_ids: bool = True) -> None:
-        self.items = items if items is not None else players_items(league=league, teams=teams)
-        self.fixtures = fixtures(teams or TEAMS, league)
+                 league: int = LEAGUE, teams: list | None = None, lineups_in_ids: bool = True,
+                 season: int = SEASON, unfinished: int = 2) -> None:
+        self.items = items if items is not None else players_items(league=league, teams=teams, season=season)
+        self.fixtures = fixtures(teams or TEAMS, league, unfinished=unfinished, season=season)
         self.lineups_in_ids = lineups_in_ids  # False: imita resposta de ?ids= sem o bloco de escalação
         self.teams_list = teams or TEAMS
         self.calls: list[tuple[str, dict]] = []

@@ -73,6 +73,26 @@ ON CONFLICT DO NOTHING
 """
 
 
+GOALS_FROM_RAW = """
+UPDATE core.fixture f SET home_goals = g.h, away_goals = g.a
+FROM (SELECT DISTINCT ON (x.internal_id) x.internal_id AS fid,
+             (it -> 'goals' ->> 'home')::int AS h, (it -> 'goals' ->> 'away')::int AS a
+      FROM raw.api_response r
+      CROSS JOIN LATERAL jsonb_array_elements(r.payload -> 'response') it
+      JOIN core.external_id x ON x.source = r.source AND x.entity = 'fixture' AND x.external_id = it -> 'fixture' ->> 'id'
+      WHERE r.source = 'api_football' AND r.endpoint = 'fixtures' AND r.params ? 'league'
+        AND it -> 'goals' ->> 'home' IS NOT NULL
+      ORDER BY x.internal_id, r.fetched_at DESC) g
+WHERE f.fixture_id = g.fid AND (f.home_goals IS DISTINCT FROM g.h OR f.away_goals IS DISTINCT FROM g.a)
+"""
+
+
+def load_goals_from_raw(conn: psycopg.Connection) -> int:
+    """Placar das partidas, tirado das listas de partidas já guardadas em raw (sem requisição)."""
+    with conn.transaction():
+        return conn.execute(GOALS_FROM_RAW).rowcount
+
+
 def load_team_stats_from_raw(conn: psycopg.Connection) -> int:
     """Posse, xG e finalizações de cada time por partida, tirados das respostas de /fixtures?ids= já guardadas
     em raw (a mesma chamada que traz as escalações): não gasta requisição. Só lê as respostas novas."""
@@ -85,13 +105,21 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     jogadores que trocaram de liga; se o nível mudar, recalcula de novo. Devolve os segundos gastos."""
     import time
     from .calibrate import calibrate
+    from .weights import fit_weights
     t = time.monotonic()
     n = load_team_stats_from_raw(conn)
     if n:
         log.info("posse de bola: %s linhas novas (time × partida)", n)
+    g = load_goals_from_raw(conn)
+    if g:
+        log.info("placares: %s partidas atualizadas", g)
     with conn.transaction():
         conn.execute("SELECT mart.refresh()")
-    if calibrate(conn)["changed"]:
+    changed = calibrate(conn)["changed"]
+    if changed:  # o nível da liga entra nos percentis ajustados; o ajuste de pesos usa os percentis da liga
+        with conn.transaction():
+            conn.execute("SELECT mart.refresh()")
+    if fit_weights(conn)["changed"]:
         with conn.transaction():
             conn.execute("SELECT mart.refresh()")
     took = time.monotonic() - t
@@ -140,7 +168,7 @@ _DIM = {
     "player": ("core.player", "player_id", ("name", "first_name", "last_name", "birth_date", "birth_place",
                                             "birth_country", "nationality", "height_cm", "weight_kg", "photo_url")),
     "fixture": ("core.fixture", "fixture_id", ("competition_id", "season", "kickoff", "status", "round",
-                                              "home_team_id", "away_team_id")),
+                                              "home_team_id", "away_team_id", "home_goals", "away_goals")),
 }
 
 
