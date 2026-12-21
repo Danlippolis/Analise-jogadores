@@ -46,8 +46,17 @@ def migrate(conn: psycopg.Connection, folder: Path | None = None) -> list[str]:
             conn.execute(f.read_text(encoding="utf-8"))
             conn.execute("INSERT INTO public.schema_migration (version) VALUES (%s)", (f.name,))
         log.info("migration aplicada: %s", f.name)
+        if f.name == "016_slim.sql":
+            compact(conn)
         applied.append(f.name)
     return applied
+
+
+def compact(conn: psycopg.Connection) -> None:
+    """Devolve ao disco o espaço liberado em raw (VACUUM FULL reescreve a tabela; precisa de autocommit)."""
+    if conn.autocommit:
+        conn.execute("VACUUM FULL raw.api_response")
+        log.info("raw.api_response compactada")
 
 
 TEAM_STATS_FROM_RAW = """
@@ -152,6 +161,11 @@ def finish_run(conn: psycopg.Connection, run_id: int, status: str, requests_used
 def save_raw(conn: psycopg.Connection, *, source: str, endpoint: str, params: dict, page: int | None,
              payload: Any, payload_hash: str, run_id: int) -> int:
     """Grava a resposta; se a mesma resposta já existe, devolve o raw_id dela."""
+    # /fixtures?ids=: as estatísticas de cada jogador por partida ("players") e os lances ("events") são ~85% do
+    # tamanho e não são usados; o hash continua sendo o da resposta inteira (016_slim.sql)
+    if endpoint == "fixtures" and "ids" in params and isinstance(payload, dict) and isinstance(payload.get("response"), list):
+        payload = {**payload, "response": [{k: v for k, v in it.items() if k not in ("players", "events")}
+                                           if isinstance(it, dict) else it for it in payload["response"]]}
     row = conn.execute(
         """INSERT INTO raw.api_response (source, endpoint, params, page, payload, payload_hash, run_id)
            VALUES (%s, %s, %s, %s, %s, %s, %s)

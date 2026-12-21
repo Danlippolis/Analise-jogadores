@@ -490,7 +490,7 @@ def test_low_minutes_get_score_against_the_regulars(conn):
     before = dict(conn.execute("""SELECT player_id, percentile FROM mart.player_percentile
                                   WHERE metric = 'passes90' AND eligible""").fetchall())
     conn.execute("UPDATE etl.setting SET value = '450' WHERE key = 'score_min_minutes'")
-    conn.execute("REFRESH MATERIALIZED VIEW mart.player_percentile")
+    conn.execute("REFRESH MATERIALIZED VIEW mart.player_metric")
     after = dict(conn.execute("""SELECT player_id, percentile FROM mart.player_percentile
                                  WHERE metric = 'passes90' AND eligible""").fetchall())
     assert before == after
@@ -592,3 +592,16 @@ def test_photos_downloaded_once_and_served_by_the_page(conn, tmp_path):
     assert 50000 in ids and 50001 not in ids and not any("photo" in q for q in data["players"])
     p = next(q for q in export.unpack(data)["players"] if q["id"] and q.get("photo"))
     assert p["photo"].startswith("ph/") and p["photo"].endswith(".webp")
+
+
+def test_raw_fixtures_slim_and_merged_views(conn):
+    from moneyball import db
+    rid = db.save_raw(conn, source="api_football", endpoint="fixtures", params={"ids": "1-2"}, page=None,
+                      payload={"response": [{"fixture": {"id": 1}, "lineups": [1], "players": [{"x": 1}], "events": [2]}]},
+                      payload_hash="h-slim", run_id=None)
+    body = conn.execute("SELECT payload FROM raw.api_response WHERE raw_id = %s", (rid,)).fetchone()[0]
+    assert body == {"response": [{"fixture": {"id": 1}, "lineups": [1]}]}
+    kinds = dict(conn.execute("""SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                 WHERE n.nspname = 'mart' AND c.relname IN
+                                 ('player_metric', 'player_percentile', 'player_metric_adj', 'player_metric_country')""").fetchall())
+    assert kinds == {"player_metric": "m", "player_percentile": "v", "player_metric_adj": "m", "player_metric_country": "v"}
