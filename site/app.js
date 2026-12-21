@@ -43,6 +43,12 @@
   // abaixo do mínimo de minutos o score existe, mas boa parte dele é a média da função
   function small(p) { return p.mins < D.settings.minMinutes && fin(p.score); }
   function relText(r) { return fin(r) ? NF[0].format(100 * r) + '% do número é do próprio jogador; o resto é a média da função' : ''; }
+  // foto do jogador (a da API, por id); sem foto ou com erro ficam as iniciais
+  var PHOTOS = {};
+  function avatar(p, cls) {
+    var u = p.photo || PHOTOS[p.id], ini = String(p.name || '?').replace(/\./g, '').split(' ').filter(Boolean).map(function (w) { return w[0]; }).slice(-2).join('').toUpperCase();
+    return '<span class="av' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><i>' + esc(ini) + '</i>' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>';
+  }
   function smallTag(p) {
     return small(p) ? ' <span class="tag small" title="Menos de ' + D.settings.minMinutes + ' min: fora da régua do ranking. ' + esc(relText(p.rel)) + '">amostra pequena</span>' : '';
   }
@@ -212,7 +218,7 @@
   }
   function renderCompare() {
     var ps = ui.sel.map(function (k) { return C.byKey[k]; }).filter(Boolean);
-    $('selList').innerHTML = ps.length ? ps.map(function (p, j) { return '<span class="sel"><i style="background:' + SER[j] + '"></i><a href="#perfil-' + p.id + '">' + esc(p.name) + '</a><button type="button" data-unsel="' + esc(key(p)) + '" aria-label="Tirar ' + esc(p.name) + '">✕</button></span>'; }).join('') : '<span class="hint">Clique em jogadores no ranking ou no gráfico.</span>';
+    $('selList').innerHTML = ps.length ? ps.map(function (p, j) { return '<span class="sel"><i style="background:' + SER[j] + '"></i>' + avatar(p, 'xs') + '<a href="#perfil-' + p.id + '">' + esc(p.name) + '</a><button type="button" data-unsel="' + esc(key(p)) + '" aria-label="Tirar ' + esc(p.name) + '">✕</button></span>'; }).join('') : '<span class="hint">Clique em jogadores no ranking ou no gráfico.</span>';
     if (!ps.length) { $('radar').innerHTML = ''; $('cmp').innerHTML = ''; return; }
     var keys = (D.weights[ps[0].group] || []).map(function (w) { return w[0]; });
     $('radar').innerHTML = radarSvg(ps, keys);
@@ -242,7 +248,7 @@
     if (!res.length) { $('similar').innerHTML = '<p class="hint">Sem jogadores comparáveis no grupo (é preciso ter o mínimo de minutos).</p>'; return; }
     $('similar').innerHTML = '<div class="sim">' + res.map(function (r) {
       var p = r.p, cheaper = fin(p.wage) && fin(base.wage) && p.wage < base.wage;
-      return '<button type="button" data-pick="' + esc(key(p)) + '"><b>' + esc(p.name) + '</b><small>' + esc(p.team) + (fin(p.age) ? ' · ' + p.age + ' anos' : '') + ' · ' + fmt('mins', p.mins) + ' min</small>' +
+      return '<button type="button" data-pick="' + esc(key(p)) + '"><span class="head">' + avatar(p, 'sm') + '<b>' + esc(p.name) + '</b></span><small>' + esc(p.team) + (fin(p.age) ? ' · ' + p.age + ' anos' : '') + ' · ' + fmt('mins', p.mins) + ' min</small>' +
         '<small>Semelhança <b style="color:var(--text)">' + NF[0].format(r.sim) + '</b> · score ' + fmt('score', p.score) + (cheaper ? ' · <span class="tag">salário menor</span>' : '') + '</small>' +
         '<span class="bar"><i style="width:' + Math.max(0, r.sim).toFixed(0) + '%"></i></span></button>';
     }).join('') + '</div>';
@@ -277,8 +283,8 @@
     rows.slice(0, 400).forEach(function (p) {
       var k = key(p), on = ui.sel.indexOf(k) >= 0;
       h += '<tr data-key="' + esc(k) + '" class="' + (on ? 'on' : '') + '"><td class="dim">' + (C.rank[k] || '—') + '</td>' +
-        '<td class="l"><a class="pn" href="#perfil-' + p.id + '" title="Abrir perfil">' + esc(p.name) + '</a>' + (p.teams > 1 ? ' <span class="tag" title="Jogou por mais de um time na temporada">' + p.teams + ' times</span>' : '') +
-          (p.groupSrc === 'stats' ? ' <span class="tag" title="Poucos jogos como titular: função estimada pelas estatísticas">est.</span>' : '') + smallTag(p) + '<span class="pc">' + esc(p.team) + (p.nat ? ' · ' + esc(p.nat) : '') + '</span></td>' +
+        '<td class="l"><div class="who">' + avatar(p) + '<div><a class="pn" href="#perfil-' + p.id + '" title="Abrir perfil">' + esc(p.name) + '</a>' + (p.teams > 1 ? ' <span class="tag" title="Jogou por mais de um time na temporada">' + p.teams + ' times</span>' : '') +
+          (p.groupSrc === 'stats' ? ' <span class="tag" title="Poucos jogos como titular: função estimada pelas estatísticas">est.</span>' : '') + smallTag(p) + '<span class="pc">' + esc(p.team) + (p.nat ? ' · ' + esc(p.nat) : '') + '</span></div></div></td>' +
         '<td>' + (fin(p.age) ? p.age : '—') + '</td><td>' + fmt('mins', p.mins) + '</td>' +
         '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreCountry) ? '<b>' + fmt('scoreCountry', p.scoreCountry) + '</b>' : '<span class="dim">—</span>') + '</td>' +
@@ -464,9 +470,10 @@
 
   // médias da mesma função e temporada (quem tem o mínimo de minutos), na escala do mundo: liga, país e mundo
   var SK_REFS = [
-    { k: 'l', label: 'Liga', color: 'var(--s2)', dash: '' },
-    { k: 'c', label: 'País', color: 'var(--s3)', dash: '' },
-    { k: 'w', label: 'Mundo', color: 'var(--neutral)', dash: '5 4' }
+    // mesmas cores do gráfico de score por temporada: país laranja, liga tracejada
+    { k: 'l', label: 'Liga', color: 'var(--muted)', dash: '4 3' },
+    { k: 'c', label: 'País', color: 'var(--s2)', dash: '' },
+    { k: 'w', label: 'Mundo', color: 'var(--s3)', dash: '' }
   ];
   function skillRefs(p) {
     var b = D.bench && D.bench[p.season] && D.bench[p.season][p.group], c = compOf(p);
@@ -705,7 +712,7 @@
     }).filter(function (r) { return r.sim != null; }).sort(function (a, b) { return b.sim - a.sim; }).slice(0, 8);
     $('pSimilar').innerHTML = !eligible || !res.length ? '<p class="hint">Sem comparáveis (é preciso ter o mínimo de minutos).</p>' : '<div class="sim">' + res.map(function (r) {
       var q = r.q, qc = compOf(q);
-      return '<a class="simlink" href="#perfil-' + q.id + '"><b>' + esc(q.name) + '</b><small>' + esc(q.team) + ' · ' + esc(qc.name) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') + ' · ' + fmt('mins', q.mins) + ' min</small>' +
+      return '<a class="simlink" href="#perfil-' + q.id + '"><span class="head">' + avatar(q, 'sm') + '<b>' + esc(q.name) + '</b></span><small>' + esc(q.team) + ' · ' + esc(qc.name) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') + ' · ' + fmt('mins', q.mins) + ' min</small>' +
         '<small>Semelhança <b style="color:var(--text)">' + NF[0].format(r.sim) + '</b> · score ' + fmt('score', q.score) + '</small><span class="bar"><i style="width:' + Math.max(0, r.sim).toFixed(0) + '%"></i></span></a>';
     }).join('') + '</div>';
     document.title = p.name + ' · Moneyball';
@@ -841,6 +848,7 @@
     return r.json();
   }).then(function (data) {
     D = unpack(data);
+    D.players.forEach(function (p) { if (p.photo && !PHOTOS[p.id]) PHOTOS[p.id] = p.photo; });
     D.metrics.forEach(function (m) { MET[m.key] = m; });
     // nomes sem ambiguidade (a API chama de "Serie A" tanto o Brasileirão quanto o italiano)
     var NAMES = { '71': 'Brasileirão Série A', '72': 'Brasileirão Série B', '135': 'Serie A (Itália)' };
