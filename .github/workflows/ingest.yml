@@ -77,11 +77,27 @@ jobs:
         run: |
           [ -n "$SEASON" ] || unset SEASON
           python -m moneyball ingest
+      # fotos servidas pela própria página: o servidor de imagens da API limita acessos por IP. A pasta fica no
+      # cache do Actions entre as cargas, então só fotos novas são baixadas (até 3.000 por rodada)
+      - name: Recuperar fotos já baixadas
+        if: always() && steps.check.outputs.ok == 'true'
+        uses: actions/cache/restore@v4
+        with: { path: site/ph, key: "player-photos-${{ github.run_id }}", restore-keys: "player-photos-" }
+      - name: Baixar fotos novas
+        if: always() && steps.check.outputs.ok == 'true'
+        continue-on-error: true                           # foto é enfeite: falhar aqui não impede publicar
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m moneyball photos --dir site/ph --limit 3000
+      - name: Guardar fotos
+        if: always() && steps.check.outputs.ok == 'true'
+        uses: actions/cache/save@v4
+        with: { path: site/ph, key: "player-photos-${{ github.run_id }}" }
       - name: Exportar dados da página
         if: always() && steps.check.outputs.ok == 'true'   # mesmo com carga parcial, publica o que já está no banco
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python -m moneyball export --out site/data.json
+        run: python -m moneyball export --out site/data.json --photos site/ph
       # versão no endereço do app.js e do styles.css: o navegador não fica com o código antigo em cache
       - name: Versionar arquivos da página
         if: always() && steps.check.outputs.ok == 'true'

@@ -33,7 +33,11 @@ python -m moneyball report --season 2026 --group MID --metric recoveries90
 
 ### Página
 
-`site/` é uma página estática (HTML + JS, sem build) que lê `site/data.json`, gerado do banco por `python -m moneyball export`. Mostra:
+`site/` é uma página estática (HTML + JS, sem build) que lê `site/data.json`, gerado do banco por `python -m moneyball export`.
+
+Fotos: `python -m moneyball photos` baixa as que faltam para `site/ph/` (96 × 96, WebP, ~3 KB) e o export com `--photos site/ph` faz a página usar só essas. O servidor de imagens da API-Sports limita acessos por IP e recomenda guardar as fotos do nosso lado; no Actions a pasta fica em cache entre as cargas (só fotos novas são baixadas, até 3.000 por rodada). Sem foto, aparecem as iniciais.
+
+A página mostra:
 
 - KPIs da competição e do grupo;
 - dispersão com eixos escolhidos. Com salário carregado, o eixo de custo ganha a linha do esperado e marca barganhas;

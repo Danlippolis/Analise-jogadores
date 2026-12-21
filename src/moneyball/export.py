@@ -157,7 +157,7 @@ def _int(v):
     return None if v is None else int(round(v))
 
 
-def pack(data: dict) -> dict:
+def pack(data: dict, local_photos: set[str] | None = None) -> dict:
     """Versão enxuta para a página (o arquivo passa de 20 MB com seis ligas e cinco temporadas):
     métricas e skills viram listas na ordem de "metrics"/"skills" (sem repetir o nome em cada jogador),
     percentis e níveis viram inteiros, campos vazios somem e a foto padrão da API vira só o número.
@@ -175,9 +175,13 @@ def pack(data: dict) -> dict:
             q["sk"].pop()
         if p.get("photo"):
             m = PHOTO.match(p["photo"])
-            q["ph" if m else "photo"] = int(m.group(1)) if m else p["photo"]
+            if local_photos is None:
+                q["ph" if m else "photo"] = int(m.group(1)) if m else p["photo"]
+            elif m and m.group(1) in local_photos:  # só as fotos que a página tem na pasta ph/
+                q["ph"] = int(m.group(1))
         out.append(q)
-    return {**data, "packed": 1, "players": out}
+    extra = {} if local_photos is None else {"photoBase": "ph/"}
+    return {**data, **extra, "packed": 1, "players": out}
 
 
 def unpack(data: dict) -> dict:
@@ -191,13 +195,15 @@ def unpack(data: dict) -> dict:
         p["m"] = {k: v for k, v in zip(mk, q.get("m") or []) if v is not None}
         p["sk"] = {k: v for k, v in zip(sk, q.get("sk") or []) if v is not None}
         if "ph" in p:
-            p["photo"] = f"https://media.api-sports.io/football/players/{p.pop('ph')}.png"
+            base = data.get("photoBase")
+            p["photo"] = f"{base}{p.pop('ph')}.webp" if base else f"https://media.api-sports.io/football/players/{p.pop('ph')}.png"
         players.append(p)
     return {**data, "players": players}
 
 
-def write(conn: psycopg.Connection, out: Path) -> dict:
-    data = pack(build(conn))
+def write(conn: psycopg.Connection, out: Path, photos: Path | None = None) -> dict:
+    from .photos import available
+    data = pack(build(conn), available(photos))
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

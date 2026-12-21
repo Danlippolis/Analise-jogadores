@@ -77,6 +77,12 @@ def main(argv: list[str] | None = None) -> None:
 
     exp = sub.add_parser("export", help="gera o JSON da página a partir do mart")
     exp.add_argument("--out", type=Path, default=Path("site/data.json"))
+    exp.add_argument("--photos", type=Path, default=None,
+                     help="pasta com as fotos já baixadas (site/ph): a página usa só essas, servidas por ela mesma")
+
+    pho = sub.add_parser("photos", help="baixa as fotos que faltam para a pasta da página (site/ph)")
+    pho.add_argument("--dir", type=Path, default=Path("site/ph"))
+    pho.add_argument("--limit", type=int, default=3000, help="máximo de fotos baixadas nesta rodada")
 
     srv = sub.add_parser("serve", help="exporta e serve a página localmente")
     srv.add_argument("--port", type=int, default=8000)
@@ -136,7 +142,10 @@ def main(argv: list[str] | None = None) -> None:
         elif a.cmd in ("export", "serve"):
             db.migrate(conn)
             out = a.out if a.cmd == "export" else Path("site/data.json")
-            print(json.dumps(export.write(conn, out)))
+            print(json.dumps(export.write(conn, out, photos=getattr(a, "photos", None))))
+        elif a.cmd == "photos":
+            from . import photos
+            print(json.dumps(photos.sync(conn, a.dir, limit=a.limit)))
         elif a.cmd == "report":
             rows = conn.execute(
                 """SELECT p.name, t.name, pp.minutes, round(pp.value::numeric, 2), pp.percentile

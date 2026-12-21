@@ -807,7 +807,7 @@
       (p.m || []).forEach(function (v, i) { if (v) m[mk[i]] = v; });
       (p.sk || []).forEach(function (v, i) { if (v) s[sk[i]] = v; });
       p.m = m; p.sk = s;
-      if (p.ph != null) { p.photo = 'https://media.api-sports.io/football/players/' + p.ph + '.png'; delete p.ph; }
+      if (p.ph != null) { p.photo = data.photoBase ? data.photoBase + p.ph + '.webp' : 'https://media.api-sports.io/football/players/' + p.ph + '.png'; delete p.ph; }
     });
     return data;
   }

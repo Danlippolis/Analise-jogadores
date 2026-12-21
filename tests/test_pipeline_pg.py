@@ -562,3 +562,33 @@ def test_fit_finds_the_metric_that_tracks_results():
         d.roster[key] = [(pk, 2000)]
     out = fit(d, {(1, 2024)}, share=0.0)["st"]
     assert out["fit"]["np_goals90"] > 2 * max(out["fit"]["passes90"], out["fit"]["duel_pct"])
+
+
+def test_photos_downloaded_once_and_served_by_the_page(conn, tmp_path):
+    import io
+    from PIL import Image
+    from moneyball import export, photos
+    ingest_players(conn, FakeApi(), LEAGUE, SEASON)
+    conn.execute("""UPDATE core.player p SET photo_url = 'https://media.api-sports.io/football/players/' || x.external_id || '.png'
+                    FROM core.external_id x WHERE x.entity = 'player' AND x.internal_id = p.player_id""")
+    png = io.BytesIO(); Image.new("RGB", (150, 150), (200, 30, 30)).save(png, "PNG")
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        return None if url.endswith("/50001.png") else png.getvalue()  # 50001 não tem foto na API
+    folder = tmp_path / "ph"
+    first = photos.sync(conn, folder, interval=0, fetch=fetch)
+    assert first["baixadas"] > 0 and first["sem_foto"] == 1 and first["falhas"] == 0
+    im = Image.open(folder / "50000.webp")
+    assert im.size == (96, 96) and im.format == "WEBP"
+    n = len(calls)
+    again = photos.sync(conn, folder, interval=0, fetch=fetch)                  # segunda vez: nada a baixar
+    assert len(calls) == n and again["baixadas"] == 0
+    export.write(conn, tmp_path / "data.json", photos=folder)
+    data = json.loads((tmp_path / "data.json").read_text())
+    assert data["photoBase"] == "ph/"
+    ids = {q["ph"] for q in data["players"] if "ph" in q}
+    assert 50000 in ids and 50001 not in ids and not any("photo" in q for q in data["players"])
+    p = next(q for q in export.unpack(data)["players"] if q["id"] and q.get("photo"))
+    assert p["photo"].startswith("ph/") and p["photo"].endswith(".webp")
