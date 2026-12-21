@@ -332,7 +332,7 @@ def test_current_season_per_league():
 
 def test_league_levels(conn):
     lv = {r[0]: float(r[1]) for r in conn.execute("SELECT external_id, strength FROM mart.competition_strength")}
-    assert lv == {"71": 1.0, "72": 0.853, "39": 1.098}
+    assert lv == {"71": 1.0, "72": 0.853, "39": 1.098, "140": 1.031, "135": 1.029, "61": 1.021}
 
 
 def test_three_scales_league_country_world(conn):

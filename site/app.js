@@ -729,6 +729,9 @@
   }).then(function (data) {
     D = data;
     D.metrics.forEach(function (m) { MET[m.key] = m; });
+    // nomes sem ambiguidade (a API chama de "Serie A" tanto o Brasileirão quanto o italiano)
+    var NAMES = { '71': 'Brasileirão Série A', '72': 'Brasileirão Série B', '135': 'Serie A (Itália)' };
+    D.competitions.forEach(function (c) { if (NAMES[c.ext]) c.name = NAMES[c.ext]; });
     if (D.sample) { var m = $('msg'); m.hidden = false; m.textContent = 'Dados de exemplo inventados, só para mostrar a página. Os números reais aparecem depois da primeira carga da API.'; }
     if (!D.competitions.length) return fail('O banco ainda não tem jogadores. Rode `python -m moneyball ingest` e depois `python -m moneyball export`.');
     if (!D.competitions.some(function (c) { return c.id + '|' + c.season === ui.comp; })) { var d0 = D.competitions.filter(function (c) { return c.ext === '71'; })[0] || D.competitions[0]; ui.comp = d0.id + '|' + d0.season; }

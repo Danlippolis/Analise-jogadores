@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       league:
-        description: "ids das ligas na API-Football, separados por vírgula (71 = Série A, 72 = Série B, 39 = Premier League)"
-        default: "71,72,39"
+        description: "ids das ligas na API-Football (71 Série A, 72 Série B, 39 Premier League, 140 La Liga, 135 Serie A Itália, 61 Ligue 1)"
+        default: "71,72,39,140,135,61"
       season:
         description: "temporada(s), ex.: 2025 ou 2022,2023. Vazio = a temporada em andamento de cada liga"
         default: ""
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ok: ${{ steps.check.outputs.ok }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -70,7 +70,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
-          LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72,39' }}    # 71 = Série A, 72 = Série B, 39 = Premier League
+          LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72,39,140,135,61' }}    # BR A/B, Premier League, La Liga, Serie A (ITA), Ligue 1
           REQUEST_INTERVAL: ${{ vars.REQUEST_INTERVAL || '0.5' }}       # plano Pro: 300 req/min
           MAX_REQUESTS: ${{ vars.MAX_REQUESTS || '1500' }}
           SEASON: ${{ inputs.season || vars.SEASON }}   # vazio = temporada em andamento de cada liga
