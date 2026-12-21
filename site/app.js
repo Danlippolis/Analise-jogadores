@@ -419,7 +419,7 @@
       '<p class="roles">Totais nas competições carregadas (Série A e B).</p></div>' +
       '<div class="scorebox"><div class="k">Score ajustado' + (last ? ' · ' + last[0] : '') + '</div>' +
       '<div class="big">' + (last ? NF[0].format(last[1]) : '—') + '</div>' +
-      '<div class="d">' + (last ? esc(ROLE[last[4]] || last[4]) + (delta != null ? ' · <span class="' + (delta >= 0 ? 'up' : 'down') + '">' + (delta >= 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> vs ' + prev[0] : '') : 'sem temporada com ' + D.settings.minMinutes + '+ min') + '</div></div>';
+      '<div class="d">' + (last ? esc(ROLE[last[4]] || last[4]) + (delta != null ? ' · ' + (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0] : '') : 'sem temporada com ' + D.settings.minMinutes + '+ min') + '</div></div>';
   }
 
   function renderHistory(p) {
