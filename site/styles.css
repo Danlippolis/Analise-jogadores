@@ -186,3 +186,4 @@ small { color: var(--muted); }
   .scorebox .big { font-size: 34px; }
   .facts { gap: 4px 14px; }
 }
+.chart .hist-ctry { stroke: var(--s2); stroke-width: 1.75; fill: none; }

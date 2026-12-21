@@ -125,7 +125,7 @@ def test_score_and_export(conn, tmp_path):
     import json
     data = json.loads((tmp_path / "data.json").read_text())
     p = next(x for x in data["players"] if x["score"] is not None)
-    assert set(p["m"]) and all(len(v) == 3 for v in p["m"].values())
+    assert set(p["m"]) and all(len(v) == 4 for v in p["m"].values())
     assert data["lastLoad"]["status"] == "ok"
 
 
@@ -167,7 +167,7 @@ def test_two_leagues_skills_adjusted_by_level(conn, tmp_path):
     assert {c["ext"] for c in data["competitions"]} == {"71", "72"}
     assert {s["key"] for s in data["skills"]} >= {"finalizacao", "defesa", "gk_defesas"}
     p = next(x for x in data["players"] if x["sk"])
-    assert all(len(v) == 2 for v in p["sk"].values()) and all(len(v) == 3 for v in p["m"].values())
+    assert all(len(v) == 2 for v in p["sk"].values()) and all(len(v) == 4 for v in p["m"].values())
     assert info["competitions"] == 2
 
 
@@ -333,3 +333,39 @@ def test_current_season_per_league():
 def test_league_levels(conn):
     lv = {r[0]: float(r[1]) for r in conn.execute("SELECT external_id, strength FROM mart.competition_strength")}
     assert lv == {"71": 1.0, "72": 0.853, "39": 1.098}
+
+
+def test_three_scales_league_country_world(conn):
+    """Liga: só a competição. País: A + B do Brasil, ajustado. Mundo: todas as ligas carregadas."""
+    from fake_api import TEAMS
+    TB = [(2001, "B1"), (2002, "B2"), (2003, "B3")]
+    TE = [(3001, "E1"), (3002, "E2"), (3003, "E3")]
+
+    class Eng(FakeApi):
+        def get(self, endpoint, **params):
+            body = super().get(endpoint, **params)
+            if endpoint == "leagues":
+                body["response"][0]["league"]["name"] = "Premier League"
+                body["response"][0]["country"] = {"name": "England", "code": "GB"}
+            return body
+    ingest_players(conn, FakeApi(league=71), 71, SEASON, refresh=False)
+    ingest_players(conn, FakeApi(players_items(league=72, id_offset=1000, teams=TB), league=72, teams=TB), 72, SEASON, refresh=False)
+    ingest_players(conn, Eng(players_items(league=39, id_offset=2000, teams=TE), league=39, teams=TE), 39, SEASON, refresh=False)
+    db.refresh_mart(conn)
+    rows = conn.execute("""SELECT c.name, x.external_id::int % 1000 AS twin, pc.score, pc.score_country, pc.score_adj
+                           FROM mart.player_card pc JOIN core.competition c USING (competition_id)
+                           JOIN core.external_id x ON x.entity = 'player' AND x.internal_id = pc.player_id
+                           WHERE pc.score IS NOT NULL""").fetchall()
+    by = {}
+    for comp, twin, own, ctry, world in rows:
+        by.setdefault(twin, {})[comp] = (float(own), float(ctry), float(world))
+    twins = [v for v in by.values() if len(v) == 3]
+    assert twins
+    for v in twins:
+        a, b, e = v["Serie A"], v["Serie B"], v["Premier League"]
+        assert a[0] == b[0] == e[0]                     # mesmos números: mesmo score na própria liga
+        assert a[1] >= b[1]                             # no país, a B é descontada
+        assert e[1] == e[0]                             # Inglaterra só tem a PL: país = liga
+        assert e[2] >= a[2] >= b[2]                     # no mundo: PL > A > B
+    assert any(v["Serie A"][1] > v["Serie B"][1] for v in twins)
+    assert count(conn, "SELECT count(score_country) FROM mart.player_season_score") > 0

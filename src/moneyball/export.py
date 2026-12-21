@@ -52,21 +52,23 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             "groupSrc": r["group_source"], "roleStarts": r["role_starts"], "roleShare": r["role_share"],
             "roles": r["role_detail"],
             "apps": r["appearances"], "mins": r["minutes"], "rating": r["rating"],
-            "score": r["score"], "coverage": r["coverage"], "scoreAdj": r["score_adj"],
+            "score": r["score"], "coverage": r["coverage"], "scoreAdj": r["score_adj"], "scoreCountry": r["score_country"],
             "wage": r["wage_annual"], "wageCur": r["wage_currency"], "wageVerified": r["wage_verified"],
             "value": r["market_value"], "valueCur": r["market_value_currency"],
             "height": r["height_cm"], "weight": r["weight_kg"], "birth": r["birth_date"],
             "m": {}, "sk": {},
         }
     num = lambda v: None if v is None else float(v)  # noqa: E731
-    for pid, comp, season, metric, value, pct, pct_adj in conn.execute(
-            """SELECT pp.player_id, pp.competition_id, pp.season, pp.metric, pp.value, pp.percentile, pa.percentile_adj
+    for pid, comp, season, metric, value, pct, pct_adj, pct_country in conn.execute(
+            """SELECT pp.player_id, pp.competition_id, pp.season, pp.metric, pp.value, pp.percentile, pa.percentile_adj,
+                      pc.percentile_country
                FROM mart.player_percentile pp
-               LEFT JOIN mart.player_metric_adj pa USING (player_id, competition_id, season, metric)"""):
+               LEFT JOIN mart.player_metric_adj pa USING (player_id, competition_id, season, metric)
+               LEFT JOIN mart.player_metric_country pc USING (player_id, competition_id, season, metric)"""):
         p = players.get((pid, comp, season))
         if p is not None:
-            # [valor, percentil na própria liga, percentil ajustado à dificuldade]
-            p["m"][metric] = [round(float(value), 3), num(pct), num(pct_adj)]
+            # [valor, percentil na liga, percentil no mundo (todas as ligas, ajustado), percentil no país (ajustado)]
+            p["m"][metric] = [round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
     for pid, comp, season, gls, ast in conn.execute(
             "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
         p = players.get((pid, comp, season))
@@ -91,13 +93,14 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             career.setdefault(pid, []).append([season, comp, team, apps, mins, gls, ast, num(rating) and round(num(rating), 2)])
     # histórico de score por temporada (todas as competições do ano juntas, ponderadas pelos minutos)
     hist: dict[int, list] = {}
-    for pid, season, mins, adj, own, group, comp, team in conn.execute(
+    for pid, season, mins, adj, own, group, comp, team, ctry in conn.execute(
             """SELECT ss.player_id, ss.season, ss.minutes, ss.score_adj, ss.score_own, ss.position_group,
-                      ss.main_competition_id, t.name
+                      ss.main_competition_id, t.name, ss.score_country
                FROM mart.player_season_score ss LEFT JOIN core.team t ON t.team_id = ss.main_team_id
                WHERE ss.minutes > 0 ORDER BY ss.player_id, ss.season"""):
         if pid in ids:
-            hist.setdefault(pid, []).append([season, num(adj), num(own), int(mins), group, comp, team])
+            # [temporada, mundo, liga, minutos, função, competição, time, país]
+            hist.setdefault(pid, []).append([season, num(adj), num(own), int(mins), group, comp, team, num(ctry)])
 
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),

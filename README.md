@@ -51,6 +51,18 @@ Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, id
 - **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência antes do percentil, que passa a ser calculado com todas as ligas da temporada juntas. Por 90: × nível (ou ÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. Nível = média do Opta Power Rankings da liga ÷ a do Brasileirão (atualização de jul/2026): Série A 1,000 (84,8), Série B 0,853 (72,3), Premier League 1,098 (93,1). É uma proporção simples entre ratings, não um modelo. Para mudar: `UPDATE mart.competition_strength SET strength = …, rating = … WHERE external_id = '39';` e `python -m moneyball refresh`. Liga sem linha nessa tabela vale 1,00.
 - O radar mostra o ajustado (cheio) e o da própria liga (tracejado). Um botão troca para só a própria liga.
 
+### Três escalas de score: liga, país e mundo
+
+Sempre contra os jogadores da mesma função e temporada, com 450+ minutos:
+
+| Escala | Contra quem | View |
+|---|---|---|
+| Liga | só a própria competição, números brutos | `mart.player_score` |
+| País | todas as competições carregadas do país (Série A + B), produção levada ao nível de cada liga | `mart.player_score_country` |
+| Mundo | todas as competições carregadas, de todos os países, com o mesmo ajuste | `mart.player_score_adj` |
+
+"Mundo" é o universo carregado no banco: quanto mais ligas, mais perto do mundo de verdade.
+
 ### Score ajustado à liga e histórico
 
 - **Score na função (liga)** — `mart.player_score`: média ponderada dos percentis das métricas da função (`mart.profile_weight`), entre os jogadores da mesma função na mesma competição e temporada.
