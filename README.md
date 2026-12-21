@@ -67,6 +67,8 @@ Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`,
 
 ### Pesos do score: ajustados e validados contra resultado
 
+Volante (`017_dm_build_up.sql`): o perfil manual é ~50% defesa (desarmes + interceptações, interceptações, duelos %), ~40% construção (passes, passes decisivos, assistências, dribles, faltas sofridas) e ~10% disciplina (faltas cometidas). A API não traz passe progressivo, lançamento nem xA, e a precisão de passe só é confiável a partir de 2025, então a construção usa o que existe nas estatísticas da temporada. "Vezes driblado" saiu de todos os perfis: a API não preenche esse número.
+
 `weights.py`, a cada carga. A nota da API saiu do score (conta não divulgada e repete métricas que já estão lá). Para cada função, cada time-temporada vira uma linha: percentil médio, ponderado por minutos, dos jogadores da função em cada métrica do perfil → saldo de gols por jogo do time, padronizado dentro da liga e temporada. Uma regressão com pesos ≥ 0 diz quanto cada métrica acompanha o resultado; o peso final é metade manual, metade ajustado (`weights_prior_share`). `mart.profile_weight` guarda `weight_prior` (manual), `weight_fit` (ajustado) e `weight` (usado).
 
 Validação em `mart.score_validation`: ajusta com as temporadas completas mais antigas e mede, na mais recente, a correlação entre o score médio do elenco e o saldo de gols, para pesos manuais com a nota, manuais sem a nota, ajustados e a nota sozinha. A página mostra o resultado no fim do ranking. Limitação: time forte infla números individuais, então acompanhar o resultado não prova causa; prova que o score separa elencos fortes de fracos.
