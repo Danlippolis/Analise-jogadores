@@ -82,6 +82,10 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m moneyball export --out site/data.json
+      # versão no endereço do app.js e do styles.css: o navegador não fica com o código antigo em cache
+      - name: Versionar arquivos da página
+        if: always() && steps.check.outputs.ok == 'true'
+        run: sed -i "s/app\.js\"/app.js?v=${GITHUB_SHA::7}\"/; s/styles\.css\"/styles.css?v=${GITHUB_SHA::7}\"/" site/index.html
       - uses: actions/upload-pages-artifact@v3
         if: always() && steps.check.outputs.ok == 'true'
         with: { path: site }
