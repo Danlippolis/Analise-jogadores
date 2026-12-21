@@ -187,3 +187,6 @@ small { color: var(--muted); }
   .facts { gap: 4px 14px; }
 }
 .chart .hist-ctry { stroke: var(--s2); stroke-width: 1.75; fill: none; }
+.legend .toggle { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; cursor: pointer; }
+.legend .toggle[aria-pressed="false"] { background: transparent; color: var(--muted); opacity: .55; text-decoration: line-through; }
+.legend .toggle i { margin: 0; }

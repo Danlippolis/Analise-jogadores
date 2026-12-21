@@ -16,7 +16,7 @@
 
   var D = null, MET = {}, ui = {};
   try { ui = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch (e) { ui = {}; }
-  ui = Object.assign({ comp: '', group: 'MID', minMins: 900, ageMax: '', search: '', sel: [], sortKey: 'score', sortDir: -1, x: '', y: '' }, ui);
+  ui = Object.assign({ hist: { adj: true, ctry: true, own: true }, comp: '', group: 'MID', minMins: 900, ageMax: '', search: '', sel: [], sortKey: 'score', sortDir: -1, x: '', y: '' }, ui);
   function save() { try { localStorage.setItem(LS, JSON.stringify(ui)); } catch (e) { /* sem armazenamento */ } }
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -500,6 +500,11 @@
         esc(ROLE[last[4]] || last[4]) + (delta != null ? ' · ' + (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0] : '') : 'sem temporada com ' + D.settings.minMinutes + '+ min') + '</div></div>';
   }
 
+  var HIST_SERIES = [
+    { k: 'adj', j: 1, cls: 'hist-adj', color: 'var(--s1)', label: 'Mundo' },
+    { k: 'ctry', j: 7, cls: 'hist-ctry', color: 'var(--s2)', label: 'País' },
+    { k: 'own', j: 2, cls: 'hist-own', color: 'var(--muted)', label: 'Liga' }
+  ];
   function renderHistory(p) {
     var el = $('pHist'), hist = (D.hist[p.id] || []).slice().sort(function (a, b) { return a[0] - b[0]; });
     if (!hist.length) { el.innerHTML = '<p class="hint">Sem temporadas carregadas.</p>'; $('pHistLegend').innerHTML = ''; return; }
@@ -517,21 +522,31 @@
       hist.forEach(function (h) { if (fin(h[j])) { d += (on ? 'L' : 'M') + sx(h[0]).toFixed(1) + ' ' + sy(h[j]).toFixed(1); on = true; } else on = false; });
       return d;
     }
-    s += '<path class="hist-own" d="' + path(2) + '"/><path class="hist-ctry" d="' + path(7) + '"/><path class="hist-adj" d="' + path(1) + '"/>';
-    hist.forEach(function (h) { if (fin(h[7])) s += '<circle cx="' + sx(h[0]).toFixed(1) + '" cy="' + sy(h[7]).toFixed(1) + '" r="3.5" fill="var(--s2)"/>'; });
+    // séries que o filtro deixa ver; a primeira visível (mundo > país > liga) ganha os rótulos
+    var vis = HIST_SERIES.filter(function (sr) { return ui.hist[sr.k] !== false; });
+    if (!vis.length) vis = HIST_SERIES.slice(0, 1);
+    var main = vis[0];
+    vis.slice().reverse().forEach(function (sr) { s += '<path class="' + sr.cls + '" d="' + path(sr.j) + '"/>'; });
+    vis.slice().reverse().forEach(function (sr) {
+      hist.forEach(function (h) {
+        if (!fin(h[sr.j])) return;
+        var x = sx(h[0]).toFixed(1), yv = sy(h[sr.j]).toFixed(1), big = sr === main;
+        s += '<circle class="vx" cx="' + x + '" cy="' + yv + '" r="' + (big ? 5 : 3.5) + '" fill="' + sr.color + '"/>';
+        if (big) s += '<text class="pt-lbl" x="' + x + '" y="' + (sy(h[sr.j]) - 10).toFixed(1) + '" text-anchor="middle">' + NF[0].format(h[sr.j]) + '</text>';
+      });
+    });
     hist.forEach(function (h, i) {
-      var x = sx(h[0]);
-      if (fin(h[1])) {
-        s += '<circle class="vx" cx="' + x.toFixed(1) + '" cy="' + sy(h[1]).toFixed(1) + '" r="5" fill="var(--s1)"/>' +
-             '<text class="pt-lbl" x="' + x.toFixed(1) + '" y="' + (sy(h[1]) - 10).toFixed(1) + '" text-anchor="middle">' + NF[0].format(h[1]) + '</text>';
-      } else {
-        s += '<circle class="gap" cx="' + x.toFixed(1) + '" cy="' + sy(0).toFixed(1) + '" r="4.5"/>';
-      }
-      s += '<circle class="hit" data-h="' + i + '" cx="' + x.toFixed(1) + '" cy="' + (fin(h[1]) ? sy(h[1]) : sy(0)).toFixed(1) + '" r="13"/>';
+      var x = sx(h[0]), v = h[main.j];
+      if (!fin(v)) s += '<circle class="gap" cx="' + x.toFixed(1) + '" cy="' + sy(0).toFixed(1) + '" r="4.5"/>';
+      s += '<circle class="hit" data-h="' + i + '" cx="' + x.toFixed(1) + '" cy="' + (fin(v) ? sy(v) : sy(0)).toFixed(1) + '" r="13"/>';
     });
     el.innerHTML = s + '</svg>';
     el._hist = hist;
-    $('pHistLegend').innerHTML = '<span><i style="background:var(--s1)"></i>Mundo</span><span><i style="background:var(--s2)"></i>País</span><span><i class="line"></i>Liga</span><span><i style="background:var(--panel);border:1.5px solid var(--neutral)"></i>Sem score (&lt; ' + D.settings.minMinutes + ' min)</span>';
+    $('pHistLegend').innerHTML = HIST_SERIES.map(function (sr) {
+      var on = vis.indexOf(sr) >= 0;
+      return '<button type="button" class="toggle" data-series="' + sr.k + '" aria-pressed="' + on + '" title="' + (on ? 'Esconder ' : 'Mostrar ') + sr.label + '">' +
+        (sr.k === 'own' ? '<i class="line"></i>' : '<i style="background:' + sr.color + '"></i>') + sr.label + '</button>';
+    }).join('') + '<span><i style="background:var(--panel);border:1.5px solid var(--neutral)"></i>Sem score (&lt; ' + D.settings.minMinutes + ' min)</span>';
   }
 
   function renderCareer(p) {
@@ -667,6 +682,15 @@
     box.addEventListener('mousedown', function (e) { e.preventDefault(); });  // não perde o foco antes do clique
     box.addEventListener('click', function (e) { var b = e.target.closest('[data-pid]'); if (b) go(+b.getAttribute('data-pid')); });
     $('pCareer').addEventListener('click', function (e) { var b = e.target.closest('[data-row]'); if (b) { P.key = b.getAttribute('data-row'); renderProfile(); } });
+    $('pHistLegend').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-series]'); if (!b) return;
+      var k = b.getAttribute('data-series'), next = Object.assign({}, ui.hist);
+      next[k] = !(next[k] !== false);
+      if (!HIST_SERIES.some(function (sr) { return next[sr.k] !== false; })) return;
+      ui.hist = next; save();
+      var p = D.players.filter(function (r) { return key(r) === P.key; })[0];
+      if (p) renderHistory(p);
+    });
     var hs = $('pHist');
     hs.addEventListener('mousemove', function (e) {
       var t = e.target.closest('.hit'); if (!t || !hs._hist) return untip();
