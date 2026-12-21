@@ -710,6 +710,21 @@
     rd.addEventListener('mouseleave', untip);
   }
 
+  // o export manda métricas e skills como listas na ordem de D.metrics/D.skills, sem campos vazios
+  // (moneyball.export.pack); aqui voltam ao formato por nome que o resto da página usa
+  function unpack(data) {
+    if (!data.packed) return data;
+    var mk = data.metrics.map(function (m) { return m.key; }), sk = data.skills.map(function (k) { return k.key; });
+    data.players.forEach(function (p) {
+      var m = {}, s = {};
+      (p.m || []).forEach(function (v, i) { if (v) m[mk[i]] = v; });
+      (p.sk || []).forEach(function (v, i) { if (v) s[sk[i]] = v; });
+      p.m = m; p.sk = s;
+      if (p.ph != null) { p.photo = 'https://media.api-sports.io/football/players/' + p.ph + '.png'; delete p.ph; }
+    });
+    return data;
+  }
+
   function render() {
     slice();
     renderControls();
@@ -727,7 +742,7 @@
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }).then(function (data) {
-    D = data;
+    D = unpack(data);
     D.metrics.forEach(function (m) { MET[m.key] = m; });
     // nomes sem ambiguidade (a API chama de "Serie A" tanto o Brasileirão quanto o italiano)
     var NAMES = { '71': 'Brasileirão Série A', '72': 'Brasileirão Série B', '135': 'Serie A (Itália)' };

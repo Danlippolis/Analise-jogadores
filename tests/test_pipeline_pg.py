@@ -1,5 +1,6 @@
 """Testes de ponta a ponta num Postgres de verdade. Rodam só com TEST_DATABASE_URL definido.
 ATENÇÃO: apagam os schemas raw/core/etl/mart desse banco. Nunca aponte para o banco de produção."""
+import json
 import os
 
 import pytest
@@ -123,8 +124,8 @@ def test_score_and_export(conn, tmp_path):
     info = export.write(conn, tmp_path / "data.json")
     assert info["players"] == 45 and info["competitions"] == 1
     import json
-    data = json.loads((tmp_path / "data.json").read_text())
-    p = next(x for x in data["players"] if x["score"] is not None)
+    data = export.unpack(json.loads((tmp_path / "data.json").read_text()))
+    p = next(x for x in data["players"] if x.get("score") is not None)
     assert set(p["m"]) and all(len(v) == 4 for v in p["m"].values())
     assert data["lastLoad"]["status"] == "ok"
 
@@ -163,7 +164,7 @@ def test_two_leagues_skills_adjusted_by_level(conn, tmp_path):
     assert skills[0] > 0 and skills[0] == skills[1]
     info = export.write(conn, tmp_path / "data.json")
     import json
-    data = json.loads((tmp_path / "data.json").read_text())
+    data = export.unpack(json.loads((tmp_path / "data.json").read_text()))
     assert {c["ext"] for c in data["competitions"]} == {"71", "72"}
     assert {s["key"] for s in data["skills"]} >= {"finalizacao", "defesa", "gk_defesas"}
     p = next(x for x in data["players"] if x["sk"])
@@ -249,7 +250,7 @@ def test_roles_from_lineups_stats_and_manual(conn, tmp_path):
     assert count(conn, "SELECT count(*) FROM mart.player_score WHERE position_group IN ('dm', 'w', 'cb') AND score IS NOT NULL") > 0
     export.write(conn, tmp_path / "data.json")
     import json
-    data = json.loads((tmp_path / "data.json").read_text())
+    data = export.unpack(json.loads((tmp_path / "data.json").read_text()))
     p = next(x for x in data["players"] if x["id"] == _pid(conn, 50021))
     assert p["group"] == "w" and p["groupSrc"] == "lineup" and p["roles"]["w"] >= 5 and p["roleShare"] > 0.5
 
@@ -308,13 +309,13 @@ def test_adjusted_score_and_history(conn, tmp_path):
     two = conn.execute("""SELECT player_id FROM mart.player_season_score GROUP BY 1 HAVING count(*) = 2 LIMIT 1""").fetchone()
     assert two
     export.write(conn, tmp_path / "data.json")
-    data = json.loads((tmp_path / "data.json").read_text())
+    data = export.unpack(json.loads((tmp_path / "data.json").read_text()))
     pid = str(_pid(conn, 50003))                          # trocou de time: duas linhas na carreira em 2026
     seasons_2026 = [r for r in data["career"][pid] if r[0] == SEASON]
     assert len(seasons_2026) == 2 and seasons_2026[0][4] >= seasons_2026[1][4]
     assert [h[0] for h in data["hist"][str(two[0])]] == [2025, SEASON]
     assert all(p["mins"] > 0 for p in data["players"])
-    assert any(p["scoreAdj"] is not None for p in data["players"])
+    assert any(p.get("scoreAdj") is not None for p in data["players"])
 
 
 def test_current_season_per_league():
@@ -369,3 +370,17 @@ def test_three_scales_league_country_world(conn):
         assert e[2] >= a[2] >= b[2]                     # no mundo: PL > A > B
     assert any(v["Serie A"][1] > v["Serie B"][1] for v in twins)
     assert count(conn, "SELECT count(score_country) FROM mart.player_season_score") > 0
+
+
+def test_pack_roundtrip_and_size(conn):
+    from moneyball import export
+    ingest_players(conn, FakeApi(), LEAGUE, SEASON)
+    full = export.build(conn)
+    packed = export.pack(full)
+    back = export.unpack(json.loads(json.dumps(packed)))
+    assert len(json.dumps(packed)) < 0.7 * len(json.dumps(full))
+    for a, b in zip(full["players"], back["players"]):
+        assert set(a["m"]) == set(b["m"]) and set(a["sk"]) == set(b["sk"])
+        for k, v in a["m"].items():
+            assert b["m"][k][0] == v[0] and all((x is None and y is None) or abs(x - y) <= 0.5 for x, y in zip(v[1:], b["m"][k][1:]))
+        assert all(b.get(k) == v for k, v in a.items() if k not in ("m", "sk") and v is not None and v is not False)

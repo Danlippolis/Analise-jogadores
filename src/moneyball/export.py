@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -117,8 +118,55 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     }
 
 
+PHOTO = re.compile(r"^https://media\.api-sports\.io/football/players/(\d+)\.png$")
+KEEP = {"id", "comp", "season", "mins"}
+
+
+def _int(v):
+    return None if v is None else int(round(v))
+
+
+def pack(data: dict) -> dict:
+    """Versão enxuta para a página (o arquivo passa de 20 MB com seis ligas e cinco temporadas):
+    métricas e skills viram listas na ordem de "metrics"/"skills" (sem repetir o nome em cada jogador),
+    percentis e níveis viram inteiros, campos vazios somem e a foto padrão da API vira só o número.
+    A página desfaz isso ao carregar (unpack em app.js; unpack abaixo é o espelho, usado nos testes)."""
+    mk = [m["key"] for m in data["metrics"]]
+    sk = [k["key"] for k in data["skills"]]
+    out = []
+    for p in data["players"]:
+        q = {k: v for k, v in p.items() if k in KEEP or (v is not None and v is not False and k not in ("m", "sk", "photo"))}
+        q["m"] = [None if k not in p["m"] else [p["m"][k][0], *(_int(x) for x in p["m"][k][1:])] for k in mk]
+        q["sk"] = [None if k not in p["sk"] else [_int(x) for x in p["sk"][k]] for k in sk]
+        while q["m"] and q["m"][-1] is None:
+            q["m"].pop()
+        while q["sk"] and q["sk"][-1] is None:
+            q["sk"].pop()
+        if p.get("photo"):
+            m = PHOTO.match(p["photo"])
+            q["ph" if m else "photo"] = int(m.group(1)) if m else p["photo"]
+        out.append(q)
+    return {**data, "packed": 1, "players": out}
+
+
+def unpack(data: dict) -> dict:
+    if not data.get("packed"):
+        return data
+    mk = [m["key"] for m in data["metrics"]]
+    sk = [k["key"] for k in data["skills"]]
+    players = []
+    for q in data["players"]:
+        p = dict(q)
+        p["m"] = {k: v for k, v in zip(mk, q.get("m") or []) if v is not None}
+        p["sk"] = {k: v for k, v in zip(sk, q.get("sk") or []) if v is not None}
+        if "ph" in p:
+            p["photo"] = f"https://media.api-sports.io/football/players/{p.pop('ph')}.png"
+        players.append(p)
+    return {**data, "players": players}
+
+
 def write(conn: psycopg.Connection, out: Path) -> dict:
-    data = build(conn)
+    data = pack(build(conn))
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
