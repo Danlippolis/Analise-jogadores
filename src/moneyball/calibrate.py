@@ -25,9 +25,10 @@ import psycopg
 log = logging.getLogger(__name__)
 
 REFERENCE = "71"  # Brasileirão Série A
-# métricas de volume de jogador de linha: as que mais dependem do nível do adversário
-BASKET = ("goals90", "assists90", "shots90", "shots_on90", "key_passes90", "passes90", "dribbles90",
-          "duels_won90", "tackles90", "interceptions90", "recoveries90", "fouls_drawn90")
+# produção ofensiva individual por 90. Ficam de fora as ações defensivas e os passes: quem troca de liga
+# costuma ir para um time de outro patamar (o promovido vira azarão), e aí defende mais e tem menos a bola,
+# o que mexe nesses números por causa do time e esconde a diferença de nível.
+BASKET = ("goals90", "assists90", "shots90", "shots_on90", "key_passes90", "dribbles90", "fouls_drawn90")
 CLIP = 1.5  # |log da razão| acima disso é erro de dado ou papel muito diferente
 
 
