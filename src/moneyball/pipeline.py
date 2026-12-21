@@ -57,6 +57,19 @@ def load_teams(conn: psycopg.Connection, body: dict, run_id: int, params: dict, 
     return ext_ids
 
 
+def current_season(api: ApiFootball, league_ext: int) -> int:
+    """Temporada em andamento da liga segundo a API (a marcada como current; senão a mais recente).
+
+    Ligas europeias usam o ano de início: a Premier League 2026/27 é a temporada 2026.
+    """
+    items = api.get("leagues", id=league_ext).get("response") or []
+    seasons = (items[0].get("seasons") or []) if items else []
+    if not seasons:
+        raise ValueError(f"liga {league_ext} sem temporadas na API")
+    cur = [s["year"] for s in seasons if s.get("current")]
+    return int(cur[0] if cur else max(s["year"] for s in seasons))
+
+
 def ingest_players(conn: psycopg.Connection, api: ApiFootball, league_ext: int, season: int,
                    refresh: bool = True) -> dict:
     """Carga completa de uma liga e temporada, time por time.

@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       league:
-        description: "ids das ligas na API-Football, separados por vírgula (71 = Série A, 72 = Série B)"
-        default: "71,72"
+        description: "ids das ligas na API-Football, separados por vírgula (71 = Série A, 72 = Série B, 39 = Premier League)"
+        default: "71,72,39"
       season:
-        description: "temporada (ano). Vazio = variável SEASON do repositório ou ano atual"
+        description: "temporada(s), ex.: 2025 ou 2022,2023. Vazio = a temporada em andamento de cada liga"
         default: ""
       ingest:
         description: "Buscar dados na API? Desmarque para só exportar o banco e republicar a página (não gasta cota)"
@@ -70,10 +70,10 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
-          LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72' }}    # 71 = Série A, 72 = Série B
+          LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72,39' }}    # 71 = Série A, 72 = Série B, 39 = Premier League
           REQUEST_INTERVAL: ${{ vars.REQUEST_INTERVAL || '0.5' }}       # plano Pro: 300 req/min
           MAX_REQUESTS: ${{ vars.MAX_REQUESTS || '1500' }}
-          SEASON: ${{ inputs.season || vars.SEASON }}   # variável do repositório; vazio = ano atual
+          SEASON: ${{ inputs.season || vars.SEASON }}   # vazio = temporada em andamento de cada liga
         run: |
           [ -n "$SEASON" ] || unset SEASON
           python -m moneyball ingest

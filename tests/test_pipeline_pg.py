@@ -145,7 +145,7 @@ def test_two_leagues_skills_adjusted_by_level(conn, tmp_path):
     items_b = players_items(league=72, id_offset=1000, teams=TEAMS_B)
     ingest_players(conn, FakeApi(items_b, league=72, teams=TEAMS_B), 72, SEASON)
     lv = dict(conn.execute("SELECT name, strength FROM mart.competition_level").fetchall())
-    assert {k: float(v) for k, v in lv.items()} == {"Serie A": 1.0, "Serie B": 0.85}
+    assert {k: float(v) for k, v in lv.items()} == {"Serie A": 1.0, "Serie B": 0.853}
     # mesmo valor bruto: o jogador da B fica com percentil ajustado menor (métrica "mais é melhor")
     a, b = conn.execute("""
         SELECT max(pa.percentile_adj) FILTER (WHERE x.external_id = '50000'),
@@ -315,3 +315,21 @@ def test_adjusted_score_and_history(conn, tmp_path):
     assert [h[0] for h in data["hist"][str(two[0])]] == [2025, SEASON]
     assert all(p["mins"] > 0 for p in data["players"])
     assert any(p["scoreAdj"] is not None for p in data["players"])
+
+
+def test_current_season_per_league():
+    from moneyball.pipeline import current_season
+    assert current_season(FakeApi(), LEAGUE) == SEASON          # a marcada como current
+    class NoCurrent(FakeApi):
+        def get(self, endpoint, **params):
+            body = super().get(endpoint, **params)
+            if endpoint == "leagues":
+                for s in body["response"][0]["seasons"]:
+                    s["current"] = False
+            return body
+    assert current_season(NoCurrent(), LEAGUE) == SEASON        # sem marcação: a mais recente
+
+
+def test_league_levels(conn):
+    lv = {r[0]: float(r[1]) for r in conn.execute("SELECT external_id, strength FROM mart.competition_strength")}
+    assert lv == {"71": 1.0, "72": 0.853, "39": 1.098}

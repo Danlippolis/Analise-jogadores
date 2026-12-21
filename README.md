@@ -48,7 +48,7 @@ Para ver no seu computador: `python -m moneyball serve` e abra http://localhost:
 Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, idade, altura, peso, minutos, nota, gols e assistências; radar e barras de **skills**; tabela de métricas com o percentil na liga e o ajustado; e jogadores parecidos em todas as ligas.
 
 - **Skills** (`mart.skill_def` + `mart.skill_metric`): Finalização, Criação, Passe, Drible, Defesa, Duelos e Disciplina para jogador de linha; Defesas e Gols evitados para goleiro. Cada skill é a média ponderada dos percentis das suas métricas.
-- **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência antes do percentil, que passa a ser calculado com todas as ligas da temporada juntas. Por 90: × nível (ou ÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. Série A = 1,00 (Opta Power Rankings, ago/2026: 80,1 pontos); Série B = 0,85, **estimativa**, porque a Opta não publica a Série B. Para mudar: `UPDATE mart.competition_strength SET strength = 0.8 WHERE external_id = '72';`
+- **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência antes do percentil, que passa a ser calculado com todas as ligas da temporada juntas. Por 90: × nível (ou ÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. Nível = média do Opta Power Rankings da liga ÷ a do Brasileirão (atualização de jul/2026): Série A 1,000 (84,8), Série B 0,853 (72,3), Premier League 1,098 (93,1). É uma proporção simples entre ratings, não um modelo. Para mudar: `UPDATE mart.competition_strength SET strength = …, rating = … WHERE external_id = '39';` e `python -m moneyball refresh`. Liga sem linha nessa tabela vale 1,00.
 - O radar mostra o ajustado (cheio) e o da própria liga (tracejado). Um botão troca para só a própria liga.
 
 ### Score ajustado à liga e histórico
@@ -59,7 +59,7 @@ Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, id
 
 O perfil (`#perfil-<id>`) é do jogador, não de uma temporada: dados pessoais, totais de carreira, gráfico do score ano a ano e a tabela por temporada e equipe; clicar numa temporada mostra skills, métricas e parecidos dela.
 
-Temporadas anteriores entram com `python -m moneyball ingest --season 2022-2025` (ou o workflow com `season` = `2022,2023`). A carga diária só pega a temporada atual; as antigas não mudam.
+Temporadas anteriores entram com `python -m moneyball ingest --season 2022-2025` (ou o workflow com `season` = `2022,2023`). A carga diária pega a temporada em andamento de cada liga, pela própria API (o Brasileirão usa o ano; a Premier League usa o ano de início: 2026 = 2026/27). As antigas não mudam.
 
 ### Função do jogador (volante, ponta, lateral...)
 

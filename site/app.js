@@ -241,7 +241,7 @@
       { k: 'age', l: 'Idade', get: function (p) { return p.age; }, dir: 1 },
       { k: 'mins', l: 'Min', get: function (p) { return p.mins; } },
       { k: 'score', l: 'Score', title: 'Score na função, dentro da própria liga', get: function (p) { return p.score; } },
-      { k: 'scoreAdj', l: 'Ajust.', title: 'Score ajustado à liga: comparável entre Série A e B', get: function (p) { return p.scoreAdj; } }
+      { k: 'scoreAdj', l: 'Ajust.', title: 'Score ajustado à liga: comparável entre as ligas da temporada', get: function (p) { return p.scoreAdj; } }
     ];
     if (C.hasWage) cols.push({ k: 'wage', l: 'Salário/ano', get: function (p) { return p.wage; } });
     if (C.hasValue) cols.push({ k: 'value', l: 'Valor', get: function (p) { return p.value; } });
@@ -445,7 +445,7 @@
       (fin(latest.age) ? ' · ' + latest.age + ' anos' : '') + (born ? ' (' + born + ')' : '') +
       (latest.height ? ' · ' + latest.height + ' cm' : '') + (latest.weight ? ' · ' + latest.weight + ' kg' : '') + '</p>' +
       '<div class="facts">' + facts.map(function (f) { return '<div><span>' + f[0] + '</span> <b>' + f[1] + '</b></div>'; }).join('') + '</div>' +
-      '<p class="roles">Totais nas competições carregadas (Série A e B).</p></div>' +
+      '<p class="roles">Totais nas competições carregadas.</p></div>' +
       '<div class="scorebox"><div class="k">Score ajustado' + (last ? ' · ' + last[0] : '') + '</div>' +
       '<div class="big">' + (last ? NF[0].format(last[1]) : '—') + '</div>' +
       '<div class="d">' + (last ? esc(ROLE[last[4]] || last[4]) + (delta != null ? ' · ' + (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0] : '') : 'sem temporada com ' + D.settings.minMinutes + '+ min') + '</div></div>';
