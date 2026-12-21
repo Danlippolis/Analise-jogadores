@@ -22,7 +22,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         from . import db
         db.refresh_mart(conn)
     comps = conn.execute("""SELECT DISTINCT pc.competition_id, pc.competition, pc.season, cl.strength, cl.rating, cl.note,
-                                   x.external_id
+                                   x.external_id, cl.country
                             FROM mart.player_card pc
                             JOIN mart.competition_level cl USING (competition_id)
                             LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
@@ -104,7 +104,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)), "minAttempts": int(settings.get("min_attempts", 5))},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
-                          "ext": ext} for c, n, s, st, rt, nt, ext in comps],
+                          "ext": ext, "country": country} for c, n, s, st, rt, nt, ext, country in comps],
         "skills": [{"key": k, "label": l, "applies": a, "metrics": list(ms)} for k, l, a, ms in skills],
         "metrics": [{"key": m, "label": l, "dir": d, "kind": k} for m, l, d, k in metrics],
         "weights": weights,

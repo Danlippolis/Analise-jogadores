@@ -74,8 +74,17 @@
   // ---------- controles ----------
 
   function renderControls() {
-    $('fComp').innerHTML = D.competitions.map(function (c) { var k = c.id + '|' + c.season; return '<option value="' + k + '">' + esc(compName(c)) + '</option>'; }).join('');
-    $('fComp').value = ui.comp;
+    // País -> competições do país -> temporadas da competição (ui.comp continua 'id|temporada')
+    var cur = curComp(), countries = countryList();
+    $('fCountry').innerHTML = countries.map(function (k) { return '<option value="' + esc(k) + '">' + esc(countryLabel(k)) + '</option>'; }).join('');
+    $('fCountry').value = cur.country || '';
+    var comps = compsOf(cur.country);
+    $('fComp').innerHTML = comps.map(function (c) {
+      return '<option value="' + c.id + '">' + esc(c.name + (c.strength !== 1 ? ' (nível ' + NF[2].format(c.strength) + ')' : '')) + '</option>';
+    }).join('');
+    $('fComp').value = String(cur.id);
+    $('fSeason').innerHTML = seasonsOf(cur.id).map(function (y) { return '<option value="' + y + '">' + esc(seasonLabel(cur, y)) + '</option>'; }).join('');
+    $('fSeason').value = String(cur.season);
     $('fGroup').innerHTML = Object.keys(C.groups).sort(byOrder).map(function (g) { return '<option value="' + g + '">' + esc(GROUPS[g] || g) + ' (' + C.groups[g] + ')</option>'; }).join('');
     $('fGroup').value = ui.group;
     $('fMin').value = ui.minMins;
@@ -290,7 +299,15 @@
   }
 
   function bind() {
-    $('fComp').addEventListener('change', function (e) { ui.comp = e.target.value; ui.sel = []; render(); });
+    $('fCountry').addEventListener('change', function (e) {
+      var c = compsOf(e.target.value)[0];  // primeira competição do país, temporada mais recente
+      if (c) { ui.comp = c.id + '|' + seasonsOf(c.id)[0]; ui.sel = []; render(); }
+    });
+    $('fComp').addEventListener('change', function (e) {
+      var id = +e.target.value, ys = seasonsOf(id), y = curComp().season;
+      ui.comp = id + '|' + (ys.indexOf(y) >= 0 ? y : ys[0]); ui.sel = []; render();
+    });
+    $('fSeason').addEventListener('change', function (e) { ui.comp = curComp().id + '|' + e.target.value; ui.sel = []; render(); });
     $('fGroup').addEventListener('change', function (e) { ui.group = e.target.value; ui.sortKey = 'score'; ui.sortDir = -1; render(); });
     $('fMin').addEventListener('input', function (e) { ui.minMins = +e.target.value; render(); });
     $('fAge').addEventListener('input', function (e) { ui.ageMax = e.target.value; render(); });
@@ -327,7 +344,35 @@
   // ---------- perfil do jogador ----------
 
   function compOf(p) { return D.competitions.filter(function (c) { return c.id === p.comp && c.season === p.season; })[0]; }
-  function compName(c) { return c.name + ' ' + c.season + (c.strength !== 1 ? ' (nível ' + NF[2].format(c.strength) + ')' : ''); }
+  // ---------- país, competição e temporada ----------
+  var COUNTRY = { Brazil: ['Brasil', '🇧🇷'], England: ['Inglaterra', '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}'], Spain: ['Espanha', '🇪🇸'], Italy: ['Itália', '🇮🇹'],
+    Germany: ['Alemanha', '🇩🇪'], France: ['França', '🇫🇷'], Portugal: ['Portugal', '🇵🇹'], Argentina: ['Argentina', '🇦🇷'],
+    Netherlands: ['Holanda', '🇳🇱'], Belgium: ['Bélgica', '🇧🇪'], USA: ['Estados Unidos', '🇺🇸'], Mexico: ['México', '🇲🇽'],
+    'Saudi-Arabia': ['Arábia Saudita', '🇸🇦'], Turkey: ['Turquia', '🇹🇷'], Japan: ['Japão', '🇯🇵'], World: ['Internacional', '🌍'] };
+  function countryLabel(k) { var c = COUNTRY[k]; return c ? c[1] + ' ' + c[0] : (k || 'Sem país'); }
+  function countryName(k) { return COUNTRY[k] ? COUNTRY[k][0] : (k || ''); }
+  function curComp() {
+    var c = D.competitions.filter(function (x) { return x.id + '|' + x.season === ui.comp; })[0] || D.competitions[0];
+    return { id: c.id, season: c.season, country: c.country, name: c.name, ext: c.ext };
+  }
+  function countryList() {
+    var seen = {};
+    D.competitions.forEach(function (c) { seen[c.country || ''] = 1; });
+    return Object.keys(seen).sort(function (a, b) { return countryName(a).localeCompare(countryName(b), 'pt-BR'); });
+  }
+  function compsOf(country) {  // uma por competição; ordem: mais forte primeiro
+    var by = {};
+    D.competitions.forEach(function (c) { if ((c.country || '') === (country || '') && !by[c.id]) by[c.id] = c; });
+    return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.strength - a.strength || a.name.localeCompare(b.name); });
+  }
+  function seasonsOf(id) {
+    return D.competitions.filter(function (c) { return c.id === id; }).map(function (c) { return c.season; }).sort(function (a, b) { return b - a; });
+  }
+  // ligas europeias: a API usa o ano de início (2025 = 2025/26)
+  var SPLIT = { '39': 1, '140': 1, '135': 1, '78': 1, '61': 1, '94': 1, '88': 1, '144': 1, '2': 1, '3': 1 };
+  function seasonLabel(c, y) { return SPLIT[c.ext] ? y + '/' + String(y + 1).slice(2) : String(y); }
+
+  function compName(c) { return c.name + ' ' + seasonLabel(c, c.season) + (c.strength !== 1 ? ' (nível ' + NF[2].format(c.strength) + ')' : ''); }
   function isGK(g) { return g === 'GK' || g === 'gk'; }
   function pctAdj(p, k) { return p.m[k] ? p.m[k][2] : null; }
   var P = { id: null, key: null, scale: 'adj' }, pIndex = null;
@@ -434,7 +479,7 @@
     var lc = compOf(latest);
     var born = latest.birth ? new Date(latest.birth + 'T12:00:00').toLocaleDateString('pt-BR') : null;
     var facts = [
-      ['Equipe atual', esc(latest.team) + ' <small>' + esc(lc.name + ' ' + lc.season) + '</small>'],
+      ['Equipe atual', esc(latest.team) + ' <small>' + esc(lc.name + ' ' + seasonLabel(lc, lc.season)) + '</small>'],
       ['Função', roleHtml(latest)],
       ['Temporadas', Object.keys(seasons).length], ['Equipes', Object.keys(teams).length],
       ['Jogos', NF[0].format(tot.apps)], ['Minutos', NF[0].format(tot.mins)], ['Gols', tot.gls], ['Assist.', tot.ast]
@@ -499,7 +544,7 @@
       var rk = pr ? key(pr) : '', first = !seen[gk];
       h += '<tr' + (pr ? ' data-row="' + esc(rk) + '"' : '') + (rk === P.key ? ' class="on"' : '') + '>' +
         '<td class="l season">' + (r[0] !== lastSeason ? r[0] : '') + '</td>' +
-        '<td class="l">' + (c ? esc(c.name) + (c.strength !== 1 ? ' <small>nível ' + NF[2].format(c.strength) + '</small>' : '') : '—') + '</td>' +
+        '<td class="l">' + (c ? esc(c.name) + (SPLIT[c.ext] ? ' <small>' + seasonLabel(c, r[0]) + '</small>' : '') + (c.strength !== 1 ? ' <small>nível ' + NF[2].format(c.strength) + '</small>' : '') : '—') + '</td>' +
         '<td class="l">' + esc(r[2]) + '</td>';
       if (first) {
         var n = span[gk];
@@ -530,7 +575,7 @@
     renderPlayerHead(p, rows);
     renderHistory(p);
     renderCareer(p);
-    $('pSelTitle').innerHTML = 'Temporada selecionada: <b>' + esc(c.name + ' ' + c.season) + '</b> · ' + esc(p.team) + ' · ' + esc(ROLE[p.group] || p.group) +
+    $('pSelTitle').innerHTML = 'Temporada selecionada: <b>' + esc(c.name + ' ' + seasonLabel(c, c.season)) + '</b> · ' + esc(p.team) + ' · ' + esc(ROLE[p.group] || p.group) +
       ' · ' + fmt('mins', p.mins) + ' min';
 
     Array.prototype.forEach.call($('pScale').querySelectorAll('button'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-scale') === P.scale)); });
@@ -543,7 +588,7 @@
     var others = D.competitions.filter(function (x) { return x.season === p.season; });
     $('pScaleNote').textContent = P.scale === 'adj'
       ? 'Ajustado: percentil entre os ' + (GROUPS[p.group] || p.group).toLowerCase() + ' de todas as ligas carregadas em ' + p.season + ' (' + others.map(function (x) { return x.name + ' nível ' + NF[2].format(x.strength); }).join(', ') + '), com a produção multiplicada pelo nível da liga.'
-      : 'Percentil só entre os ' + (GROUPS[p.group] || p.group).toLowerCase() + ' de ' + c.name + ' ' + c.season + '.';
+      : 'Percentil só entre os ' + (GROUPS[p.group] || p.group).toLowerCase() + ' de ' + c.name + ' ' + seasonLabel(c, c.season) + '.';
 
     $('pBars').innerHTML = !eligible ? '<p class="hint">Sem skills: minutos abaixo do mínimo.</p>' : skills.map(function (sk) {
       var x = p.sk[sk.key] || [null, null], main = P.scale === 'adj' ? x[1] : x[0], other = P.scale === 'adj' ? x[0] : null;
@@ -655,7 +700,7 @@
     D.metrics.forEach(function (m) { MET[m.key] = m; });
     if (D.sample) { var m = $('msg'); m.hidden = false; m.textContent = 'Dados de exemplo inventados, só para mostrar a página. Os números reais aparecem depois da primeira carga da API.'; }
     if (!D.competitions.length) return fail('O banco ainda não tem jogadores. Rode `python -m moneyball ingest` e depois `python -m moneyball export`.');
-    if (!D.competitions.some(function (c) { return c.id + '|' + c.season === ui.comp; })) ui.comp = D.competitions[0].id + '|' + D.competitions[0].season;
+    if (!D.competitions.some(function (c) { return c.id + '|' + c.season === ui.comp; })) { var d0 = D.competitions.filter(function (c) { return c.ext === '71'; })[0] || D.competitions[0]; ui.comp = d0.id + '|' + d0.season; }
     bind();
     bindProfile();
     render();
