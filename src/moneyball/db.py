@@ -101,10 +101,12 @@ def load_team_stats_from_raw(conn: psycopg.Connection) -> int:
 
 
 def refresh_mart(conn: psycopg.Connection) -> float:
-    """Recalcula o mart: posse por partida (de raw), views materializadas e nível das ligas medido com
-    jogadores que trocaram de liga; se o nível mudar, recalcula de novo. Devolve os segundos gastos."""
+    """Recalcula o mart: posse por partida (de raw), views materializadas, o K da puxada para a média de cada
+    métrica (shrink.py) e o nível das ligas medido com quem trocou de liga (calibrate.py). Se K ou nível mudarem,
+    recalcula de novo; depois ajusta os pesos contra resultado (weights.py). Devolve os segundos gastos."""
     import time
     from .calibrate import calibrate
+    from .shrink import fit_shrink
     from .weights import fit_weights
     t = time.monotonic()
     n = load_team_stats_from_raw(conn)
@@ -115,8 +117,10 @@ def refresh_mart(conn: psycopg.Connection) -> float:
         log.info("placares: %s partidas atualizadas", g)
     with conn.transaction():
         conn.execute("SELECT mart.refresh()")
-    changed = calibrate(conn)["changed"]
-    if changed:  # o nível da liga entra nos percentis ajustados; o ajuste de pesos usa os percentis da liga
+    # K e nível usam os números brutos (não dependem um do outro nem dos percentis); os percentis dependem dos dois
+    shrink_changed = fit_shrink(conn)["changed"]
+    level_changed = calibrate(conn)["changed"]
+    if shrink_changed or level_changed:
         with conn.transaction():
             conn.execute("SELECT mart.refresh()")
     if fit_weights(conn)["changed"]:

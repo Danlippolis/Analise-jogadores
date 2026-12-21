@@ -49,14 +49,16 @@ Aba **Perfil do jogador** (link direto: `#perfil-<id>`): cabeçalho com time, id
 
 - **Skills** (`mart.skill_def` + `mart.skill_metric`): Finalização, Criação, Passe, Drible, Defesa, Duelos e Disciplina para jogador de linha; Defesas e Gols evitados para goleiro. Cada skill é a média ponderada dos percentis das suas métricas.
 - **Nível da competição** (`mart.competition_strength`): a produção de cada liga é levada à escala da referência (Brasileirão Série A) antes do percentil. Por 90: × nível (÷ quando menos é melhor); taxas: × √nível; nota: 6 + (nota − 6) × nível. O nível usado mistura dois números (veja *Tratamento das métricas*): o a priori da Opta (`strength_prior` = média da liga no Opta Power Rankings ÷ a do Brasileirão, jul/2026) e o medido com jogadores que trocaram de liga (`strength_movers`).
-- O radar mostra o ajustado (cheio) e o da própria liga (tracejado). Um botão troca para só a própria liga.
+- **Jogador × médias da função.** Radar e barras ficam numa escala só (percentil no mundo, com o nível de cada liga) e trazem três referências: a média dos jogadores da mesma função e temporada, com 450+ minutos, na liga, no país e no mundo (`bench` no `data.json`, calculado no export a partir de `mart.player_skill`). A média do mundo fica perto de 50 por construção; a da liga mostra o patamar dela. Cada média liga e desliga num botão da legenda.
 
 ### Tratamento das métricas (antes de comparar)
 
-Tudo em `012_method.sql` e `calibrate.py`, recalculado a cada carga (`db.refresh_mart`):
+Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`, recalculado a cada carga (`db.refresh_mart`):
 
 1. **Posse de bola.** Desarmes, interceptações, bloqueios e recuperações passam pelo fator de posse da StatsBomb: valor × 2 / (1 + e^(−0,1 × (posse − 50))). A posse é a média do time na competição e temporada (`mart.team_possession`), tirada das estatísticas de cada partida que já vêm na chamada das escalações (`core.fixture_team_stats`, sem requisição extra).
-2. **Amostra pequena.** Cada métrica é puxada para a média da função na competição e temporada: (valor × minutos + média × K) / (minutos + K), com K = `shrink_minutes` (450). Com 450 minutos, metade é média; com 3.000, 87% é o próprio número. A tabela mostra o valor real; percentis e scores usam o tratado (`value_model`).
+2. **Amostra pequena.** Cada métrica é puxada para a média da função na competição e temporada: (valor × n + média × K) / (n + K). Nas métricas por 90, n = minutos; nas taxas (%), n = tentativas (duelos, dribles, finalizações), porque 10 duelos são ruído mesmo com muitos minutos. A tabela mostra o valor real; percentis e scores usam o tratado (`value_model`), e `share` = n / (n + K) é quanto dele é do próprio jogador.
+   **K medido por métrica e função** (`shrink.py` → `mart.metric_shrink`): dentro de cada competição e temporada, compara quanto os jogadores variam entre si com quanto variariam só por acaso (Poisson nas contagens por 90, binomial nas taxas). K = acaso de uma unidade ÷ variância que sobra entre jogadores. Métrica estável (finalizações, passes) ganha K baixo; métrica ruidosa (gols, conversão) ganha K alto. Função com menos de 40 jogadores-temporada usa o K de todas as funções juntas. Enquanto não há K medido valem `shrink_minutes` (450) e `shrink_attempts` (20). Limitação: Poisson e binomial supõem jogos parecidos; como uns jogos têm mais ação que outros, o K medido sai um pouco baixo.
+4. **Score para quem tem poucos minutos.** A régua dos percentis continua sendo quem tem `min_minutes` (450). Quem tem de `score_min_minutes` (180) até 450 ganha percentil e score posicionados contra essa régua, sem entrar nela (os percentis dos regulares não mudam), e `reliability` em `mart.player_score` (média dos `share` com os pesos do perfil). Na página aparecem com o selo "amostra pequena" e sem posição no ranking.
 3. **Nível medido.** `calibrate.py` usa jogadores de linha com 900+ minutos em duas ligas em temporadas vizinhas e estima, por mínimos quadrados, quanto a produção ofensiva por 90 (gols, assistências, finalizações, passes decisivos, dribles, faltas sofridas) muda de uma liga para outra. Ações defensivas e passes ficam de fora: mudam com o patamar do time novo, não só com o nível da liga. O nível usado é e^((n·θ_medido + n0·θ_Opta)/(n + n0)), com n = jogadores que trocaram e n0 = `movers_prior` (40). Limitações: quem troca de liga também troca de time e de papel, e quem sobe costuma vir de uma temporada acima do normal.
 
 ### Pesos do score: ajustados e validados contra resultado
@@ -67,7 +69,7 @@ Validação em `mart.score_validation`: ajusta com as temporadas completas mais 
 
 ### Três escalas de score: liga, país e mundo
 
-Sempre contra os jogadores da mesma função e temporada, com 450+ minutos:
+Sempre contra os jogadores da mesma função e temporada, com 450+ minutos (quem tem de 180 a 449 é posicionado contra eles):
 
 | Escala | Contra quem | View |
 |---|---|---|
@@ -81,7 +83,7 @@ Sempre contra os jogadores da mesma função e temporada, com 450+ minutos:
 
 - **Score na função (liga)** — `mart.player_score`: média ponderada dos percentis das métricas da função (`mart.profile_weight`), entre os jogadores da mesma função na mesma competição e temporada.
 - **Score ajustado** — `mart.player_score_adj`: a mesma conta com o percentil ajustado à dificuldade (`mart.player_metric_adj`), que junta todas as ligas da temporada. É o número para comparar Série A com Série B.
-- **Histórico** — `mart.player_season_score`: um score por jogador e temporada (competições do mesmo ano ponderadas pelos minutos), com função e equipe principais. Só com 450+ minutos (`etl.setting.min_minutes`).
+- **Histórico** — `mart.player_season_score`: um score por jogador e temporada (competições do mesmo ano ponderadas pelos minutos), com função e equipe principais. Com 180+ minutos (`score_min_minutes`); de 180 a 449, ponto vazado no gráfico (amostra pequena).
 
 O perfil (`#perfil-<id>`) é do jogador, não de uma temporada: dados pessoais, totais de carreira, gráfico do score ano a ano e a tabela por temporada e equipe; clicar numa temporada mostra skills, métricas e parecidos dela.
 
@@ -145,7 +147,7 @@ erDiagram
 - **Id interno + mapa por fonte.** O id da API-Football não vira chave: quando entrarem salários (Capology) e valores (Transfermarkt), cada fonte só ganha linhas em `core.external_id`.
 - **Upsert idempotente.** Rodar a mesma carga de novo não duplica nada. Cada página é uma transação: se uma falha, as anteriores ficam.
 - **Campos nulos não apagam dados.** Na atualização de jogador/time, `COALESCE(novo, atual)`.
-- **Percentil só no grupo de comparação.** Mesma competição, temporada e posição, com pelo menos `min_minutes` (450). Taxas (%) só valem com `min_attempts` (5) tentativas. Mudar: `UPDATE etl.setting SET value = '600' WHERE key = 'min_minutes';`
+- **Percentil só no grupo de comparação.** Mesma competição, temporada e posição, com pelo menos `min_minutes` (450). Taxas (%) são puxadas para a média pelas tentativas (sem corte fixo). Mudar: `UPDATE etl.setting SET value = '600' WHERE key = 'min_minutes';`
 - **Posição.** A API só diz Goalkeeper/Defender/Midfielder/Attacker; a função fina vem das escalações (veja *Função do jogador*).
 - **`passes.accuracy`.** Guardado cru em `passes_accuracy_raw` e fora das métricas até confirmar o que a fonte manda nesse campo (contagem ou %).
 

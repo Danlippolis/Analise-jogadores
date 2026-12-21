@@ -70,29 +70,26 @@
           <section class="card wide">
             <h2>Carreira por temporada e equipe</h2>
             <div class="table-wrap"><table class="rank career" id="pCareer"></table></div>
+            <p class="hint" id="pCareerNote"></p>
             <p class="hint">Clique numa temporada para ver as skills, as métricas e os parecidos dela logo abaixo.</p>
           </section>
           <h3 class="sel-title wide" id="pSelTitle"></h3>
           <section class="card">
             <div class="card-head">
               <h2>Skills</h2>
-              <div class="seg" role="group" aria-label="Escala" id="pScale">
-                <button type="button" data-scale="adj" aria-pressed="true">Mundo</button>
-                <button type="button" data-scale="own" aria-pressed="false">Liga</button>
-              </div>
             </div>
             <div class="chart radar" id="pRadar"></div>
             <div class="legend" id="pLegend"></div>
             <p class="hint" id="pScaleNote"></p>
           </section>
           <section class="card">
-            <h2>Nível por skill</h2>
+            <h2>Skill a skill: jogador × médias da função</h2>
             <div id="pBars" class="bars"></div>
           </section>
           <section class="card wide">
             <h2>Métricas da temporada</h2>
             <div class="table-wrap"><table class="rank" id="pMetrics"></table></div>
-            <p class="hint">Valor = número real da temporada. Os percentis usam o número tratado: desarmes, interceptações e bloqueios ajustados pela posse de bola do time (quem tem menos a bola defende mais) e, para quem tem poucos minutos, puxado para a média da função antes de comparar.</p>
+            <p class="hint">Valor = número real da temporada. Os percentis usam o número tratado: desarmes, interceptações e bloqueios ajustados pela posse de bola do time (quem tem menos a bola defende mais) e puxado para a média da função antes de comparar, com peso medido métrica a métrica: as por 90 pelos minutos, as taxas (%) pelas tentativas. Quem tem entre <span class="js-smin"></span> e o mínimo de minutos é comparado com a régua dos regulares sem entrar nela.</p>
           </section>
           <section class="card wide">
             <h2>Parecidos em todas as ligas</h2>
@@ -137,7 +134,7 @@
       <section class="card wide">
         <h2>Ranking <span class="hint inline" id="tableHint"></span></h2>
         <div class="table-wrap"><table class="rank" id="table"></table></div>
-        <p class="hint">Clique numa linha para comparar (até 3). Cores: percentil no grupo, azul acima da mediana e vermelho abaixo. Score e percentis consideram só quem tem o mínimo de minutos definido no banco (<span id="dbMin"></span>).</p>
+        <p class="hint">Clique numa linha para comparar (até 3). Cores: percentil no grupo, azul acima da mediana e vermelho abaixo. A régua do score e dos percentis é quem tem o mínimo de minutos definido no banco (<span id="dbMin"></span>). Quem tem de <span class="js-smin"></span> até esse mínimo também ganha score, posicionado contra a régua, mas aparece com o selo "amostra pequena" e sem posição no ranking (baixe o filtro de minutos para vê-los).</p>
       </section>
 
       <section class="card wide" id="validCard" hidden>

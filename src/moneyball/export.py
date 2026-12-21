@@ -54,7 +54,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             "groupSrc": r["group_source"], "roleStarts": r["role_starts"], "roleShare": r["role_share"],
             "roles": r["role_detail"],
             "apps": r["appearances"], "mins": r["minutes"], "rating": r["rating"],
-            "score": r["score"], "coverage": r["coverage"], "scoreAdj": r["score_adj"], "scoreCountry": r["score_country"],
+            "score": r["score"], "coverage": r["coverage"], "rel": r["reliability"], "scoreAdj": r["score_adj"], "scoreCountry": r["score_country"],
             "wage": r["wage_annual"], "wageCur": r["wage_currency"], "wageVerified": r["wage_verified"],
             "value": r["market_value"], "valueCur": r["market_value_currency"],
             "height": r["height_cm"], "weight": r["weight_kg"], "birth": r["birth_date"],
@@ -76,11 +76,34 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         p = players.get((pid, comp, season))
         if p is not None:
             p["gls"], p["ast"] = gls, ast
-    for pid, comp, season, skill, own, adj in conn.execute(
-            "SELECT player_id, competition_id, season, skill, own_level, adj_level FROM mart.player_skill"):
+    for pid, comp, season, skill, own, adj, ctry in conn.execute(
+            "SELECT player_id, competition_id, season, skill, own_level, adj_level, country_level FROM mart.player_skill"):
         p = players.get((pid, comp, season))
         if p is not None:
-            p["sk"][skill] = [num(own), num(adj)]
+            # [percentil na liga, no mundo, no país]
+            p["sk"][skill] = [num(own), num(adj), num(ctry)]
+
+    # médias de cada skill, na escala do mundo, dos que têm o mínimo de minutos na mesma função e temporada:
+    # por liga, por país e no mundo todo. O perfil compara o jogador com elas.
+    sk_order = [r[0] for r in skills]
+    bench: dict = {}
+    for season, group, skill, comp, country, level, avg, n in conn.execute(
+            """SELECT s.season, s.position_group, s.skill, s.competition_id, c.country,
+                      GROUPING(s.competition_id, c.country), avg(s.adj_level), count(*)
+               FROM mart.player_skill s JOIN core.competition c USING (competition_id)
+               WHERE s.eligible AND s.adj_level IS NOT NULL
+               GROUP BY GROUPING SETS ((s.season, s.position_group, s.skill),
+                                       (s.season, s.position_group, s.skill, c.country),
+                                       (s.season, s.position_group, s.skill, s.competition_id))"""):
+        g = bench.setdefault(str(season), {}).setdefault(group, {"w": None, "c": {}, "l": {}})
+        if level == 3:
+            slot = g["w"] = g["w"] or {"v": [None] * len(sk_order), "n": 0}
+        elif level == 2:
+            slot = g["c"].setdefault(country, {"v": [None] * len(sk_order), "n": 0})
+        else:
+            slot = g["l"].setdefault(str(comp), {"v": [None] * len(sk_order), "n": 0})
+        slot["v"][sk_order.index(skill)] = round(float(avg), 1)
+        slot["n"] = max(slot["n"], n)
 
     # carreira: uma linha por temporada × competição × time (quem trocou de time no ano tem duas)
     ids = {k[0] for k in players}
@@ -95,19 +118,20 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             career.setdefault(pid, []).append([season, comp, team, apps, mins, gls, ast, num(rating) and round(num(rating), 2)])
     # histórico de score por temporada (todas as competições do ano juntas, ponderadas pelos minutos)
     hist: dict[int, list] = {}
-    for pid, season, mins, adj, own, group, comp, team, ctry in conn.execute(
+    for pid, season, mins, adj, own, group, comp, team, ctry, rel in conn.execute(
             """SELECT ss.player_id, ss.season, ss.minutes, ss.score_adj, ss.score_own, ss.position_group,
-                      ss.main_competition_id, t.name, ss.score_country
+                      ss.main_competition_id, t.name, ss.score_country, ss.reliability
                FROM mart.player_season_score ss LEFT JOIN core.team t ON t.team_id = ss.main_team_id
                WHERE ss.minutes > 0 ORDER BY ss.player_id, ss.season"""):
         if pid in ids:
-            # [temporada, mundo, liga, minutos, função, competição, time, país]
-            hist.setdefault(pid, []).append([season, num(adj), num(own), int(mins), group, comp, team, num(ctry)])
+            # [temporada, mundo, liga, minutos, função, competição, time, país, confiabilidade]
+            hist.setdefault(pid, []).append([season, num(adj), num(own), int(mins), group, comp, team, num(ctry), num(rel)])
 
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
-        "settings": {"minMinutes": int(settings.get("min_minutes", 450)), "minAttempts": int(settings.get("min_attempts", 5))},
+        "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
+                     "scoreMinMinutes": min(int(settings.get("score_min_minutes", 180)), int(settings.get("min_minutes", 450)))},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
                           "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv}
                          for c, n, s, st, rt, nt, ext, country, sp, sm, mv in comps],
@@ -121,6 +145,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                               ORDER BY array_position(ARRAY['manual_com_nota', 'manual', 'ajustado', 'nota_api'], variant)""")],
         "career": career,
         "hist": hist,
+        "bench": bench,
     }
 
 

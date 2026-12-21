@@ -65,12 +65,14 @@ def test_update_overwrites_stats(conn):
 
 def test_percentiles(conn):
     ingest_players(conn, FakeApi(), LEAGUE, SEASON)
-    rows = conn.execute("""SELECT percentile, eligible, minutes FROM mart.player_percentile
+    rows = conn.execute("""SELECT percentile, eligible, scored, minutes FROM mart.player_percentile
                            WHERE metric = 'recoveries90'""").fetchall()
     assert rows
-    for pct, eligible, minutes in rows:
-        assert (pct is not None) == eligible
+    for pct, eligible, scored, minutes in rows:
+        # régua: 450+ min; score (posicionado contra a régua): 180+ min
+        assert (pct is not None) == scored
         assert eligible == (minutes >= 450)
+        assert scored == (minutes >= 180)
         assert pct is None or 0 <= pct <= 100
     # métrica "menos é melhor": quem faz menos falta fica com o maior percentil
     best = conn.execute("""SELECT value FROM mart.player_percentile WHERE metric = 'fouls_committed90' AND eligible
@@ -169,8 +171,14 @@ def test_two_leagues_skills_adjusted_by_level(conn, tmp_path):
     assert {c["ext"] for c in data["competitions"]} == {"71", "72"}
     assert {s["key"] for s in data["skills"]} >= {"finalizacao", "defesa", "gk_defesas"}
     p = next(x for x in data["players"] if x["sk"])
-    assert all(len(v) == 2 for v in p["sk"].values()) and all(len(v) == 4 for v in p["m"].values())
+    assert all(len(v) == 3 for v in p["sk"].values()) and all(len(v) == 4 for v in p["m"].values())
     assert info["competitions"] == 2
+    # médias das skills por liga, país e mundo, na escala do mundo: a B (nível menor) fica abaixo da A
+    b = data["bench"][str(SEASON)]["GK"]
+    ia = next(i for i, k in enumerate(data["skills"]) if k["key"] == "gk_defesas")
+    a_id, b_id = (str(c["id"]) for c in sorted(data["competitions"], key=lambda c: c["ext"]))
+    assert b["l"][a_id]["v"][ia] > b["l"][b_id]["v"][ia]
+    assert set(b["c"]) == {"Brazil"} and b["w"]["n"] == b["c"]["Brazil"]["n"]
 
 
 def test_mart_is_materialized_and_fast(conn):
@@ -407,17 +415,87 @@ def test_possession_adjusts_defensive_actions(conn):
 
 def test_small_samples_shrink_toward_role_mean(conn):
     ingest_players(conn, FakeApi(), LEAGUE, SEASON)
-    k = 450
-    rows = conn.execute("""SELECT pm.competition_id, g.position_group, pm.metric, pm.value_padj::float, pm.value_model::float, ps.minutes
+    rows = conn.execute("""SELECT g.position_group, pm.value_padj::float, pm.value_model::float, ps.minutes, pm.k::float,
+                                  pm.share::float, ms.k::float
                            FROM mart.player_metric pm JOIN mart.player_season ps USING (player_id, competition_id, season)
                            JOIN mart.player_group g USING (player_id, competition_id, season)
+                           LEFT JOIN mart.metric_shrink ms ON ms.position_group = g.position_group AND ms.metric = pm.metric
                            WHERE pm.metric = 'passes90'""").fetchall()
+    assert rows
     means = {}
-    for comp, grp, metric, v, vm, mins in rows:
+    for grp, v, vm, mins, k, share, k_fit in rows:
+        assert k == (k_fit if k_fit is not None else 450)                                # K medido, ou o padrão
         mean = (vm * (mins + k) - v * mins) / k                                         # média implícita na fórmula
         means.setdefault(grp, set()).add(round(mean, 6))
         assert min(v, mean) - 1e-6 <= vm <= max(v, mean) + 1e-6                          # fica entre o número e a média
+        assert abs(share - mins / (mins + k)) < 0.001
     assert all(len(s) == 1 for s in means.values())                                     # mesma média para a função
+
+
+def test_rates_shrink_by_attempts(conn):
+    ingest_players(conn, FakeApi(), LEAGUE, SEASON)
+    rows = conn.execute("""SELECT g.position_group, pm.succ::float, pm.att::float, pm.value::float, pm.value_model::float,
+                                  pm.k::float, pm.share::float
+                           FROM mart.player_metric pm JOIN mart.player_group g USING (player_id, competition_id, season)
+                           WHERE pm.metric = 'duel_pct'""").fetchall()
+    assert rows
+    means = {}
+    for grp, succ, att, v, vm, k, share in rows:
+        assert att > 0 and abs(v - succ / att) < 1e-9
+        mean = (vm * (att + k) - succ) / k
+        means.setdefault(grp, set()).add(round(mean, 6))
+        assert abs(share - att / (att + k)) < 0.001                                     # peso pelas tentativas
+    assert all(len(s) == 1 for s in means.values())
+
+
+def test_shrink_k_measured_from_signal_and_noise():
+    import random
+    from moneyball.shrink import estimate
+    rnd = random.Random(7)
+
+    def poisson(lam):
+        L, k, p = pow(2.718281828, -lam), 0, 1.0
+        while True:
+            p *= rnd.random()
+            if p <= L:
+                return k
+            k += 1
+
+    def rows(sd):  # taxas verdadeiras com desvio sd entre jogadores; contagens com acaso de Poisson
+        out = []
+        for i in range(400):
+            rate = max(0.01, 1.0 + rnd.gauss(0, sd))
+            mins = rnd.choice([450, 900, 1800, 2700])
+            v = poisson(rate * mins / 90) * 90 / mins
+            out.append({"cs": (1, 2024), "value": v, "value_padj": v, "minutes": mins, "padj": 1.0})
+        return out
+    stable, noisy = estimate(rows(0.5), "minutes"), estimate(rows(0.1), "minutes")
+    # K = 90 × taxa / sinal²: com sinal 0,5 → 360 min; com 0,1 → 9.000 (limite de 4.000)
+    assert 200 < stable["k"] < 600
+    assert noisy["k"] > 2000
+
+
+def test_low_minutes_get_score_against_the_regulars(conn):
+    ingest_players(conn, FakeApi(), LEAGUE, SEASON)
+    rows = conn.execute("""SELECT ps.minutes, sc.score, sc.reliability::float, sc.eligible
+                           FROM mart.player_score sc JOIN mart.player_season ps USING (player_id, competition_id, season)""").fetchall()
+    assert any(m < 450 for m, *_ in rows) and any(m >= 450 for m, *_ in rows)
+    for mins, score, rel, eligible in rows:
+        assert mins >= 180 and eligible == (mins >= 450)
+        assert 0 < rel < 1
+    small = [r for m, _, r, _ in rows if m < 450]
+    big = [r for m, _, r, _ in rows if m >= 1800]
+    assert max(small) < min(big)                                                       # menos minutos, menos confiável
+    # quem tem poucos minutos não mexe na régua: os percentis dos regulares são os mesmos com ou sem eles
+    before = dict(conn.execute("""SELECT player_id, percentile FROM mart.player_percentile
+                                  WHERE metric = 'passes90' AND eligible""").fetchall())
+    conn.execute("UPDATE etl.setting SET value = '450' WHERE key = 'score_min_minutes'")
+    conn.execute("REFRESH MATERIALIZED VIEW mart.player_percentile")
+    after = dict(conn.execute("""SELECT player_id, percentile FROM mart.player_percentile
+                                 WHERE metric = 'passes90' AND eligible""").fetchall())
+    assert before == after
+    assert conn.execute("""SELECT count(*) FROM mart.player_percentile
+                           WHERE NOT eligible AND percentile IS NOT NULL""").fetchone()[0] == 0
 
 
 def test_league_level_measured_with_movers(conn):

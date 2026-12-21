@@ -190,3 +190,16 @@ small { color: var(--muted); }
 .legend .toggle { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; cursor: pointer; }
 .legend .toggle[aria-pressed="false"] { background: transparent; color: var(--muted); opacity: .55; text-decoration: line-through; }
 .legend .toggle i { margin: 0; }
+
+/* skills: jogador × médias da função (liga, país, mundo) */
+.radar .ref { fill: none; stroke-width: 1.75; stroke-linejoin: round; }
+.radar .hit, .chart .hit { fill: transparent; }
+.legend .toggle .ln { display: inline-block; width: 16px; height: 0; border-top: 2px solid; border-radius: 0; margin: 0; }
+.bar-row.sk { grid-template-columns: 100px minmax(0, 1fr) 96px; padding: 3px 0; }
+.bar-row .ref { position: absolute; top: -4px; width: 3px; height: 18px; border-radius: 1.5px; box-shadow: 0 0 0 1.5px var(--panel); }
+.bar-row .num small { color: var(--muted); }
+i.sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; vertical-align: 0; }
+.bar-row .num small .sw { margin-left: 2px; }
+.tag.small { border-color: var(--s2); color: var(--text); font-weight: 500; }
+.chart .vx.thin { fill: var(--panel); stroke-width: 2; }
+.career td.sc.thin { color: var(--muted); }
