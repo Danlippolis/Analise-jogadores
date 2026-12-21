@@ -94,7 +94,7 @@ def fit_shrink(conn: psycopg.Connection) -> dict:
                JOIN mart.metric_def d USING (metric)
                WHERE ps.minutes >= %s AND d.kind IN ('per90', 'rate')""", (MIN_MINUTES,)):
         if att is not None:
-            if att <= 0:
+            if att <= 0 or succ > att:   # mais acertos que tentativas: erro de dado
                 continue
             data[(group, metric, "attempts")].append({"cs": (comp, season), "succ": succ, "att": att})
         else:
