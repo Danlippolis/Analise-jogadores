@@ -53,12 +53,16 @@ def year_to_year(conn, min_minutes: int) -> dict:
     rows = conn.execute(
         """WITH s AS (
              SELECT pss.player_id, pss.season, pss.score_adj::float AS adj, pss.score_own::float AS own,
-                    pss.minutes, cl.strength::float AS strength, pss.main_competition_id AS comp,
+                    pss.minutes, coalesce(cs.strength_full, cl.strength)::float AS strength, pss.main_competition_id AS comp,
                     (SELECT sum(ps.rating * ps.minutes) / nullif(sum(ps.minutes) FILTER (WHERE ps.rating IS NOT NULL), 0)
                      FROM mart.player_season ps
                      WHERE ps.player_id = pss.player_id AND ps.season = pss.season AND ps.rating IS NOT NULL)::float AS rating
              FROM mart.player_season_score pss
              JOIN mart.competition_level cl ON cl.competition_id = pss.main_competition_id
+             -- direção da troca pela diferença de produção entre as ligas (o nível inteiro, não o que o score usa)
+             LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
+                                         AND x.internal_id = pss.main_competition_id
+             LEFT JOIN mart.competition_strength cs ON cs.source = x.source AND cs.external_id = x.external_id
              WHERE pss.minutes >= %s AND pss.score_adj IS NOT NULL AND pss.position_group NOT IN ('gk', 'GK'))
            SELECT a.adj, b.adj, a.own, b.own, a.rating, b.rating, a.strength, b.strength, a.comp <> b.comp
            FROM s a JOIN s b ON b.player_id = a.player_id AND b.season = a.season + 1""", (min_minutes,)).fetchall()
