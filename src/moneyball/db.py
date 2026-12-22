@@ -112,7 +112,7 @@ def load_team_stats_from_raw(conn: psycopg.Connection) -> int:
 def refresh_mart(conn: psycopg.Connection) -> float:
     """Recalcula o mart: posse por partida (de raw), views materializadas, o K da puxada para a média de cada
     métrica (shrink.py) e o nível das ligas medido com quem trocou de liga (calibrate.py). Se K ou nível mudarem,
-    recalcula de novo; depois ajusta os pesos contra resultado (weights.py). Devolve os segundos gastos."""
+    recalcula de novo; depois ajusta os pesos contra resultado (weights.py) e mede se o score prevê o ano seguinte (predict.py). Devolve os segundos gastos."""
     import time
     from .calibrate import calibrate
     from .shrink import fit_shrink
@@ -135,6 +135,9 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     if fit_weights(conn)["changed"]:
         with conn.transaction():
             conn.execute("SELECT mart.refresh()")
+    from .predict import run as predictive_checks
+    with conn.transaction():
+        predictive_checks(conn)
     took = time.monotonic() - t
     log.info("mart recalculado em %.1f s", took)
     return took
@@ -310,4 +313,43 @@ def mark_lineup_attempts(conn: psycopg.Connection, marks: list[tuple[int, bool]]
     with conn.cursor() as cur:
         cur.executemany("""UPDATE core.fixture SET lineup_attempts = lineup_attempts + 1,
                              lineups_loaded_at = CASE WHEN %s THEN now() ELSE lineups_loaded_at END
+                           WHERE fixture_id = %s""", [(loaded, fid) for fid, loaded in marks])
+
+
+_MATCH_COLS = ("team_id", "minutes", "rating", "substitute", "captain", "goals", "assists", "conceded", "saves", "shots",
+               "shots_on", "passes", "key_passes", "tackles", "blocks", "interceptions", "duels", "duels_won",
+               "dribbles", "dribbles_won", "fouls_drawn", "fouls_committed", "yellow", "red", "pen_scored")
+
+
+def upsert_match_stats(conn: psycopg.Connection, rows: list[dict]) -> int:
+    """rows: dicts com fixture_id, player_id e as colunas de _MATCH_COLS (estatística do jogador na partida)."""
+    if not rows:
+        return 0
+    sql = ("INSERT INTO core.player_match_stats (fixture_id, player_id, " + ", ".join(_MATCH_COLS) + ") VALUES ("
+           + ", ".join(["%s"] * (2 + len(_MATCH_COLS))) + ") ON CONFLICT (fixture_id, player_id) DO UPDATE SET "
+           + ", ".join(f"{c} = EXCLUDED.{c}" for c in _MATCH_COLS))
+    with conn.cursor() as cur:
+        cur.executemany(sql, [(r["fixture_id"], r["player_id"], *(r.get(c) for c in _MATCH_COLS)) for r in rows])
+    return len(rows)
+
+
+def replace_goals(conn: psycopg.Connection, goals: dict[int, list[dict]]) -> None:
+    """goals: {fixture_id: [gols com seq, minute, extra, team_id, own_goal, penalty]} (troca os da partida)."""
+    if not goals:
+        return
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM core.fixture_goal WHERE fixture_id = ANY(%s)", (list(goals),))
+        cur.executemany("""INSERT INTO core.fixture_goal (fixture_id, seq, minute, extra, team_id, own_goal, penalty)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                        [(fid, g["seq"], g["minute"], g["extra"], g.get("team_id"), g["own_goal"], g["penalty"])
+                         for fid, gs in goals.items() for g in gs])
+
+
+def mark_match_attempts(conn: psycopg.Connection, marks: list[tuple[int, bool]]) -> None:
+    """marks: (fixture_id, vieram as estatísticas por jogador?)."""
+    if not marks:
+        return
+    with conn.cursor() as cur:
+        cur.executemany("""UPDATE core.fixture SET match_stats_attempts = match_stats_attempts + 1,
+                             match_stats_loaded_at = CASE WHEN %s THEN now() ELSE match_stats_loaded_at END
                            WHERE fixture_id = %s""", [(loaded, fid) for fid, loaded in marks])

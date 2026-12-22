@@ -143,6 +143,11 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                        for v, l, t, ts, n, c in conn.execute(
                            """SELECT variant, label, train_seasons, test_season, teams, corr FROM mart.score_validation
                               ORDER BY array_position(ARRAY['manual_com_nota', 'manual', 'ajustado', 'nota_api'], variant)""")],
+        "predictive": [{"key": k, "label": l, "n": n, "value": num(v), "baseline": num(b), "baselineLabel": bl,
+                        "extra": ex}
+                       for k, l, n, v, b, bl, ex in conn.execute(
+                           """SELECT check_key, label, n, value, baseline, baseline_label, extra FROM mart.predictive_check
+                              ORDER BY array_position(ARRAY['ano_a_ano', 'trocou_liga', 'times'], check_key)""")],
         "career": career,
         "hist": hist,
         "bench": bench,
@@ -202,10 +207,14 @@ def unpack(data: dict) -> dict:
 
 
 def write(conn: psycopg.Connection, out: Path, photos: Path | None = None) -> dict:
+    from . import matches
     from .photos import available
     data = pack(build(conn), available(photos))
+    games = matches.write(conn, out.parent / "m")   # jogo a jogo: um arquivo por jogador, lido sob demanda
+    data["matchBase"] = "m/" if games["players"] else None
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     tmp.replace(out)  # troca atômica: a página nunca lê um arquivo pela metade
-    return {"players": len(data["players"]), "competitions": len(data["competitions"]), "bytes": out.stat().st_size}
+    return {"players": len(data["players"]), "competitions": len(data["competitions"]), "bytes": out.stat().st_size,
+            "match_files": games["players"], "match_bytes": games["bytes"]}

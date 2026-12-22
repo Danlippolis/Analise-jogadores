@@ -15,8 +15,12 @@ variâncias, dentro de cada competição e temporada (para a diferença entre li
     sinal² = observada − acaso          K = (acaso de uma unidade de amostra) / sinal²
 
 Métrica muito ruidosa (sinal pequeno) ganha K alto e fica perto da média até o jogador ter muita amostra;
-métrica estável ganha K baixo. Limitação: Poisson e binomial supõem jogos parecidos entre si. Na vida real
-uns jogos têm mais ação que outros, então o acaso de verdade é um pouco maior e o K medido sai um pouco baixo.
+métrica estável ganha K baixo.
+
+Quando há jogo a jogo (core.player_match_stats), o acaso é medido direto, sem supor Poisson ou binomial:
+os jogos de cada jogador são divididos em duas metades alternadas (1º, 3º, 5º... contra 2º, 4º, 6º...).
+O que se repete entre as metades é o jogador (covariância entre elas = sinal²); a diferença entre as
+metades é o acaso. Isso já inclui o fato de uns jogos terem mais ação que outros, que o Poisson ignora.
 """
 from __future__ import annotations
 
@@ -81,6 +85,95 @@ def estimate(rows: list[dict], basis: str) -> dict | None:
     return {"k": round(k, 1), "signal_sd": round(math.sqrt(max(signal2, 0)), 5), "rows": n}
 
 
+# métricas por partida: contagem (numerador, denominador=None) ou taxa (acertos, tentativas)
+MATCH_METRICS = {
+    "goals90": lambda r: (r["goals"], None), "np_goals90": lambda r: (r["goals"] - r["pen_scored"], None),
+    "assists90": lambda r: (r["assists"], None), "ga90": lambda r: (r["goals"] + r["assists"], None),
+    "shots90": lambda r: (r["shots"], None), "shots_on90": lambda r: (r["shots_on"], None),
+    "key_passes90": lambda r: (r["key_passes"], None), "passes90": lambda r: (r["passes"], None),
+    "tackles90": lambda r: (r["tackles"], None), "interceptions90": lambda r: (r["interceptions"], None),
+    "blocks90": lambda r: (r["blocks"], None), "recoveries90": lambda r: (r["tackles"] + r["interceptions"], None),
+    "duels_won90": lambda r: (r["duels_won"], None), "dribbles90": lambda r: (r["dribbles_won"], None),
+    "fouls_drawn90": lambda r: (r["fouls_drawn"], None), "fouls_committed90": lambda r: (r["fouls_committed"], None),
+    "cards90": lambda r: (r["yellow"] + 2 * r["red"], None),
+    "shot_on_pct": lambda r: (r["shots_on"], r["shots"]), "conversion": lambda r: (r["goals"], r["shots"]),
+    "duel_pct": lambda r: (r["duels_won"], r["duels"]), "dribble_pct": lambda r: (r["dribbles_won"], r["dribbles"]),
+}
+GK_METRICS = {
+    "saves90": lambda r: (r["saves"], None), "conceded90": lambda r: (r["conceded"], None),
+    "save_pct": lambda r: (r["saves"], r["saves"] + r["conceded"]),
+}
+HALF_MIN_MINUTES = 180  # cada metade precisa de pelo menos 2 jogos completos
+
+
+def split_half(conn: psycopg.Connection) -> dict:
+    """K de cada (função, métrica) pelas duas metades dos jogos. Devolve {(função, métrica): (base, estimativa)}."""
+    cols = ("goals", "pen_scored", "assists", "shots", "shots_on", "key_passes", "passes", "tackles", "interceptions",
+            "blocks", "duels", "duels_won", "dribbles", "dribbles_won", "fouls_drawn", "fouls_committed", "yellow",
+            "red", "saves", "conceded")
+    halves: dict = {}   # (jogador, competição, temporada) -> [função, [minutos, {métrica: [num, den]}] × 2]
+    for row in conn.execute(
+            f"""SELECT ms.player_id, f.competition_id, f.season, g.position_group, ms.minutes,
+                       {", ".join(f"coalesce(ms.{c}, 0)" for c in cols)}
+                FROM core.player_match_stats ms
+                JOIN core.fixture f USING (fixture_id)
+                JOIN mart.player_group g ON g.player_id = ms.player_id AND g.competition_id = f.competition_id
+                                        AND g.season = f.season
+                WHERE ms.minutes > 0
+                ORDER BY ms.player_id, f.competition_id, f.season, f.kickoff, f.fixture_id"""):
+        key, group, mins = row[:3], row[3], row[4]
+        r = dict(zip(cols, row[5:]))
+        h = halves.setdefault(key, [group, [0, {}], [0, {}], 0])
+        side = h[1 + h[3] % 2]
+        h[3] += 1
+        side[0] += mins
+        defs = {**MATCH_METRICS, **(GK_METRICS if group in ("gk", "GK") else {})}
+        for metric, fn in defs.items():
+            num, den = fn(r)
+            acc = side[1].setdefault(metric, [0, 0])
+            acc[0] += num
+            acc[1] += den or 0
+    rows: dict = defaultdict(list)   # (função, métrica, base) -> linhas com as duas metades
+    for (pid, comp, season), (group, a, b, _) in halves.items():
+        if a[0] < HALF_MIN_MINUTES or b[0] < HALF_MIN_MINUTES:
+            continue
+        for metric in a[1]:
+            (n1, d1), (n2, d2) = a[1][metric], b[1].get(metric, [0, 0])
+            if metric in ("shot_on_pct", "conversion", "duel_pct", "dribble_pct", "save_pct"):
+                if 0 < d1 and 0 < d2 and n1 <= d1 and n2 <= d2:
+                    rows[(group, metric, "attempts")].append(((comp, season), n1, d1, n2, d2))
+            else:
+                rows[(group, metric, "minutes")].append(((comp, season), n1, a[0], n2, b[0]))
+    out = {}
+    for (group, metric, basis), rs in rows.items():
+        if len(rs) < MIN_ROWS:
+            continue
+        by_cs = defaultdict(list)
+        for r in rs:
+            by_cs[r[0]].append(r)
+        cov = noise = unit = 0.0
+        n = 0
+        for grp in by_cs.values():
+            if len(grp) < 3:
+                continue
+            m1 = sum(r[1] for r in grp) / sum(r[2] for r in grp)
+            m2 = sum(r[3] for r in grp) / sum(r[4] for r in grp)
+            scale = 90 if basis == "minutes" else 1
+            for _, x1, e1, x2, e2 in grp:
+                d1, d2 = scale * (x1 / e1 - m1), scale * (x2 / e2 - m2)
+                cov += d1 * d2
+                noise += (d1 - d2) ** 2
+                unit += (90 / e1 + 90 / e2) if basis == "minutes" else (1 / e1 + 1 / e2)
+                n += 1
+        if n < MIN_ROWS or unit <= 0:
+            continue
+        signal2, per_unit = cov / n, noise / unit
+        lo, hi = BOUNDS[basis]
+        k = hi if signal2 <= 0 else min(hi, max(lo, per_unit / signal2 * (90 if basis == "minutes" else 1)))
+        out[(group, metric)] = (basis, {"k": round(k, 1), "signal_sd": round(math.sqrt(max(signal2, 0)), 5), "rows": n})
+    return out
+
+
 def fit_shrink(conn: psycopg.Connection) -> dict:
     """Mede K por função e métrica e grava em mart.metric_shrink. Usa os números brutos do mart (que não
     dependem de K). Devolve {"changed": bool, "fitted": n}."""
@@ -117,14 +210,23 @@ def fit_shrink(conn: psycopg.Connection) -> dict:
         if est:
             out[(group, metric)] = (basis, est, is_pooled)
 
+    # com jogo a jogo, a medição pelas metades substitui a de Poisson/binomial onde houver jogadores suficientes
+    method = {key: "poisson" for key in out}
+    for key, (basis, est) in split_half(conn).items():
+        if key in out and out[key][0] == basis:
+            out[key] = (basis, est, False)
+            method[key] = "split_half"
+
     old = {(g, m): float(k) for g, m, k in conn.execute("SELECT position_group, metric, k FROM mart.metric_shrink")}
     changed = set(old) != set(out) or any(abs(out[key][1]["k"] / old[key] - 1) > CHANGE for key in out)
     with conn.transaction():
         conn.execute("DELETE FROM mart.metric_shrink")
         for (group, metric), (basis, est, is_pooled) in out.items():
-            conn.execute("""INSERT INTO mart.metric_shrink (position_group, metric, basis, k, signal_sd, rows_used, pooled)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-                         (group, metric, basis, est["k"], est["signal_sd"], est["rows"], is_pooled))
+            conn.execute("""INSERT INTO mart.metric_shrink (position_group, metric, basis, k, signal_sd, rows_used, pooled, method)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                         (group, metric, basis, est["k"], est["signal_sd"], est["rows"], is_pooled, method[(group, metric)]))
     sample = {m: est["k"] for (g, m), (_, est, _) in out.items() if g == "st"}
-    log.info("encolhimento: K medido para %s pares função × métrica (centroavante: %s)", len(out), sample)
+    halves = sum(1 for v in method.values() if v == "split_half")
+    log.info("encolhimento: K medido para %s pares função × métrica (%s pelas metades dos jogos; centroavante: %s)",
+             len(out), halves, sample)
     return {"changed": changed, "fitted": len(out)}

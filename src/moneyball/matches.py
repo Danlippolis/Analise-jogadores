@@ -1,0 +1,144 @@
+"""Jogo a jogo de cada jogador para a página: um arquivo por jogador (site/m/<id>.json), lido só quando o
+perfil abre.
+
+Formato: {"v": 1, "s": [{"comp", "season", "team", "games", "gf", "ga", "xgd", "rows": [...]}]}, com
+  games/gf/ga: partidas do time na temporada em que os gols por minuto puderam ser conferidos com o placar;
+  xgd: saldo médio de xG do time por partida (todas as partidas com xG);
+  rows: [data, adversário, mandante 0/1, terço do adversário 1-3 (1 = parte de cima da tabela), minutos,
+         titular 0/1, nota, gols, assistências, gols do time com ele em campo, gols sofridos com ele em campo,
+         xG a favor, xG contra, placar do time, placar do adversário].
+
+Gols com ele em campo: a API dá os minutos jogados, não a hora da entrada. O intervalo é estimado:
+titular joga de 0 até os minutos jogados; reserva joga dos (90 − minutos) até o fim. Expulsão ou
+lesão no meio confundem a estimativa, mas são raras. Gol contra: a API às vezes atribui ao time de quem
+fez; o lado é conferido contra o placar final e, se não fechar de nenhum jeito, a partida fica sem
+números com ele em campo.
+xG com ele em campo não existe: a API dá o xG do time só pela partida inteira.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from collections import defaultdict
+from pathlib import Path
+
+import psycopg
+
+log = logging.getLogger(__name__)
+
+
+def _goal_sides(score: tuple[int, int], home: int, goals: list[tuple]) -> list[tuple[int, int]] | None:
+    """[(minuto, 0 mandante / 1 visitante)], conferido com o placar. None se não fechar."""
+    def sides(flip_own: bool):
+        out = []
+        for minute, team, own in goals:
+            side = 0 if team == home else 1
+            if own and flip_own:
+                side = 1 - side
+            out.append((minute, side))
+        return out
+    for flip in (False, True):
+        s = sides(flip)
+        if (sum(1 for _, x in s if x == 0), sum(1 for _, x in s if x == 1)) == score:
+            return s
+        if not any(own for _, _, own in goals):
+            break
+    return None
+
+
+def _on_pitch(minutes: int, start: bool, length: int) -> tuple[int, int]:
+    minutes = max(0, min(minutes, length))
+    return (0, minutes) if start else (length - minutes, length)
+
+
+def build(conn: psycopg.Connection) -> dict[int, dict]:
+    team_name = dict(conn.execute("SELECT team_id, name FROM core.team"))
+    tier = {}
+    by_cs = defaultdict(list)
+    for team, comp, season, games, points in conn.execute(
+            "SELECT team_id, competition_id, season, games, points FROM mart.team_season_result WHERE games > 0"):
+        by_cs[(comp, season)].append((points / games, team))
+    for cs, teams in by_cs.items():
+        teams.sort(reverse=True)
+        n = len(teams)
+        for i, (_, team) in enumerate(teams):
+            tier[(cs, team)] = 1 + min(2, i * 3 // n)
+
+    goals = defaultdict(list)
+    for fid, minute, extra, team, own in conn.execute(
+            "SELECT fixture_id, minute, extra, team_id, own_goal FROM core.fixture_goal ORDER BY fixture_id, seq"):
+        goals[fid].append((min(minute or 0, 120), team, own))
+    xg = defaultdict(dict)
+    for fid, team, value in conn.execute("SELECT fixture_id, team_id, xg FROM core.fixture_team_stats WHERE xg IS NOT NULL"):
+        xg[fid][team] = float(value)
+
+    fixtures = {}
+    team_valid = defaultdict(lambda: [0, 0, 0])      # (comp, season, team) -> partidas conferidas, gf, ga
+    team_xg = defaultdict(lambda: [0, 0.0])          # (comp, season, team) -> partidas com xG, soma do saldo
+    for fid, comp, season, kickoff, home, away, hg, ag, status, loaded in conn.execute(
+            """SELECT fixture_id, competition_id, season, kickoff, home_team_id, away_team_id, home_goals, away_goals,
+                      status, match_stats_loaded_at IS NOT NULL
+               FROM core.fixture WHERE status IN ('FT', 'AET', 'PEN') AND home_goals IS NOT NULL"""):
+        sides = _goal_sides((hg, ag), home, goals.get(fid, [])) if loaded else None
+        length = 120 if status in ("AET", "PEN") else 90
+        fixtures[fid] = (comp, season, kickoff, home, away, hg, ag, sides, length)
+        for team, gf, ga in ((home, hg, ag), (away, ag, hg)):
+            if sides is not None:
+                v = team_valid[(comp, season, team)]
+                v[0] += 1
+                v[1] += gf
+                v[2] += ga
+            other = away if team == home else home
+            if team in xg.get(fid, {}) and other in xg[fid]:
+                x = team_xg[(comp, season, team)]
+                x[0] += 1
+                x[1] += xg[fid][team] - xg[fid][other]
+
+    out: dict[int, dict] = {}
+    for pid, fid, team, minutes, rating, sub, g, a in conn.execute(
+            """SELECT player_id, fixture_id, team_id, minutes, rating, substitute, coalesce(goals, 0), coalesce(assists, 0)
+               FROM core.player_match_stats WHERE minutes > 0 ORDER BY player_id"""):
+        f = fixtures.get(fid)
+        if not f:
+            continue
+        comp, season, kickoff, home, away, hg, ag, sides, length = f
+        is_home = team == home
+        opp = away if is_home else home
+        gf, ga = (hg, ag) if is_home else (ag, hg)
+        on_f = on_a = None
+        if sides is not None:
+            lo, hi = _on_pitch(minutes, not sub, length)
+            mine = 0 if is_home else 1
+            on = [(m, s) for m, s in sides if lo < m <= hi or (lo == 0 and m == 0)]
+            on_f, on_a = sum(1 for _, s in on if s == mine), sum(1 for _, s in on if s != mine)
+        fx = xg.get(fid, {})
+        row = [kickoff.date().isoformat() if kickoff else None, team_name.get(opp), int(is_home),
+               tier.get(((comp, season), opp)), minutes, int(not sub),
+               None if rating is None else round(float(rating), 1), g, a, on_f, on_a,
+               fx.get(team), fx.get(opp), gf, ga]
+        key = (comp, season, team)
+        seasons = out.setdefault(pid, {})
+        if key not in seasons:
+            valid, xgs = team_valid.get(key, [0, 0, 0]), team_xg.get(key, [0, 0.0])
+            seasons[key] = {"comp": comp, "season": season, "team": team_name.get(team), "games": valid[0],
+                            "gf": valid[1], "ga": valid[2],
+                            "xgd": round(xgs[1] / xgs[0], 3) if xgs[0] else None, "rows": []}
+        seasons[key]["rows"].append(row)
+    for pid, seasons in out.items():
+        for s in seasons.values():
+            s["rows"].sort(key=lambda r: r[0] or "")
+        out[pid] = {"v": 1, "s": sorted(seasons.values(), key=lambda s: (-s["season"], s["comp"]))}
+    return out
+
+
+def write(conn: psycopg.Connection, folder: Path) -> dict:
+    data = build(conn)
+    folder.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for pid, d in data.items():
+        path = folder / f"{pid}.json"
+        text = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+        path.write_text(text, encoding="utf-8")
+        total += len(text)
+    log.info("jogo a jogo: %s jogadores, %.1f MB", len(data), total / 1e6)
+    return {"players": len(data), "bytes": total}

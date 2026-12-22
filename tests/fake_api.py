@@ -156,6 +156,37 @@ class FakeApi:
         home, away = f["teams"]["home"], f["teams"]["away"]
         return [team_lineup(self.items, (home["id"], home["name"]), k), team_lineup(self.items, (away["id"], away["name"]), k)]
 
+    def match_players(self, ext: str) -> tuple[list[dict], list[dict]]:
+        """Jogo a jogo da partida: os 11 titulares (dois saem aos 70) e dois reservas que entram aos 70; os gols
+        do placar, do centroavante (último titular), aos 15 e 75 para o mandante e aos 40 para o visitante."""
+        k, f = next((k, f) for k, f in enumerate(self.fixtures) if str(f["fixture"]["id"]) == str(ext))
+        blocks, events = [], []
+        for side, minute_list in (("home", [15, 75]), ("away", [40])):
+            lu = self.lineups(ext)[0 if side == "home" else 1]
+            team = lu["team"]
+            xi = [e["player"] for e in lu["startXI"]]
+            subs = [e["player"] for e in lu["substitutes"]][:2]
+            entries = []
+            for n, p in enumerate(xi + subs):
+                starter = n < 11
+                mins = (70 if n in (9, 10) else 90) if starter else 20
+                entries.append({"player": {"id": p["id"], "name": p["name"]}, "statistics": [{
+                    "games": {"minutes": mins, "rating": str(round(6 + ((p["id"] * 7 + k * 3) % 20) / 10, 1)), "substitute": not starter, "captain": n == 0},
+                    "goals": {"total": None, "assists": None, "conceded": 0, "saves": None},
+                    "shots": {"total": 1 + (p["id"] + k) % 3, "on": (p["id"] + k) % 2}, "passes": {"total": 20 + (p["id"] + k) % 30, "key": (p["id"] + k) % 3, "accuracy": "80"},
+                    "tackles": {"total": (p["id"] + k) % 4, "blocks": 0, "interceptions": (p["id"] + 2 * k) % 3},
+                    "duels": {"total": 8, "won": 3 + (p["id"] + k) % 4}, "dribbles": {"attempts": 2, "success": (p["id"] + k) % 3, "past": None},
+                    "fouls": {"drawn": 1, "committed": (p["id"] + k) % 2}, "cards": {"yellow": 0, "red": 0}, "penalty": {"scored": 0}}]})
+            goals = f["goals"][side]
+            scorer = xi[10]
+            for m in minute_list[:goals]:
+                events.append({"time": {"elapsed": m, "extra": None}, "team": {"id": team["id"], "name": team["name"]},
+                               "player": {"id": scorer["id"]}, "type": "Goal", "detail": "Normal Goal"})
+                entries[10]["statistics"][0]["goals"]["total"] = (entries[10]["statistics"][0]["goals"]["total"] or 0) + 1
+            blocks.append({"team": {"id": team["id"], "name": team["name"]}, "players": entries})
+        events.append({"time": {"elapsed": 70, "extra": None}, "team": blocks[0]["team"], "type": "subst", "detail": "Substitution 1"})
+        return blocks, sorted(events, key=lambda e: e["time"]["elapsed"])
+
     def get(self, endpoint: str, **params) -> dict:
         self.requests_used += 1
         self.calls.append((endpoint, params))
@@ -163,6 +194,8 @@ class FakeApi:
             ids = str(params["ids"]).split("-")
             assert len(ids) <= 20, "a API aceita até 20 ids"
             resp = [dict(f, **({"lineups": self.lineups(i)} if self.lineups_in_ids else {}),
+                         **({"players": self.match_players(i)[0], "events": self.match_players(i)[1]}
+                            if f["fixture"]["status"]["short"] == "FT" else {}),
                          statistics=self.team_stats(f))
                     for i in ids for f in self.fixtures if str(f["fixture"]["id"]) == i]
             return {"get": "fixtures", "errors": [], "results": len(resp), "response": resp}

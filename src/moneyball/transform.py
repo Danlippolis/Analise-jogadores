@@ -290,3 +290,50 @@ def lineup_rows(lineups: list[dict] | None) -> list[dict]:
                             "api_pos": p.get("pos"),
                             "slot_role": slot_role(formation, p.get("grid")) if starter else None}
     return list(out.values())
+
+
+def _small(v: Any) -> int | None:
+    n = _int(v)
+    return n if n is None or -32768 <= n <= 32767 else None
+
+
+def match_player_rows(players: list[dict] | None) -> list[dict]:
+    """O bloco 'players' de /fixtures?ids= -> uma linha por jogador com as estatísticas daquela partida.
+    Quem estava no banco e não entrou (minutos vazios ou 0) fica de fora."""
+    out: dict[str, dict] = {}
+    for block in players or []:
+        team = _team(block.get("team"))
+        if not team:
+            continue
+        for entry in block.get("players") or []:
+            p = (entry or {}).get("player") or {}
+            st = ((entry or {}).get("statistics") or [{}])[0] or {}
+            mins = _small(_get(st, "games", "minutes"))
+            if p.get("id") is None or not mins:
+                continue
+            g = lambda *path: _small(_get(st, *path))  # noqa: E731
+            out[str(p["id"])] = {
+                "player_external_id": str(p["id"]), "player_name": p.get("name"), "team": team,
+                "minutes": mins, "rating": _num(_get(st, "games", "rating")),
+                "substitute": _get(st, "games", "substitute"), "captain": _get(st, "games", "captain"),
+                "goals": g("goals", "total"), "assists": g("goals", "assists"), "conceded": g("goals", "conceded"),
+                "saves": g("goals", "saves"), "shots": g("shots", "total"), "shots_on": g("shots", "on"),
+                "passes": g("passes", "total"), "key_passes": g("passes", "key"),
+                "tackles": g("tackles", "total"), "blocks": g("tackles", "blocks"), "interceptions": g("tackles", "interceptions"),
+                "duels": g("duels", "total"), "duels_won": g("duels", "won"),
+                "dribbles": g("dribbles", "attempts"), "dribbles_won": g("dribbles", "success"),
+                "fouls_drawn": g("fouls", "drawn"), "fouls_committed": g("fouls", "committed"),
+                "yellow": g("cards", "yellow"), "red": g("cards", "red"), "pen_scored": g("penalty", "scored")}
+    return list(out.values())
+
+
+def goal_rows(events: list[dict] | None) -> list[dict]:
+    """Os gols de uma partida (evento 'Goal', menos pênalti perdido), em ordem, com o minuto e o time do evento."""
+    out = []
+    for ev in events or []:
+        if (ev or {}).get("type") != "Goal" or "Missed" in str(ev.get("detail") or ""):
+            continue
+        out.append({"seq": len(out) + 1, "minute": _small(_get(ev, "time", "elapsed")), "extra": _small(_get(ev, "time", "extra")),
+                    "team": _team(ev.get("team")), "own_goal": ev.get("detail") == "Own Goal",
+                    "penalty": ev.get("detail") == "Penalty"})
+    return out

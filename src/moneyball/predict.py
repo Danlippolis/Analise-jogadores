@@ -1,0 +1,181 @@
+"""Validação preditiva: o score de uma temporada diz algo sobre a seguinte?
+
+Três checagens, gravadas em mart.predictive_check e mostradas no site:
+
+  ano_a_ano   correlação entre o score mundial de um jogador no ano t e no ano t+1 (mínimo de minutos
+              nos dois). Comparação: a mesma correlação para a nota média da API.
+  trocou_liga jogadores cuja liga principal mudou de t para t+1. Se o score mundial faz o ajuste de liga
+              direito, ele deve prever o ano seguinte melhor que o score dentro da liga, e quem sobe de
+              liga deve cair no score da liga mais do que no mundial.
+  times       o elenco de t+1, avaliado pelo score que cada jogador teve em t (peso = minutos em t+1),
+              contra o saldo de gols por jogo do time em t+1 (padronizado dentro da liga). Comparação:
+              o próprio saldo do time em t, no mesmo grupo de times. Os pesos do score foram ajustados com
+              saldos de gols de temporadas passadas, então há um pouco de vazamento: leia como indício.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from collections import defaultdict
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+log = logging.getLogger(__name__)
+
+STRENGTH_GAP = 0.05      # diferença de força que conta como "liga mais forte/mais fraca"
+TEAM_COVERAGE = 0.5      # parte dos minutos de t+1 que precisa ter score em t
+
+
+def pearson(xs: list[float], ys: list[float]) -> float | None:
+    n = len(xs)
+    if n < 3:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    sxx = sum((x - mx) ** 2 for x in xs)
+    syy = sum((y - my) ** 2 for y in ys)
+    if sxx <= 0 or syy <= 0:
+        return None
+    return sxy / math.sqrt(sxx * syy)
+
+
+def _r(v: float | None) -> float | None:
+    return None if v is None else round(v, 3)
+
+
+def _min_minutes(conn) -> int:
+    row = conn.execute("SELECT value FROM etl.setting WHERE key = 'min_minutes'").fetchone()
+    return int(row[0]) if row else 450
+
+
+def year_to_year(conn, min_minutes: int) -> dict:
+    rows = conn.execute(
+        """WITH s AS (
+             SELECT pss.player_id, pss.season, pss.score_adj::float AS adj, pss.score_own::float AS own,
+                    pss.minutes, cl.strength::float AS strength, pss.main_competition_id AS comp,
+                    (SELECT sum(ps.rating * ps.minutes) / nullif(sum(ps.minutes) FILTER (WHERE ps.rating IS NOT NULL), 0)
+                     FROM mart.player_season ps
+                     WHERE ps.player_id = pss.player_id AND ps.season = pss.season AND ps.rating IS NOT NULL)::float AS rating
+             FROM mart.player_season_score pss
+             JOIN mart.competition_level cl ON cl.competition_id = pss.main_competition_id
+             WHERE pss.minutes >= %s AND pss.score_adj IS NOT NULL AND pss.position_group NOT IN ('gk', 'GK'))
+           SELECT a.adj, b.adj, a.own, b.own, a.rating, b.rating, a.strength, b.strength, a.comp <> b.comp
+           FROM s a JOIN s b ON b.player_id = a.player_id AND b.season = a.season + 1""", (min_minutes,)).fetchall()
+    return [dict(zip(("adj0", "adj1", "own0", "own1", "rat0", "rat1", "str0", "str1", "moved"), r)) for r in rows]
+
+
+def _corr(rows, a, b):
+    pairs = [(r[a], r[b]) for r in rows if r[a] is not None and r[b] is not None]
+    return pearson([p[0] for p in pairs], [p[1] for p in pairs]), len(pairs)
+
+
+def check_players(conn, min_minutes: int) -> list[dict]:
+    rows = year_to_year(conn, min_minutes)
+    out = []
+    r_adj, n = _corr(rows, "adj0", "adj1")
+    r_rat, n_rat = _corr(rows, "rat0", "rat1")
+    r_own, _ = _corr(rows, "own0", "own1")
+    if r_adj is not None:
+        out.append({"check_key": "ano_a_ano", "label": "Score mundial no ano t × ano t+1 (mesmo jogador)", "n": n,
+                    "value": _r(r_adj), "baseline": _r(r_rat), "baseline_label": "Nota média da API, t × t+1",
+                    "extra": {"score_liga": _r(r_own), "n_rating": n_rat}})
+    movers = [r for r in rows if r["moved"]]
+    m_adj, n_m = _corr(movers, "adj0", "adj1")
+    m_own, _ = _corr(movers, "own0", "own1")
+    if m_adj is not None:
+        groups = {}
+        for name, test in (("subiu", lambda r: r["str1"] - r["str0"] > STRENGTH_GAP),
+                           ("desceu", lambda r: r["str0"] - r["str1"] > STRENGTH_GAP),
+                           ("mesmo_nivel", lambda r: abs(r["str1"] - r["str0"]) <= STRENGTH_GAP)):
+            g = [r for r in movers if test(r) and r["own0"] is not None and r["own1"] is not None]
+            if g:
+                groups[name] = {"n": len(g),
+                                "delta_liga": round(sum(r["own1"] - r["own0"] for r in g) / len(g), 1),
+                                "delta_mundo": round(sum(r["adj1"] - r["adj0"] for r in g) / len(g), 1)}
+        stay = [r for r in rows if not r["moved"] and r["own0"] is not None and r["own1"] is not None]
+        if stay:
+            groups["ficou"] = {"n": len(stay),
+                               "delta_liga": round(sum(r["own1"] - r["own0"] for r in stay) / len(stay), 1),
+                               "delta_mundo": round(sum(r["adj1"] - r["adj0"] for r in stay) / len(stay), 1)}
+        out.append({"check_key": "trocou_liga", "label": "Quem trocou de liga: score mundial t × t+1", "n": n_m,
+                    "value": _r(m_adj), "baseline": _r(m_own), "baseline_label": "Score dentro da liga, t × t+1",
+                    "extra": groups})
+    return out
+
+
+def check_teams(conn) -> dict | None:
+    rows = conn.execute(
+        """WITH roster AS (
+             SELECT ps.main_team_id AS team_id, ps.competition_id, ps.season, ps.minutes::float AS minutes,
+                    prev.score_adj::float AS prev_score
+             FROM mart.player_season ps
+             JOIN mart.player_group g USING (player_id, competition_id, season)
+             LEFT JOIN mart.player_season_score prev ON prev.player_id = ps.player_id AND prev.season = ps.season - 1
+             WHERE ps.main_team_id IS NOT NULL AND ps.minutes > 0 AND g.position_group NOT IN ('gk', 'GK'))
+           SELECT r.competition_id, r.season, r.team_id,
+                  sum(r.prev_score * r.minutes) FILTER (WHERE r.prev_score IS NOT NULL)
+                    / nullif(sum(r.minutes) FILTER (WHERE r.prev_score IS NOT NULL), 0) AS roster_score,
+                  sum(r.minutes) FILTER (WHERE r.prev_score IS NOT NULL) / sum(r.minutes) AS coverage,
+                  t.gd_per_game::float, prev_t.gd_per_game::float
+           FROM roster r
+           JOIN mart.team_season_result t ON t.team_id = r.team_id AND t.competition_id = r.competition_id
+                                         AND t.season = r.season
+           LEFT JOIN mart.team_season_result prev_t ON prev_t.team_id = r.team_id
+                                                   AND prev_t.competition_id = r.competition_id
+                                                   AND prev_t.season = r.season - 1
+           GROUP BY r.competition_id, r.season, r.team_id, t.gd_per_game, prev_t.gd_per_game""").fetchall()
+    by_cs = defaultdict(list)
+    for comp, season, team, score, cov, gd, gd_prev in rows:
+        by_cs[(comp, season)].append({"score": score, "cov": cov or 0, "gd": gd, "gd_prev": gd_prev})
+
+    def z(vals):
+        n = len(vals)
+        if n < 3:
+            return None
+        m = sum(vals) / n
+        sd = math.sqrt(sum((v - m) ** 2 for v in vals) / n)
+        return [(v - m) / sd for v in vals] if sd > 0 else None
+
+    xs, ys, sub_x, sub_y, sub_base = [], [], [], [], []
+    for teams in by_cs.values():
+        ok = [t for t in teams if t["score"] is not None and t["cov"] >= TEAM_COVERAGE and t["gd"] is not None]
+        if len(ok) < 4:
+            continue
+        zs, zg = z([t["score"] for t in ok]), z([t["gd"] for t in ok])
+        if not zs or not zg:
+            continue
+        xs += zs
+        ys += zg
+        both = [i for i, t in enumerate(ok) if t["gd_prev"] is not None]
+        zp = z([ok[i]["gd_prev"] for i in both]) if len(both) >= 4 else None
+        zs2, zg2 = (z([ok[i]["score"] for i in both]), z([ok[i]["gd"] for i in both])) if zp else (None, None)
+        if zp and zs2 and zg2:
+            sub_x += zs2
+            sub_y += zg2
+            sub_base += zp
+    r_all = pearson(xs, ys)
+    if r_all is None:
+        return None
+    r_sub, r_base = pearson(sub_x, sub_y), pearson(sub_base, sub_y)
+    return {"check_key": "times", "label": "Elenco de t+1 avaliado pelo score de t × saldo de gols em t+1",
+            "n": len(xs), "value": _r(r_all), "baseline": _r(r_base),
+            "baseline_label": "Saldo de gols do próprio time em t",
+            "extra": {"n_comparavel": len(sub_x), "score_no_mesmo_grupo": _r(r_sub),
+                      "cobertura_minima": TEAM_COVERAGE}}
+
+
+def run(conn: psycopg.Connection) -> list[dict]:
+    checks = check_players(conn, _min_minutes(conn))
+    team = check_teams(conn)
+    if team:
+        checks.append(team)
+    conn.execute("DELETE FROM mart.predictive_check")
+    for c in checks:
+        conn.execute("""INSERT INTO mart.predictive_check (check_key, label, n, value, baseline, baseline_label, extra)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                     (c["check_key"], c["label"], c["n"], c["value"], c["baseline"], c["baseline_label"],
+                      Jsonb(c["extra"])))
+    for c in checks:
+        log.info("preditivo %s: %s (comparação %s) n=%s", c["check_key"], c["value"], c["baseline"], c["n"])
+    return checks

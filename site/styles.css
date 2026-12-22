@@ -194,7 +194,7 @@ small { color: var(--muted); }
 /* skills: jogador × médias da função (liga, país, mundo) */
 .radar .ref { fill: none; stroke-width: 1.75; stroke-linejoin: round; }
 .radar .hit, .chart .hit { fill: transparent; }
-.legend .toggle .ln { display: inline-block; width: 16px; height: 0; border-top: 2px solid; border-radius: 0; margin: 0; }
+.legend .toggle .ln, .legend span > .ln { display: inline-block; width: 16px; height: 0; border-top: 2px solid; border-radius: 0; margin: 0; }
 .bar-row.sk { grid-template-columns: 100px minmax(0, 1fr) 96px; padding: 3px 0; }
 .bar-row .ref { position: absolute; top: -4px; width: 3px; height: 18px; border-radius: 1.5px; box-shadow: 0 0 0 1.5px var(--panel); }
 .bar-row .num small { color: var(--muted); }
@@ -259,3 +259,14 @@ table.pcmp i.pf { font-style: normal; color: var(--accent); font-size: 9px; vert
   table.pcmp th select { max-width: 100%; }
 }
 table.pcmp td.hint { text-align: left; white-space: normal; }
+
+/* jogo a jogo */
+.games-kpis { margin-bottom: 10px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.games-kpis .kpi { box-shadow: none; background: var(--panel-2); }
+.chart.games .gbar { fill: var(--s1); }
+.chart.games .gform { stroke: var(--s2); stroke-width: 2; fill: none; }
+.chart.games .hit { fill: transparent; }
+table.splits td, table.splits th { white-space: nowrap; }
+h3.sub { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+h3.sub:first-child { margin-top: 2px; }
+.legend span > .ln { margin-right: 6px; vertical-align: 3px; }

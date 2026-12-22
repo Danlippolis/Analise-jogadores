@@ -741,6 +741,7 @@
       return '<a class="simlink" href="#perfil-' + q.id + '"><span class="head">' + avatar(q, 'sm') + '<b>' + esc(q.name) + '</b></span><small>' + esc(q.team) + ' · ' + esc(qc.name) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') + ' · ' + fmt('mins', q.mins) + ' min</small>' +
         '<small>Semelhança <b style="color:var(--text)">' + NF[0].format(r.sim) + '</b> · score ' + fmt('score', q.score) + '</small><span class="bar"><i style="width:' + Math.max(0, r.sim).toFixed(0) + '%"></i></span></a>';
     }).join('') + '</div>';
+    renderGames(p);
     renderPcmp(p);
     document.title = p.name + ' · Moneyball';
   }
@@ -1069,6 +1070,13 @@
          h[3] < D.settings.minMinutes ? '<br><span class="m">Amostra pequena: ' + esc(relText(h[8])) + '</span>' : ''), e);
     });
     hs.addEventListener('mouseleave', untip);
+    var gm = $('pGames');
+    gm.addEventListener('mousemove', function (e) {
+      var t = e.target.closest('.hit'), ch = $('pGamesChart');
+      if (!t || !ch || !ch._rows) return untip();
+      tip(gameTip(ch._rows[+t.getAttribute('data-g')]), e);
+    });
+    gm.addEventListener('mouseleave', untip);
     $('pLegend').addEventListener('click', function (e) {
       var b = e.target.closest('[data-ref]'); if (!b) return;
       var k = b.getAttribute('data-ref'), next = Object.assign({}, ui.skRef);
@@ -1106,6 +1114,178 @@
     return data;
   }
 
+
+  // ---------- perfil: jogo a jogo (arquivo m/<id>.json, baixado só quando o perfil abre) ----------
+  // linha: [data, adversário, mandante, terço do adversário, min, titular, nota, gols, assist., gols do time em campo,
+  //         gols sofridos em campo, xG a favor, xG contra, placar do time, placar do adversário]
+  var GAMES = {};
+  var TIER = { 1: 'Terço de cima', 2: 'Terço do meio', 3: 'Terço de baixo' };
+  function sgn(v, d) { return (v > 0 ? '+' : v < 0 ? '−' : '') + NF[d == null ? 2 : d].format(Math.abs(v)); }
+  function gamesOf(p) {
+    var d = GAMES[p.id];
+    if (!d || !d.s) return null;
+    var ss = d.s.filter(function (x) { return x.comp === p.comp && x.season === p.season; });
+    if (!ss.length) return null;
+    var rows = [];
+    ss.forEach(function (x, i) { x.rows.forEach(function (r) { rows.push({ r: r, t: i }); }); });
+    rows.sort(function (a, b) { return (a.r[0] || '') < (b.r[0] || '') ? -1 : 1; });
+    return { teams: ss, rows: rows };
+  }
+  function gameSplit(rows) {
+    var n = rows.length, mins = 0, ga = 0, rs = [], onM = 0, onD = 0;
+    rows.forEach(function (x) {
+      var r = x.r; mins += r[4]; ga += r[7] + r[8];
+      if (fin(r[6])) rs.push(r[6]);
+      if (fin(r[9])) { onM += r[4]; onD += r[9] - r[10]; }
+    });
+    return { n: n, mins: mins, rating: rs.length ? rs.reduce(function (a, b) { return a + b; }, 0) / rs.length : null,
+             ga90: mins >= 90 ? ga / mins * 90 : null, on90: onM >= 90 ? onD / onM * 90 : null };
+  }
+  function renderGames(p) {
+    var card = $('pGamesCard'), el = $('pGames');
+    card.hidden = !D.matchBase;
+    if (!D.matchBase) return;
+    if (!(p.id in GAMES)) {
+      GAMES[p.id] = 'loading';
+      el.innerHTML = '<p class="hint">Carregando os jogos…</p>'; $('pGamesLegend').innerHTML = ''; $('pGamesNote').textContent = '';
+      fetch(D.matchBase + p.id + '.json').then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; })
+        .then(function (d) { GAMES[p.id] = d; if (P.key === key(p)) renderGames(p); });
+      return;
+    }
+    if (GAMES[p.id] === 'loading') return;
+    var g = gamesOf(p);
+    if (!g) {
+      el.innerHTML = '<p class="hint">Ainda sem o jogo a jogo desta temporada. A carga baixa as partidas antigas aos poucos (20 por chamada à API).</p>';
+      $('pGamesLegend').innerHTML = ''; $('pGamesNote').textContent = '';
+      return;
+    }
+    var rows = g.rows, all = gameSplit(rows), starts = rows.filter(function (x) { return x.r[5]; }).length;
+    var rated = rows.filter(function (x) { return fin(x.r[6]); });
+    var last = rated.slice(-5), lastAvg = last.length ? last.reduce(function (a, x) { return a + x.r[6]; }, 0) / last.length : null;
+    var sd = null, hi = null;
+    if (rated.length >= 3) {
+      var m = all.rating;
+      sd = Math.sqrt(rated.reduce(function (a, x) { return a + Math.pow(x.r[6] - m, 2); }, 0) / (rated.length - 1));
+      hi = rated.filter(function (x) { return x.r[6] >= 7; }).length / rated.length;
+    }
+    // com e sem ele em campo: só partidas cujo minuto dos gols fecha com o placar
+    var onM = 0, onF = 0, onA = 0, offM = 0, offF = 0, offA = 0;
+    g.teams.forEach(function (t, i) {
+      var tm = 0, tf = 0, ta = 0;
+      rows.forEach(function (x) { if (x.t === i && fin(x.r[9])) { tm += x.r[4]; tf += x.r[9]; ta += x.r[10]; } });
+      onM += tm; onF += tf; onA += ta;
+      offM += Math.max(0, t.games * 90 - tm); offF += Math.max(0, t.gf - tf); offA += Math.max(0, t.ga - ta);
+    });
+    var on90 = onM >= 90 ? (onF - onA) / onM * 90 : null, off90 = offM >= 270 ? (offF - offA) / offM * 90 : null;
+    var xw = 0, xs = 0, xt = 0, xn = 0;
+    rows.forEach(function (x) { if (fin(x.r[11]) && fin(x.r[12])) { xw += x.r[4]; xs += (x.r[11] - x.r[12]) * x.r[4]; } });
+    g.teams.forEach(function (t, i) {
+      var w = rows.filter(function (x) { return x.t === i; }).reduce(function (a, x) { return a + x.r[4]; }, 0);
+      if (fin(t.xgd) && w) { xt += t.xgd * w; xn += w; }
+    });
+    var xOn = xw ? xs / xw : null, xTeam = xn ? xt / xn : null;
+    function kpi(k, v, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + sub + '</div></div>'; }
+    var h = '<div class="kpis games-kpis">' +
+      kpi('Jogos', rows.length, starts + ' como titular · ' + NF[0].format(all.mins) + ' min') +
+      kpi('Forma (últimos 5)', fin(lastAvg) ? NF[2].format(lastAvg) : '—', 'nota média · temporada ' + (fin(all.rating) ? NF[2].format(all.rating) : '—'),
+          'Nota média da API nos 5 jogos mais recentes com nota, contra a média da temporada') +
+      kpi('Regularidade', fin(sd) ? '± ' + NF[2].format(sd) : '—', fin(hi) ? NF[0].format(hi * 100) + '% dos jogos com nota 7+' : 'poucos jogos com nota',
+          'Desvio padrão da nota jogo a jogo: quanto menor, mais constante') +
+      kpi('Saldo com ele em campo', fin(on90) ? sgn(on90) + ' /90' : '—', 'sem ele: ' + (fin(off90) ? sgn(off90) + ' /90' : 'poucos minutos'),
+          'Gols do time menos gols sofridos, por 90 minutos, com ele em campo e com ele fora (no banco, sem ser relacionado ou de fora do jogo)') +
+      kpi('xG do time nos jogos dele', fin(xOn) ? sgn(xOn) + ' /jogo' : '—', 'média do time: ' + (fin(xTeam) ? sgn(xTeam) + ' /jogo' : '—'),
+          'Saldo de xG do time por partida nos jogos em que ele entrou (peso = minutos dele), contra a média do time na temporada') +
+      '</div>';
+    h += '<div class="chart games" id="pGamesChart"></div>';
+    var splits = [['Casa', rows.filter(function (x) { return x.r[2] === 1; })], ['Fora', rows.filter(function (x) { return x.r[2] === 0; })]]
+      .concat([1, 2, 3].map(function (t) { return [(narrow() ? 'vs ' + ['', 'cima', 'meio', 'baixo'][t] : 'Contra o ' + TIER[t].toLowerCase()), rows.filter(function (x) { return x.r[3] === t; })]; }));
+    var sm = narrow();
+    h += '<div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Recorte</th><th>Jogos</th><th>Min</th><th>Nota</th><th title="Gols + assistências por 90 min">G+A' + (sm ? '' : ' /90') + '</th><th title="Saldo de gols do time por 90 min com ele em campo">' + (sm ? 'Saldo' : 'Saldo em campo /90') + '</th></tr></thead><tbody>' +
+      splits.filter(function (sp) { return sp[1].length; }).map(function (sp) {
+        var x = gameSplit(sp[1]);
+        return '<tr><td class="l">' + sp[0] + '</td><td>' + x.n + '</td><td>' + NF[0].format(x.mins) + '</td><td>' + (fin(x.rating) ? NF[2].format(x.rating) : '—') +
+          '</td><td>' + (fin(x.ga90) ? NF[2].format(x.ga90) : '—') + '</td><td>' + (fin(x.on90) ? sgn(x.on90) : '—') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    el.innerHTML = h;
+    gamesChart(p, rows, all.rating);
+    $('pGamesLegend').innerHTML = '<span><i style="background:var(--s1)"></i>Nota no jogo (titular)</span><span><i style="background:var(--s1);opacity:.4"></i>Entrou do banco</span>' +
+      '<span><i class="ln" style="border-top-color:var(--s2)"></i>Média dos últimos 5</span>';
+    $('pGamesNote').textContent = 'Terços: posição do adversário na tabela final da competição (pontos por jogo). Saldo em campo: a API dá os minutos jogados, não a hora da troca, ' +
+      'então o titular conta do início até os minutos jogados e o reserva dos (90 − minutos) até o fim; expulsões e lesões no meio do jogo bagunçam um pouco a conta. ' +
+      'O xG só existe por partida inteira, então não dá para separar o xG com ele em campo: o card mostra o xG do time nos jogos em que ele entrou.';
+  }
+  function gamesChart(p, rows, avg) {
+    var el = $('pGamesChart'); if (!el) return;
+    var W = Math.max(320, el.clientWidth || 700), H = 190, m = { l: 30, r: 10, t: 14, b: 22 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var lo = 4, hi = 10, n = rows.length, step = iw / Math.max(n, 1), bw = Math.max(2, Math.min(18, step - 2));
+    var sy = function (v) { return m.t + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * ih; };
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Nota jogo a jogo de ' + esc(p.name) + '">';
+    [4, 6, 8, 10].forEach(function (v) { s += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + sy(v) + '" y2="' + sy(v) + '"/><text x="' + (m.l - 6) + '" y="' + (sy(v) + 4) + '" text-anchor="end">' + v + '</text>'; });
+    if (fin(avg)) s += '<line class="gl" stroke-dasharray="3 3" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + sy(avg).toFixed(1) + '" y2="' + sy(avg).toFixed(1) + '"/>';
+    var path = '', win = [];
+    rows.forEach(function (x, i) {
+      var r = x.r, cx = m.l + step * (i + 0.5);
+      if (fin(r[6])) {
+        var y = sy(r[6]);
+        s += '<rect class="gbar" x="' + (cx - bw / 2).toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, sy(lo) - y).toFixed(1) + '" rx="' + Math.min(4, bw / 2).toFixed(1) + '"' + (r[5] ? '' : ' opacity=".4"') + '/>';
+        win.push(r[6]); if (win.length > 5) win.shift();
+        var mv = win.reduce(function (a, b) { return a + b; }, 0) / win.length;
+        path += (path ? 'L' : 'M') + cx.toFixed(1) + ' ' + sy(mv).toFixed(1);
+      }
+      s += '<rect class="hit" data-g="' + i + '" x="' + (cx - step / 2).toFixed(1) + '" y="' + m.t + '" width="' + step.toFixed(1) + '" height="' + ih + '"/>';
+    });
+    if (path) s += '<path class="gform" d="' + path + '"/>';
+    var first = rows[0] && rows[0].r[0], lastD = rows[n - 1] && rows[n - 1].r[0];
+    if (first) s += '<text x="' + m.l + '" y="' + (H - 6) + '">' + first.slice(8, 10) + '/' + first.slice(5, 7) + '</text>';
+    if (lastD && n > 1) s += '<text x="' + (W - m.r) + '" y="' + (H - 6) + '" text-anchor="end">' + lastD.slice(8, 10) + '/' + lastD.slice(5, 7) + '</text>';
+    el.innerHTML = s + '</svg>';
+    el._rows = rows;
+  }
+  function gameTip(x) {
+    var r = x.r, res = r[13] > r[14] ? 'V' : r[13] < r[14] ? 'D' : 'E';
+    var d = r[0] ? r[0].slice(8, 10) + '/' + r[0].slice(5, 7) + '/' + r[0].slice(0, 4) : '';
+    return '<b>' + esc(d) + '</b> · ' + (r[2] ? 'em casa' : 'fora') + ' contra ' + esc(r[1] || '?') + (r[3] ? ' <span class="m">(' + TIER[r[3]].toLowerCase() + ')</span>' : '') +
+      '<br>' + res + ' ' + r[13] + '×' + r[14] + ' · ' + r[4] + ' min ' + (r[5] ? 'como titular' : 'saindo do banco') +
+      '<br>Nota <b>' + (fin(r[6]) ? NF[1].format(r[6]) : '—') + '</b>' + (r[7] ? ' · ' + r[7] + ' gol' + (r[7] > 1 ? 's' : '') : '') + (r[8] ? ' · ' + r[8] + ' assist.' : '') +
+      (fin(r[9]) ? '<br>Com ele em campo: ' + r[9] + '×' + r[10] : '') +
+      (fin(r[11]) && fin(r[12]) ? '<br><span class="m">xG do jogo ' + NF[2].format(r[11]) + ' × ' + NF[2].format(r[12]) + '</span>' : '');
+  }
+
+  // ---------- validação preditiva: o score de um ano prevê o seguinte? ----------
+  function renderPredictive() {
+    var v = (D.predictive || []).filter(function (x) { return fin(x.value); });
+    $('predCard').hidden = !v.length;
+    if (!v.length) return;
+    function bar(label, val, main, n) {
+      return '<div class="bar-row"><span>' + esc(label) + (n ? ' <small>(' + NF[0].format(n) + ')</small>' : '') + '</span><span class="track">' + (fin(val) ? '<i class="fill" style="width:' + (100 * Math.max(0, val)).toFixed(0) +
+        '%;background:' + (main ? 'var(--s1)' : 'var(--neutral)') + '"></i>' : '') + '</span><span class="num"><b>' + (fin(val) ? NF[2].format(val) : '—') + '</b></span></div>';
+    }
+    var by = {}; v.forEach(function (x) { by[x.key] = x; });
+    var h = '';
+    var a = by.ano_a_ano;
+    if (a) h += '<h3 class="sub">Mesmo jogador, ano t × ano t+1</h3>' + bar('Score mundo', a.value, true, a.n) +
+      (a.extra && fin(a.extra.score_liga) ? bar('Score liga', a.extra.score_liga, false) : '') + bar(a.baselineLabel.replace(', t × t+1', ''), a.baseline, false, a.extra && a.extra.n_rating);
+    var t = by.trocou_liga;
+    if (t) {
+      h += '<h3 class="sub">Quem trocou de liga</h3>' + bar('Score mundo', t.value, true, t.n) + bar('Score liga', t.baseline, false);
+      var G = [['subiu', 'Foi para liga mais forte'], ['mesmo_nivel', 'Liga de nível parecido'], ['desceu', 'Foi para liga mais fraca'], ['ficou', 'Ficou na mesma liga']]
+        .filter(function (g) { return t.extra && t.extra[g[0]]; });
+      if (G.length) h += '<div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">De um ano para o outro</th><th>Jogadores</th><th title="Variação média do score dentro da liga">Δ score liga</th><th title="Variação média do score mundo, ajustado ao nível de cada liga">Δ score mundo</th></tr></thead><tbody>' +
+        G.map(function (g) { var x = t.extra[g[0]]; return '<tr><td class="l">' + g[1] + '</td><td>' + x.n + '</td><td>' + sgn(x.delta_liga, 1) + '</td><td>' + sgn(x.delta_mundo, 1) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    }
+    var tm = by.times;
+    if (tm) h += '<h3 class="sub">Times: elenco do ano seguinte avaliado pelo score do ano anterior</h3>' + bar('Score do elenco (todos os times)', tm.value, true, tm.n) +
+      (tm.extra && fin(tm.extra.score_no_mesmo_grupo) ? bar('Score do elenco (times com saldo do ano anterior)', tm.extra.score_no_mesmo_grupo, true, tm.extra.n_comparavel) : '') +
+      bar(tm.baselineLabel, tm.baseline, false, tm.extra && tm.extra.n_comparavel);
+    $('pred').innerHTML = h;
+    $('predHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre uma temporada e a seguinte; entre parênteses, quantos pares entraram. Jogadores: só quem tem ' +
+      D.settings.minMinutes + '+ min nos dois anos, sem goleiros. Se o score mede habilidade, ele se repete de um ano para o outro mais que a nota da API, que carrega sorte e resultado. ' +
+      'Quem sobe de liga deve cair no score da liga (a concorrência ficou mais forte) bem mais que no score mundo, que já desconta o nível. ' +
+      'Times: o elenco do ano seguinte, pesado pelos minutos que cada um jogou nele, avaliado pelo score que cada jogador teve no ano anterior (precisa cobrir metade dos minutos), contra o saldo de gols por jogo padronizado dentro da liga. ' +
+      'A comparação é o saldo do próprio time no ano anterior. Os pesos do score foram ajustados com saldos de anos passados, então há um pouco de vazamento: leia como indício, não como prova.';
+  }
+
   // validação dos pesos: correlação entre o score médio do elenco e o saldo de gols por jogo, numa temporada fora do ajuste
   function renderValidation() {
     var v = (D.validation || []).filter(function (x) { return fin(x.corr); });
@@ -1127,6 +1307,7 @@
     slice();
     renderControls();
     renderValidation();
+    renderPredictive();
     renderKpis();
     renderScatter();
     renderCompare();

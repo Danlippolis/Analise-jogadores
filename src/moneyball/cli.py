@@ -23,7 +23,7 @@ from pathlib import Path
 from . import db, export
 from .api_football import ApiFootball
 from . import roles
-from .pipeline import current_season, ingest_lineups, ingest_players
+from .pipeline import backfill_matches, current_season, ingest_lineups, ingest_players
 
 
 def _env(name: str) -> str:
@@ -62,6 +62,13 @@ def main(argv: list[str] | None = None) -> None:
     ing.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
     ing.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)), help="segundos entre chamadas")
     ing.add_argument("--no-lineups", action="store_true", help="não baixa as escalações (funções ficam como estão)")
+    ing.add_argument("--match-calls", type=int, default=int(os.environ.get("MATCH_CALLS", 600)),
+                     help="chamadas para completar o jogo a jogo de temporadas antigas (20 partidas cada)")
+
+    mat = sub.add_parser("matches", help="baixa o jogo a jogo das partidas encerradas que ainda não o têm")
+    mat.add_argument("--max-calls", type=int, default=600)
+    mat.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 1500)))
+    mat.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 0.5)))
 
     rol = sub.add_parser("roles", help="recalcula a função de cada jogador (escalação + estatística) e o mart")
     rol.add_argument("--season", default=os.environ.get("SEASON") or str(date.today().year),
@@ -122,6 +129,9 @@ def main(argv: list[str] | None = None) -> None:
                             print(json.dumps(results[-1]))
                             if res["status"] == "partial":
                                 break
+                    # jogo a jogo das temporadas antigas (a carga diária só visita a atual); para quando acabar
+                    if not a.no_lineups and a.match_calls > 0 and all(r["status"] == "ok" for r in results):
+                        print(json.dumps({"step": "matches", **backfill_matches(conn, api, max_calls=a.match_calls)}))
             finally:  # mesmo com erro: o que entrou ganha função e aparece no mart
                 for season in done_seasons:
                     print(json.dumps(roles.classify(conn, season)))
@@ -129,6 +139,11 @@ def main(argv: list[str] | None = None) -> None:
             expected = len(plan) * (1 if a.no_lineups else 2)
             if any(r["status"] != "ok" for r in results) or len(results) < expected:
                 sys.exit(2)
+        elif a.cmd == "matches":
+            db.migrate(conn)
+            with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:
+                print(json.dumps(backfill_matches(conn, api, max_calls=a.max_calls)))
+            db.refresh_mart(conn)
         elif a.cmd == "roles":
             db.migrate(conn)
             seasons = ([r[0] for r in conn.execute("SELECT DISTINCT season FROM core.player_season_stats ORDER BY 1")]

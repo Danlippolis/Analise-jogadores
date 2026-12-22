@@ -543,6 +543,17 @@ def test_rating_left_the_score_and_validation_runs(conn):
     assert all(r[1] == SEASON and r[2] == "2025" and r[3] == 3 for r in rows)
     # com 3 times não há como ajustar: o peso final fica igual ao manual
     assert count(conn, "SELECT count(*) FROM mart.profile_weight WHERE abs(weight - weight_prior) > 0.001") == 0
+    # validação preditiva: mesmo jogador em 2025 e 2026
+    pred = {k: (n, v) for k, n, v in conn.execute("SELECT check_key, n, value FROM mart.predictive_check")}
+    assert pred["ano_a_ano"][0] > 5 and -1 <= pred["ano_a_ano"][1] <= 1
+    assert "times" not in pred                       # 3 times por liga é pouco para correlacionar
+
+
+def test_predictive_pearson_and_team_check_math():
+    from moneyball.predict import pearson
+    assert pearson([1, 2, 3, 4], [2, 4, 6, 8]) == 1.0
+    assert abs(pearson([1, 2, 3, 4], [4, 3, 2, 1]) + 1) < 1e-12
+    assert pearson([1, 1, 1], [1, 2, 3]) is None and pearson([1, 2], [1, 2]) is None
 
 
 def test_fit_finds_the_metric_that_tracks_results():
@@ -605,3 +616,78 @@ def test_raw_fixtures_slim_and_merged_views(conn):
                                  WHERE n.nspname = 'mart' AND c.relname IN
                                  ('player_metric', 'player_percentile', 'player_metric_adj', 'player_metric_country')""").fetchall())
     assert kinds == {"player_metric": "m", "player_percentile": "v", "player_metric_adj": "m", "player_metric_country": "v"}
+
+
+def test_match_stats_and_goals_come_with_lineups(conn):
+    from moneyball.pipeline import backfill_matches
+    api, res = _roles_setup(conn)
+    # 10 partidas encerradas × 2 times × 13 jogadores que entraram (11 titulares + 2 reservas)
+    assert count(conn, "SELECT count(*) FROM core.player_match_stats") == 10 * 2 * 13
+    assert count(conn, "SELECT count(*) FROM core.fixture WHERE match_stats_loaded_at IS NOT NULL") == 10
+    # gols por partida batem com o placar
+    bad = count(conn, """SELECT count(*) FROM core.fixture f
+                         WHERE f.match_stats_loaded_at IS NOT NULL AND f.home_goals + f.away_goals
+                               <> (SELECT count(*) FROM core.fixture_goal g WHERE g.fixture_id = f.fixture_id)""")
+    assert bad == 0
+    assert count(conn, "SELECT count(*) FROM core.player_match_stats WHERE minutes = 20 AND substitute") == 10 * 2 * 2
+    # temporada antiga sem o jogo a jogo: o backfill busca só essas, 20 por chamada
+    conn.execute("UPDATE core.fixture SET match_stats_loaded_at = NULL, match_stats_attempts = 0")
+    conn.execute("DELETE FROM core.player_match_stats")
+    api2 = FakeApi()
+    out = backfill_matches(conn, api2, max_calls=5)
+    assert out["fixtures"] == 10 and out["pending"] == 0 and api2.requests_used == 1
+    assert count(conn, "SELECT count(*) FROM core.player_match_stats") == 260
+    again = backfill_matches(conn, FakeApi())
+    assert again["fixtures"] == 0
+
+
+def test_split_half_measures_k_from_matches(conn, monkeypatch):
+    from moneyball import shrink
+    _roles_setup(conn)
+    db.refresh_mart(conn)
+    monkeypatch.setattr(shrink, "MIN_ROWS", 3)
+    out = shrink.split_half(conn)
+    assert out, "com 10 jogos por jogador deve haver metades suficientes"
+    for (group, metric), (basis, est) in out.items():
+        lo, hi = shrink.BOUNDS[basis]
+        assert lo <= est["k"] <= hi and est["rows"] >= 3
+    shrink.fit_shrink(conn)
+    methods = {m for (m,) in conn.execute("SELECT DISTINCT method FROM mart.metric_shrink")}
+    assert "split_half" in methods
+
+
+def test_match_files_on_pitch_goals(conn, tmp_path):
+    from moneyball import export, matches
+    _roles_setup(conn)
+    db.refresh_mart(conn)
+    out = export.write(conn, tmp_path / "data.json")
+    assert out["match_files"] > 0
+    data = json.loads((tmp_path / "data.json").read_text())
+    assert data["matchBase"] == "m/" and "predictive" in data
+    files = list((tmp_path / "m").glob("*.json"))
+    assert len(files) == out["match_files"]
+    checked = 0
+    for f in files:
+        d = json.loads(f.read_text())
+        for s in d["s"]:
+            for r in s["rows"]:
+                date, opp, home, tier, mins, start, rating, g, a, gf_on, ga_on, xgf, xga, gf, ga = r
+                assert tier in (1, 2, 3) and 0 < mins <= 90
+                assert 0 <= gf_on <= gf and 0 <= ga_on <= ga
+                if start and mins == 90:          # jogou tudo: viu todos os gols
+                    assert (gf_on, ga_on) == (gf, ga)
+                if not start:                     # reserva entra aos 70: só vê o gol dos 75 (segundo do mandante)
+                    second = int((gf if home else ga) >= 2)
+                    assert (gf_on, ga_on) == ((second, 0) if home else (0, second))
+                checked += 1
+            assert s["games"] > 0 and s["gf"] + s["ga"] >= 0
+    assert checked == 260
+
+
+def test_goal_sides_fixes_own_goal_attribution():
+    from moneyball.matches import _goal_sides, _on_pitch
+    # gol contra atribuído ao time de quem fez: o placar 1x1 só fecha virando o lado
+    assert _goal_sides((1, 1), 10, [(20, 10, False), (60, 10, True)]) == [(20, 0), (60, 1)]
+    assert _goal_sides((2, 0), 10, [(20, 10, False), (60, 10, True)]) == [(20, 0), (60, 0)]
+    assert _goal_sides((3, 0), 10, [(20, 10, False)]) is None
+    assert _on_pitch(30, False, 90) == (60, 90) and _on_pitch(70, True, 90) == (0, 70)
