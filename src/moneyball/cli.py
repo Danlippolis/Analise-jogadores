@@ -58,6 +58,17 @@ def _market(conn, force: bool = False) -> None:
         logging.getLogger(__name__).warning("câmbio: não atualizou (%s)", e)
 
 
+def pending_seasons(conn, leagues: str, first: int, last: int) -> list[int]:
+    """Temporadas entre first e last em que alguma liga ainda não teve jogadores e partidas carregados com
+    sucesso: numa base nova (ou recriada do zero pela API) são as que a carga ainda precisa buscar."""
+    done = {(int(r[0]), int(r[1])) for r in conn.execute(
+        """SELECT params->>'league', params->>'season' FROM etl.load_run
+           WHERE job IN ('api_football.players', 'api_football.lineups') AND status = 'ok'
+           GROUP BY 1, 2 HAVING count(DISTINCT job) = 2""")}
+    lgs = [int(x) for x in str(leagues).replace(" ", "").split(",") if x]
+    return sorted({s for lg in lgs for s in range(first, last + 1) if (lg, s) not in done})
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     ap = argparse.ArgumentParser(prog="moneyball")
@@ -92,6 +103,10 @@ def main(argv: list[str] | None = None) -> None:
     rep.add_argument("--season", type=int, default=date.today().year)
     rep.add_argument("--group", default="MID")
     rep.add_argument("--metric", default="rating")
+
+    pen = sub.add_parser("pending-seasons", help="temporadas encerradas ainda não carregadas por completo (base nova)")
+    pen.add_argument("--league", default=os.environ.get("LEAGUE_ID", "71"))
+    pen.add_argument("--from-season", type=int, default=int(os.environ.get("HISTORY_FROM", 2022)))
 
     sub.add_parser("refresh", help="recalcula o mart (depois de mudar pesos, nível de liga ou perfis à mão)")
 
@@ -159,6 +174,9 @@ def main(argv: list[str] | None = None) -> None:
             expected = len(plan) * (1 if a.no_lineups else 2)
             if any(r["status"] != "ok" for r in results) or len(results) < expected:
                 sys.exit(2)
+        elif a.cmd == "pending-seasons":
+            db.migrate(conn)
+            print(",".join(str(s_) for s_ in pending_seasons(conn, a.league, a.from_season, date.today().year - 1)))
         elif a.cmd == "market":
             db.migrate(conn)
             _market(conn, force=a.force)

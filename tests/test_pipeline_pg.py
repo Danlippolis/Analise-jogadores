@@ -1017,3 +1017,14 @@ def test_transfer_career_keeps_buyback_and_drops_youth(conn):
     assert [(r[0], r[2], r[3], r[5]) for r in t] == [
         ("2019-06-30", "Barcelona", None, "transfermarkt"), ("2019-07-01", "SD Eibar", 2_000_000, "transfermarkt"),
         ("2019-07-16", "Barcelona", 4_000_000, "transfermarkt"), ("2020-07-01", "Getafe", 11_800_000, "transfermarkt")]
+
+
+def test_pending_seasons(conn):
+    from moneyball.cli import pending_seasons
+    from moneyball import db
+    for job, lg, s in [("api_football.players", 71, 2022), ("api_football.lineups", 71, 2022),
+                       ("api_football.players", 71, 2023)]:
+        rid = db.start_run(conn, job, {"league": lg, "season": s})
+        db.finish_run(conn, rid, "ok", 1, 1)
+    assert pending_seasons(conn, "71", 2022, 2024) == [2023, 2024]
+    assert pending_seasons(conn, "71,72", 2022, 2022) == [2022]

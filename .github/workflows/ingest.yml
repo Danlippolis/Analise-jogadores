@@ -19,7 +19,7 @@ on:
 concurrency: ingest               # nunca duas cargas ao mesmo tempo
 
 permissions:
-  contents: read
+  contents: write                 # cópia do banco na release db-backup
   actions: read                   # baixar a última página publicada quando o banco não responde
   pages: write                    # publicar a página no GitHub Pages
   id-token: write
@@ -43,13 +43,28 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/test
 
+  # O banco é um Postgres que vive só durante a rodada: começa da cópia mais recente (release db-backup,
+  # criptografada) e termina salvando uma nova. Sem cópia nenhuma, a rodada refaz a base pela API.
   ingest:
     needs: test
     runs-on: ubuntu-latest
     outputs:
       ok: ${{ steps.check.outputs.ok }}
       has_data: ${{ steps.hasdata.outputs.has_data }}
-    timeout-minutes: 60
+    timeout-minutes: 180
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: pg, POSTGRES_DB: moneyball }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:pg@localhost:5432/moneyball
+      DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72,39,140,135,61' }}    # BR A/B, Premier League, La Liga, Serie A (ITA), Ligue 1
+      HISTORY_FROM: ${{ vars.HISTORY_FROM || '2022' }}   # primeira temporada guardada
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -58,33 +73,43 @@ jobs:
       - name: Conferir secrets
         id: check
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
         run: |
-          if [ -z "$DATABASE_URL" ] || [ -z "$APIFOOTBALL_KEY" ]; then
-            echo "::notice::Cadastre DATABASE_URL e APIFOOTBALL_KEY em Settings > Secrets and variables > Actions. Carga pulada."
+          if [ -z "$APIFOOTBALL_KEY" ] || [ -z "$DB_BACKUP_KEY" ]; then
+            echo "::error::Cadastre APIFOOTBALL_KEY e DB_BACKUP_KEY em Settings > Secrets and variables > Actions."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
+      # cópia que não abre (senha errada, arquivo corrompido) derruba a rodada: nunca recomeça do zero por cima dela
+      - name: Restaurar banco
+        id: restore
+        if: steps.check.outputs.ok == 'true'
+        run: scripts/dbbackup.sh restore
+      - name: Temporadas pendentes
+        id: pending
+        if: steps.restore.outcome == 'success'
+        run: echo "seasons=$(python -m moneyball pending-seasons)" >> "$GITHUB_OUTPUT"
+      # base nova ou incompleta: busca as temporadas encerradas que faltam (desde HISTORY_FROM) e a atual
       - name: Carga
-        if: steps.check.outputs.ok == 'true' && inputs.ingest != false
+        if: steps.restore.outcome == 'success' && inputs.ingest != false
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
-          LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72,39,140,135,61' }}    # BR A/B, Premier League, La Liga, Serie A (ITA), Ligue 1
           REQUEST_INTERVAL: ${{ vars.REQUEST_INTERVAL || '0.5' }}       # plano Pro: 300 req/min
-          MAX_REQUESTS: ${{ vars.MAX_REQUESTS || '1500' }}
+          MAX_REQUESTS: ${{ steps.pending.outputs.seasons != '' && (vars.REBUILD_MAX_REQUESTS || '6000') || vars.MAX_REQUESTS || '1500' }}
           SEASON: ${{ inputs.season || vars.SEASON }}   # vazio = temporada em andamento de cada liga
+          PENDING: ${{ steps.pending.outputs.seasons }}
         run: |
+          if [ -z "$SEASON" ] && [ -n "$PENDING" ]; then
+            SEASON="$PENDING,$(date -u +%Y)"; export SEASON
+            echo "::notice::Temporadas que faltam na base: $PENDING. Carga destas e da atual ($SEASON), até $MAX_REQUESTS chamadas."
+          fi
           [ -n "$SEASON" ] || unset SEASON
           python -m moneyball ingest
       # só republicar: atualiza o valor de mercado e o câmbio (a carga completa já faz isso)
       - name: Valor de mercado
-        if: steps.check.outputs.ok == 'true' && inputs.ingest == false
+        if: steps.restore.outcome == 'success' && inputs.ingest == false
         continue-on-error: true
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m moneyball market
       # fotos servidas pela própria página: o servidor de imagens da API limita acessos por IP. A pasta fica no
       # cache do Actions entre as cargas, então só fotos novas são baixadas (até 3.000 por rodada)
@@ -95,8 +120,6 @@ jobs:
       - name: Baixar fotos novas
         if: always() && steps.check.outputs.ok == 'true'
         continue-on-error: true                           # foto é enfeite: falhar aqui não impede publicar
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m moneyball photos --dir site/ph --limit 3000
       - name: Guardar fotos
         if: always() && steps.check.outputs.ok == 'true'
@@ -104,10 +127,12 @@ jobs:
         with: { path: site/ph, key: "player-photos-${{ github.run_id }}" }
       - name: Exportar dados da página
         id: export
-        if: always() && steps.check.outputs.ok == 'true'   # mesmo com carga parcial, publica o que já está no banco
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        if: always() && steps.restore.outcome == 'success'   # mesmo com carga parcial, publica o que já está no banco
         run: python -m moneyball export --out site/data.json --photos site/ph
+      # salva o banco mesmo com carga parcial: a próxima rodada continua de onde esta parou
+      - name: Salvar banco
+        if: always() && steps.restore.outcome == 'success'
+        run: scripts/dbbackup.sh save
       # banco fora do ar (cota estourada, manutenção): a página continua no ar com os últimos dados publicados e o
       # código novo. Os dados vêm do último artefato publicado com sucesso (o GitHub guarda por 1 dia) ou do cache.
       - name: Guardar dados exportados

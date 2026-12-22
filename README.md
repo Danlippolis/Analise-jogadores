@@ -1,14 +1,14 @@
 # Análise de jogadores (Moneyball com dados reais)
 
-Coleta estatísticas de jogadores da API-Football, grava num Postgres (Neon) e calcula métricas por 90 minutos e percentis por posição. É a versão "mundo real" da seção Moneyball do FM23 Positioning Viewer.
+Coleta estatísticas de jogadores da API-Football, grava num Postgres e calcula métricas por 90 minutos e percentis por posição. É a versão "mundo real" da seção Moneyball do FM23 Positioning Viewer.
 
 A carga é feita pelo próprio código (upserts em Python com psycopg), sem passo manual.
 
 ## Configuração (uma vez)
 
-1. **DATABASE_URL (Neon).** Em console.neon.tech, abra o projeto **Analise-Jogadores** e clique em **Connect**. Escolha o branch `production`, o banco `neondb` e o papel dono. Deixe **Connection pooling** ligado (host com `-pooler`) e copie a string.
+1. **DB_BACKUP_KEY.** Uma senha longa (ex.: `openssl rand -base64 32`), guardada também num gerenciador de senhas: sem ela as cópias do banco não abrem.
 2. **APIFOOTBALL_KEY.** Crie a conta grátis em dashboard.api-football.com/register e confirme o e-mail. A chave fica em **Account → My Access**.
-3. **GitHub.** Em *Settings → Secrets and variables → Actions → New repository secret*, crie `DATABASE_URL` e `APIFOOTBALL_KEY` com os valores acima. Em *Settings → Pages → Build and deployment → Source*, escolha **GitHub Actions**.
+3. **GitHub.** Em *Settings → Secrets and variables → Actions → New repository secret*, crie `DB_BACKUP_KEY` e `APIFOOTBALL_KEY` com os valores acima. Em *Settings → Pages → Build and deployment → Source*, escolha **GitHub Actions**.
 4. Em *Actions → ingest → Run workflow*, rode a primeira carga.
 
 **Ligas e ritmo:** o padrão é `71,72` (Série A e B), com 0,5 s entre chamadas e teto de 1.500 requisições, pensado para o plano Pro. No plano grátis crie as variáveis `REQUEST_INTERVAL` = `6.5` e `MAX_REQUESTS` = `90`, e use uma liga por vez em `LEAGUE_ID`.
@@ -48,7 +48,7 @@ A página mostra:
 - busca de jogadores parecidos;
 - ranking ordenável com as células coloridas pelo percentil.
 
-Para ver no seu computador: `python -m moneyball serve` e abra http://localhost:8000. O comando exporta e fecha a conexão com o banco antes de servir, para o Neon poder suspender.
+Para ver no seu computador: `python -m moneyball serve` e abra http://localhost:8000. O comando exporta e fecha a conexão com o banco antes de servir.
 
 ### Perfil do jogador
 
@@ -155,8 +155,15 @@ Limitações: reservas não têm casa no desenho; a formação oficial nem sempr
 
 | Secret | Valor |
 |---|---|
-| `DATABASE_URL` | connection string do Neon (de preferência o host `-pooler`, com `sslmode=require`) |
+| `DB_BACKUP_KEY` | senha das cópias do banco |
 | `APIFOOTBALL_KEY` | chave da API-Football |
+
+**Onde fica o banco.** Não há banco hospedado: cada rodada sobe um Postgres 16 dentro do próprio Actions, restaura a cópia mais recente da release `db-backup` do repositório, faz a carga, os cálculos e a exportação, e salva uma cópia nova (`scripts/dbbackup.sh`). As cópias são `pg_dump` criptografados com AES-256 pela senha do secret `DB_BACKUP_KEY`, porque o repositório é público e os dados brutos da API não podem ficar abertos; ficam as 5 mais recentes. Custo zero e sem cota de tráfego: o GitHub não limita o tamanho total nem a banda das releases, só exige arquivos de até 2 GiB.
+
+- **Base nova ou incompleta:** sem cópia nenhuma, a rodada começa do zero e `python -m moneyball pending-seasons` lista as temporadas encerradas (desde `HISTORY_FROM`, padrão 2022) que ainda não foram carregadas por inteiro. A carga busca essas e a atual, com teto de `REBUILD_MAX_REQUESTS` (padrão 6.000) chamadas; a base inteira (6 ligas × 5 temporadas) custa ~2.000. Se a cota acabar no meio, a cópia é salva assim mesmo e a rodada seguinte continua.
+- **Segurança:** uma cópia que não abre (senha errada, arquivo corrompido) derruba a rodada; ela nunca recomeça do zero por cima das cópias existentes. Banco vazio não é salvo.
+- **Consultar o banco no seu computador:** baixe a cópia da release, `gpg -d arquivo.dump.gpg > db.dump` (pede a senha) e `pg_restore --no-owner -d postgresql://... db.dump`.
+- **Banco fora do ar na exportação:** a página não é publicada sem dados; sai com os últimos dados publicados (cache do Actions ou o último artefato do Pages) e o código novo.
 
 O workflow tem três jobs: testes → carga + exportação → publicação no GitHub Pages. Para a publicação funcionar, ative em *Settings → Pages → Source: GitHub Actions*. Em repositório privado o Pages exige plano pago do GitHub. Sem ele, use `python -m moneyball serve` localmente; a carga agendada continua funcionando do mesmo jeito.
 
@@ -206,7 +213,7 @@ pytest                                                    # unitários
 TEST_DATABASE_URL=postgresql://... pytest                 # + ponta a ponta num Postgres
 ```
 
-Os testes de ponta a ponta **apagam os schemas** do banco apontado. Use um Postgres local ou um branch de teste do Neon, nunca o de produção. Os dados de teste (`tests/fake_api.py`) são inventados, no formato da API.
+Os testes de ponta a ponta **apagam os schemas** do banco apontado. Use um Postgres local de teste, nunca um com dados reais. Os dados de teste (`tests/fake_api.py`) são inventados, no formato da API.
 
 ## Próximos passos
 
