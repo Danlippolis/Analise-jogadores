@@ -23,7 +23,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         from . import db
         db.refresh_mart(conn)
     comps = conn.execute("""SELECT DISTINCT pc.competition_id, pc.competition, pc.season, cl.strength, cl.rating, cl.note,
-                                   x.external_id, cl.country, cs.strength_prior, cs.strength_movers, cs.movers
+                                   x.external_id, cl.country, cs.strength_prior, cs.strength_movers, cs.movers, cs.strength_full
                             FROM mart.player_card pc
                             JOIN mart.competition_level cl USING (competition_id)
                             LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
@@ -131,10 +131,11 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
+                     "levelScale": float(settings.get("level_scale", 1)),
                      "scoreMinMinutes": min(int(settings.get("score_min_minutes", 180)), int(settings.get("min_minutes", 450)))},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
-                          "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv}
-                         for c, n, s, st, rt, nt, ext, country, sp, sm, mv in comps],
+                          "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv, "full": num(sf)}
+                         for c, n, s, st, rt, nt, ext, country, sp, sm, mv, sf in comps],
         "skills": [{"key": k, "label": l, "applies": a, "metrics": list(ms)} for k, l, a, ms in skills],
         "metrics": [{"key": m, "label": l, "dir": d, "kind": k} for m, l, d, k in metrics],
         "weights": weights,
@@ -147,7 +148,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                         "extra": ex}
                        for k, l, n, v, b, bl, ex in conn.execute(
                            """SELECT check_key, label, n, value, baseline, baseline_label, extra FROM mart.predictive_check
-                              ORDER BY array_position(ARRAY['ano_a_ano', 'trocou_liga', 'times'], check_key)""")],
+                              ORDER BY array_position(ARRAY['ano_a_ano', 'trocou_liga', 'times', 'poucos_minutos'], check_key)""")],
         "career": career,
         "hist": hist,
         "bench": bench,

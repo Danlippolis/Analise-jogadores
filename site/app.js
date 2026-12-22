@@ -397,6 +397,7 @@
     if (c.ext === '71') return t + ' (referência).';
     if (fin(c.prior)) t += ' · Opta: ' + NF[2].format(c.prior);
     if (fin(c.measured)) t += ' · medido com ' + c.movers + ' jogadores que trocaram de liga: ' + NF[2].format(c.measured);
+    if (fin(c.full) && Math.abs(c.full - c.strength) > 0.005) t += ' · diferença de produção ' + NF[2].format(c.full) + ', da qual o score usa ' + NF[0].format(100 * (D.settings.levelScale || 0)) + '% (o resto não se repete no score de quem troca de liga)';
     return t + '.';
   }
   function countryLabel(k) { var c = COUNTRY[k]; return c ? c[1] + ' ' + c[0] : (k || 'Sem país'); }
@@ -1278,12 +1279,21 @@
     if (tm) h += '<h3 class="sub">Times: elenco do ano seguinte avaliado pelo score do ano anterior</h3>' + bar('Score do elenco (todos os times)', tm.value, true, tm.n) +
       (tm.extra && fin(tm.extra.score_no_mesmo_grupo) ? bar('Score do elenco (times com saldo do ano anterior)', tm.extra.score_no_mesmo_grupo, true, tm.extra.n_comparavel) : '') +
       bar(tm.baselineLabel, tm.baseline, false, tm.extra && tm.extra.n_comparavel);
+    var pm = by.poucos_minutos;
+    if (pm && pm.extra) {
+      var F = [['180-449', D.settings.scoreMinMinutes + ' a 449 min (amostra pequena)'], ['450-899', '450 a 899 min'], ['900+', '900 min ou mais']]
+        .filter(function (f) { return pm.extra[f[0]]; });
+      h += '<h3 class="sub">Score de quem jogou pouco está inflado?</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Minutos no ano t</th><th>Jogadores</th><th>Score médio em t</th><th title="Média de (score em t+1 − score em t), na mesma competição, para quem jogou 900+ min em t+1">Variação em t+1</th></tr></thead><tbody>' +
+        F.map(function (f) { var x = pm.extra[f[0]]; return '<tr><td class="l">' + f[1] + '</td><td>' + x.n + '</td><td>' + NF[1].format(x.media) + '</td><td>' + sgn(x.queda, 1) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    }
     $('pred').innerHTML = h;
     $('predHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre uma temporada e a seguinte; entre parênteses, quantos pares entraram. Jogadores: só quem tem ' +
       D.settings.minMinutes + '+ min nos dois anos, sem goleiros. Se o score mede habilidade, ele se repete de um ano para o outro mais que a nota da API, que carrega sorte e resultado. ' +
       'Quem sobe de liga deve cair no score da liga (a concorrência ficou mais forte) bem mais que no score mundo, que já desconta o nível. ' +
       'Times: o elenco do ano seguinte, pesado pelos minutos que cada um jogou nele, avaliado pelo score que cada jogador teve no ano anterior (precisa cobrir metade dos minutos), contra o saldo de gols por jogo padronizado dentro da liga. ' +
-      'A comparação é o saldo do próprio time no ano anterior. Os pesos do score foram ajustados com saldos de anos passados, então há um pouco de vazamento: leia como indício, não como prova.';
+      'A comparação é o saldo do próprio time no ano anterior. Os pesos do score foram ajustados com saldos de anos passados, então há um pouco de vazamento: leia como indício, não como prova. ' +
+      'Amostra pequena: mesmo jogador e competição; se o score de quem jogou pouco estivesse inflado, ele cairia bem mais no ano seguinte que o de quem jogou muito. ' +
+      'O nível das ligas entra no score com ' + NF[0].format(100 * (D.settings.levelScale == null ? 1 : D.settings.levelScale)) + '% da diferença de produção medida, a parte que faz o score mundo de quem troca de liga não mudar só por causa da troca.';
   }
 
   // validação dos pesos: correlação entre o score médio do elenco e o saldo de gols por jogo, numa temporada fora do ajuste

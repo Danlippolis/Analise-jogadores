@@ -498,6 +498,44 @@ def test_low_minutes_get_score_against_the_regulars(conn):
                            WHERE NOT eligible AND percentile IS NOT NULL""").fetchone()[0] == 0
 
 
+def test_level_scale_crossing():
+    from moneyball.calibrate import _crossing
+    assert abs(_crossing([(0, -40), (0.2, -10), (0.4, 10), (1, 70)]) - 0.3) < 1e-9
+    assert _crossing([(0, 5), (1, 50)]) == 0 and _crossing([(0, -50), (1, -5)]) == 1
+
+
+def test_level_scale_measured_with_movers(conn, monkeypatch):
+    """Produção da B exatamente 1,25× a da A para os mesmos jogadores: o nível inteiro explica a diferença,
+    então o λ medido fica perto de 1 e o score mundo de quem trocou não muda com a troca."""
+    from moneyball import calibrate as cal
+    monkeypatch.setattr(cal, "MIN_SCALE_MOVERS", 5)
+    _movers_setup(conn)
+    lam = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale'").fetchone()[0])
+    assert 0.8 <= lam <= 1.0
+    used, full = conn.execute("SELECT strength::float, strength_full::float FROM mart.competition_strength WHERE external_id = '72'").fetchone()
+    assert abs(used - full ** lam) < 0.002
+    monkeypatch.setattr(cal, "LAMBDAS", (0.0, 0.5))
+    with conn.transaction():
+        conn.execute("UPDATE etl.setting SET value = '0.3' WHERE key = 'level_scale_fixed'")
+    cal.calibrate(conn)
+    assert conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale'").fetchone()[0] == "0.3"
+
+
+def _movers_setup(conn):
+    TB = [(2001, "B1"), (2002, "B2"), (2003, "B3")]
+    ingest_players(conn, FakeApi(league=71), 71, SEASON, refresh=False)
+    ingest_players(conn, FakeApi(players_items(league=72, teams=TB, season=2025), league=72, teams=TB), 72, 2025, refresh=False)
+    cols = ("goals", "assists", "shots_total", "shots_on", "passes_key", "passes_total", "dribbles_success",
+            "duels_won", "duels_total", "dribbles_attempts", "tackles", "interceptions", "fouls_drawn")
+    with conn.transaction():
+        conn.execute("UPDATE core.player_season_stats SET minutes = 2700")
+        conn.execute(f"""UPDATE core.player_season_stats b SET {", ".join(f"{c} = round(a.{c} * 1.25 * 3)" for c in cols)}
+                         FROM core.player_season_stats a
+                         WHERE b.season = 2025 AND a.season = {SEASON} AND a.player_id = b.player_id""")
+        conn.execute(f"""UPDATE core.player_season_stats SET {", ".join(f"{c} = {c} * 3" for c in cols)} WHERE season = {SEASON}""")
+    db.refresh_mart(conn)
+
+
 def test_league_level_measured_with_movers(conn):
     """Os mesmos jogadores, na Série A (2026) e na Série B (2025), produzindo 25% mais por 90 na B:
     a B mede ~0,80 da A. O nível usado fica entre o medido e o da Opta (0,853)."""
@@ -691,3 +729,25 @@ def test_goal_sides_fixes_own_goal_attribution():
     assert _goal_sides((2, 0), 10, [(20, 10, False), (60, 10, True)]) == [(20, 0), (60, 0)]
     assert _goal_sides((3, 0), 10, [(20, 10, False)]) is None
     assert _on_pitch(30, False, 90) == (60, 90) and _on_pitch(70, True, 90) == (0, 70)
+
+
+def test_bench_minutes_deflate_per90(conn, monkeypatch):
+    """Reservas do jogo falso jogam 20 min com a mesma produção de um titular: rendem muito mais por 90.
+    O fator fica acima de 1 e o valor tratado de quem entrou do banco cai; o valor real não muda."""
+    from moneyball import bench
+    monkeypatch.setattr(bench, "MIN_PLAYERS", 1)
+    monkeypatch.setattr(bench, "SUB_MIN", 20)
+    monkeypatch.setattr(bench, "START_MIN", 90)
+    _roles_setup(conn)
+    # metade dos jogos de cada time com titulares e reservas trocados: assim há gente com os dois papéis
+    with conn.transaction():
+        conn.execute("""UPDATE core.player_match_stats SET substitute = NOT substitute,
+                               minutes = CASE WHEN substitute THEN 90 ELSE 20 END
+                        WHERE fixture_id % 2 = 0 AND (substitute OR minutes = 90)""")
+    db.refresh_mart(conn)
+    f = dict(conn.execute("SELECT metric, factor::float FROM mart.metric_bench_factor").fetchall())
+    assert f and f["shots90"] > 1.2
+    row = conn.execute("""SELECT count(*) FILTER (WHERE pm.value_padj < pm.value), count(*)
+                          FROM mart.player_metric pm JOIN mart.player_bench b USING (player_id, competition_id, season)
+                          WHERE pm.metric = 'shots90' AND b.sub_share > 0 AND pm.value > 0""").fetchone()
+    assert row[1] > 0 and row[0] == row[1]

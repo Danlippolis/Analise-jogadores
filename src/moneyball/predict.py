@@ -165,8 +165,36 @@ def check_teams(conn) -> dict | None:
                       "cobertura_minima": TEAM_COVERAGE}}
 
 
+def check_small_samples(conn) -> dict | None:
+    """Score de quem jogou pouco está inflado? Mesmo jogador, mesma competição: score em t (por faixa de
+    minutos) e em t+1 com 900+ min. Se o score de amostra pequena estivesse inflado, ele cairia mais no ano
+    seguinte que o de quem jogou muito."""
+    rows = conn.execute(
+        """WITH s AS (
+             SELECT ps.player_id, ps.competition_id, ps.season, ps.minutes, sc.score::float8 AS score
+             FROM mart.player_season ps
+             JOIN mart.player_score sc USING (player_id, competition_id, season)
+             JOIN mart.player_group g USING (player_id, competition_id, season)
+             WHERE sc.score IS NOT NULL AND g.position_group NOT IN ('gk', 'GK'))
+           SELECT CASE WHEN a.minutes < 450 THEN '180-449' WHEN a.minutes < 900 THEN '450-899' ELSE '900+' END,
+                  count(*), avg(b.score - a.score), avg(a.score)
+           FROM s a JOIN s b ON b.player_id = a.player_id AND b.competition_id = a.competition_id
+                            AND b.season = a.season + 1 AND b.minutes >= 900
+           GROUP BY 1 ORDER BY 1""").fetchall()
+    groups = {k: {"n": n, "queda": round(d, 1), "media": round(m, 1)} for k, n, d, m in rows}
+    if "900+" not in groups or len(groups) < 2:
+        return None
+    small = groups.get("180-449") or groups.get("450-899")
+    return {"check_key": "poucos_minutos", "label": "Variação do score no ano seguinte (900+ min), por minutos no ano",
+            "n": sum(g["n"] for g in groups.values()), "value": small["queda"], "baseline": groups["900+"]["queda"],
+            "baseline_label": "Quem jogou 900+ min", "extra": groups}
+
+
 def run(conn: psycopg.Connection) -> list[dict]:
     checks = check_players(conn, _min_minutes(conn))
+    small = check_small_samples(conn)
+    if small:
+        checks.append(small)
     team = check_teams(conn)
     if team:
         checks.append(team)

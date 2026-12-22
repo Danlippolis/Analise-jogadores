@@ -124,8 +124,13 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     g = load_goals_from_raw(conn)
     if g:
         log.info("placares: %s partidas atualizadas", g)
+    from .bench import fit_bench
     with conn.transaction():
         conn.execute("SELECT mart.refresh()")
+    # fator do banco (jogo a jogo): muda o valor tratado que K e nível usam, então recalcula antes deles
+    if fit_bench(conn)["changed"]:
+        with conn.transaction():
+            conn.execute("SELECT mart.refresh()")
     # K e nível usam os números brutos (não dependem um do outro nem dos percentis); os percentis dependem dos dois
     shrink_changed = fit_shrink(conn)["changed"]
     level_changed = calibrate(conn)["changed"]

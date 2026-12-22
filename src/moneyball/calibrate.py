@@ -13,6 +13,13 @@ pesada pelos minutos das duas. As equações viram um problema de mínimos quadr
 
 Limitações: quem troca de liga também troca de time e de papel; quem sobe costuma ter feito uma temporada
 acima do normal (volta à média). Com muitos jogadores esses efeitos se diluem, mas não somem.
+
+Escala do nível no score (fit_level_scale): a produção ofensiva cai ao subir de liga, mas o score mundo é
+feito de percentis de muitas métricas (passes, duelos, taxas) que mudam bem menos, e em métricas de
+distribuição estreita (duelos %, finalizações no gol %) um ajuste pequeno vira um salto grande de percentil.
+Por isso o nível entra no score como e^(λ·θ), com λ medido de modo que, em média, o score mundo de quem troca
+de liga não mude por causa da troca: a inclinação da variação do score (menos a variação de quem ficou na
+mesma liga) contra a diferença de nível entre as ligas deve ser zero.
 """
 from __future__ import annotations
 
@@ -61,6 +68,61 @@ def solve(n: int, eqs: list[tuple[int, int, float, float]], ridge: float = 1e-6)
     return [b[i] / A[i][i] if A[i][i] else 0.0 for i in range(n)]
 
 
+LAMBDAS = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+MIN_SCALE_MOVERS = 30  # abaixo disso o nível entra inteiro (λ = 1)
+
+
+def _crossing(points: list[tuple[float, float]]) -> float:
+    """λ em que a inclinação cruza zero (interpolação linear); fica nas pontas se não cruzar."""
+    if points[0][1] >= 0:
+        return points[0][0]
+    for (l0, s0), (l1, s1) in zip(points, points[1:]):
+        if s0 < 0 <= s1:
+            return l0 + (l1 - l0) * (-s0) / (s1 - s0)
+    return points[-1][0]
+
+
+def fit_level_scale(conn: psycopg.Connection, theta: dict[int, float]) -> dict:
+    """Mede λ: para cada λ da grade, recalcula percentil no mundo e score (sem goleiros, só quem tem o mínimo
+    de minutos) e mede a inclinação da variação do score de quem trocou de liga contra a diferença de nível.
+    theta = {competition_id: log do nível completo}. Devolve {"scale", "slopes", "movers"}."""
+    if not theta:
+        return {"scale": 1.0, "slopes": [], "movers": 0}
+    ids, ths = list(theta), [theta[i] for i in theta]
+    rows = conn.execute(
+        """WITH lam AS (SELECT unnest(%s::float8[]) AS l),
+           th AS (SELECT unnest(%s::int[]) AS competition_id, unnest(%s::float8[]) AS th),
+           a AS (
+             SELECT lam.l, pa.player_id, pa.competition_id, pa.season, pa.position_group AS g, pa.metric,
+                    pa.value * exp(d.direction * (CASE d.kind WHEN 'rate' THEN 0.5 ELSE 1 END) * lam.l * th.th) * d.direction AS o
+             FROM mart.player_metric_adj pa
+             JOIN mart.metric_def d USING (metric)
+             JOIN th USING (competition_id)
+             CROSS JOIN lam
+             WHERE pa.eligible AND d.kind IN ('per90', 'rate') AND pa.value IS NOT NULL
+               AND pa.position_group NOT IN ('gk', 'GK')),
+           p AS (SELECT a.*, percent_rank() OVER (PARTITION BY l, season, g, metric ORDER BY o) AS pc FROM a),
+           sc AS (SELECT p.l, p.player_id, p.competition_id, p.season, p.g, sum(w.weight * p.pc) / sum(w.weight) AS s
+                  FROM p JOIN mart.profile_weight w ON w.profile = p.g AND w.metric = p.metric
+                  GROUP BY 1, 2, 3, 4, 5),
+           s AS (SELECT sc.*, th.th FROM sc JOIN th USING (competition_id)),
+           pr AS (SELECT a.l, b.th - a.th AS dth, b.s - a.s AS ds, a.competition_id = b.competition_id AS stay,
+                         b.season = a.season AS same
+                  FROM s a JOIN s b ON b.l = a.l AND b.player_id = a.player_id AND b.g = a.g
+                   AND (b.season = a.season + 1 OR (b.season = a.season AND b.th > a.th AND b.competition_id <> a.competition_id))),
+           tr AS (SELECT l, avg(ds) AS t FROM pr WHERE stay AND NOT same GROUP BY l)
+           SELECT pr.l, sum(dth * (ds - CASE WHEN same THEN 0 ELSE coalesce(tr.t, 0) END)) FILTER (WHERE NOT stay)
+                        / nullif(sum(dth ^ 2) FILTER (WHERE NOT stay), 0),
+                  count(*) FILTER (WHERE NOT stay)
+           FROM pr LEFT JOIN tr USING (l) GROUP BY pr.l ORDER BY pr.l""",
+        (list(LAMBDAS), ids, ths)).fetchall()
+    points = [(float(l), float(sl)) for l, sl, _ in rows if sl is not None]
+    movers = max((int(n) for _, _, n in rows), default=0)
+    if len(points) < 2 or movers < MIN_SCALE_MOVERS:
+        return {"scale": 1.0, "slopes": points, "movers": movers}
+    return {"scale": round(_crossing(points), 3), "slopes": [(l, round(sl * 100, 1)) for l, sl in points], "movers": movers}
+
+
 def calibrate(conn: psycopg.Connection) -> dict:
     min_minutes = _setting(conn, "movers_min_minutes", 900)
     n0 = _setting(conn, "movers_prior", 40)
@@ -102,22 +164,38 @@ def calibrate(conn: psycopg.Connection) -> dict:
     theta = solve(len(leagues), eqs) if leagues else []
     prior = {lg: (sp, ex) for lg, sp, ex in conn.execute(
         "SELECT external_id, coalesce(strength_prior, strength)::float, strength::float FROM mart.competition_strength")}
-    out, changed = {}, False
+    full = {}   # nível completo da produção (medido + Opta), por liga
+    for lg, (sp, _) in prior.items():
+        n = len(movers.get(lg, ()))
+        th = theta[idx[lg]] if lg in idx and lg != REFERENCE and n else None
+        full[lg] = (0.0 if lg == REFERENCE else
+                    (n * th + n0 * math.log(sp)) / (n + n0) if th is not None else math.log(sp), n, th)
+    comp_theta = {cid: full[ext][0] for cid, ext in conn.execute(
+        """SELECT internal_id, external_id FROM core.external_id
+           WHERE source = 'api_football' AND entity = 'competition'""") if ext in full}
+    fixed = _setting(conn, "level_scale_fixed", -1)
+    scale = fit_level_scale(conn, comp_theta) if fixed < 0 else {"scale": fixed, "slopes": [], "movers": 0}
+    lam = scale["scale"]
+    out, changed = {"escala": scale}, False
     with conn.transaction():
+        old = _setting(conn, "level_scale", 1.0)
+        changed |= abs(old - lam) > 0.005
+        conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES ('level_scale', %s,
+                        'quanto do nível medido entra no score mundo/país (0 a 1), medido em calibrate.py')
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (str(lam),))
         for lg, (sp, current) in prior.items():
+            th_full, n, th = full[lg]
             if lg == REFERENCE:
                 conn.execute("""UPDATE mart.competition_strength SET strength = 1, strength_movers = 1, movers = %s,
                                 calibrated_at = now() WHERE external_id = %s""", (len(movers[lg]), lg))
                 continue
-            n = len(movers.get(lg, ()))
-            th = theta[idx[lg]] if lg in idx and n else None
-            blended = math.exp((n * th + n0 * math.log(sp)) / (n + n0)) if th is not None else sp
-            changed |= abs(blended - current) > 0.0005
+            used = math.exp(lam * th_full)
+            changed |= abs(used - current) > 0.0005
             conn.execute("""UPDATE mart.competition_strength
-                            SET strength = %s, strength_movers = %s, movers = %s, calibrated_at = now()
+                            SET strength = %s, strength_full = %s, strength_movers = %s, movers = %s, calibrated_at = now()
                             WHERE external_id = %s""",
-                         (round(blended, 3), None if th is None else round(math.exp(th), 3), n, lg))
+                         (round(used, 3), round(math.exp(th_full), 3), None if th is None else round(math.exp(th), 3), n, lg))
             out[lg] = {"opta": sp, "movers": n, "medido": None if th is None else round(math.exp(th), 3),
-                       "usado": round(blended, 3)}
+                       "producao": round(math.exp(th_full), 3), "usado": round(used, 3)}
     log.info("nível das ligas: %s", out)
-    return {"leagues": out, "changed": changed, "equations": len(eqs)}
+    return {"leagues": out, "changed": changed, "equations": len(eqs), "scale": lam}
