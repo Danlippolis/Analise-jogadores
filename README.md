@@ -39,7 +39,8 @@ Fotos: `python -m moneyball photos` baixa as que faltam para `site/ph/` (96 × 9
 
 A página mostra:
 
-- **Times** (`#times`): mesmos filtros do ranking mais o time da competição. Lista quem entrou em campo pelo time, por função, com jogos, minutos, gols e assistências por aquele time (da carreira), o score do jogador na competição (liga, país, mundo) e as skills na escala do mundo. No topo, o score médio do elenco ponderado pelos minutos e a posição entre os elencos da competição.
+- **Times** (`#times`): mesmos filtros do ranking mais o time da competição. Lista quem entrou em campo pelo time, por função, com jogos, minutos, gols e assistências por aquele time (da carreira), o score do jogador na competição (liga, país, mundo) e as skills na escala do mundo. No topo, o score médio do elenco ponderado pelos minutos e a posição entre os elencos da competição. Um botão troca as skills pelas estatísticas por 90 minutos (gols, assistências, finalizações, passes decisivos, passes, dribles, desarmes, interceptações, duelos, faltas; no goleiro, defesas, gols sofridos e % de defesas), coloridas pelo percentil na liga.
+- **Perfil · Comparar estatísticas**: as temporadas do jogador lado a lado, ou o jogador contra até 3 outros (busca por nome, temporada escolhida em cada coluna). Valor por 90 e percentil no mundo, a escala comparável entre ligas e anos.
 
 - KPIs da competição e do grupo;
 - dispersão com eixos escolhidos. Com salário carregado, o eixo de custo ganha a linha do esperado e marca barganhas;

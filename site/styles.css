@@ -220,3 +220,17 @@ i.sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margi
 .t-group small { font-weight: 500; letter-spacing: 0; margin-left: 4px; }
 table.team th.sk, table.team td:nth-child(n+10) { min-width: 64px; }
 table.team td.sc.thin { color: var(--muted); }
+
+/* perfil: comparar estatísticas */
+.cmp-search { position: relative; margin: 8px 0 10px; max-width: 520px; }
+.cmp-search input { width: 100%; }
+.cmp-search .results { left: 0; right: 0; top: calc(100% + 4px); }
+table.pcmp th { vertical-align: bottom; min-width: 128px; text-align: right; }
+table.pcmp th.l { min-width: 170px; text-align: left; }
+table.pcmp th .ch { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+table.pcmp th small { display: block; font-weight: 400; color: var(--muted); white-space: normal; }
+table.pcmp th select { margin-top: 4px; max-width: 150px; font-size: 11px; }
+table.pcmp th .x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 0 0 4px; }
+table.pcmp th.me b { color: var(--s1); }
+table.pcmp td small { color: var(--muted); }
+table.pcmp tr.sc-row td { background: var(--panel-2); }

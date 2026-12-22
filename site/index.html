@@ -96,6 +96,21 @@
             <p class="hint">Valor = número real da temporada. Os percentis usam o número tratado: desarmes, interceptações e bloqueios ajustados pela posse de bola do time (quem tem menos a bola defende mais) e puxado para a média da função antes de comparar, com peso medido métrica a métrica: as por 90 pelos minutos, as taxas (%) pelas tentativas. Quem tem entre <span class="js-smin"></span> e o mínimo de minutos é comparado com a régua dos regulares sem entrar nela.</p>
           </section>
           <section class="card wide">
+            <div class="card-head">
+              <h2>Comparar estatísticas</h2>
+              <div class="seg" role="group" aria-label="Comparar com" id="pCmpMode">
+                <button type="button" data-mode="seasons" aria-pressed="true">Temporadas do jogador</button>
+                <button type="button" data-mode="players" aria-pressed="false">Outros jogadores</button>
+              </div>
+            </div>
+            <div class="search cmp-search" id="pCmpPick" hidden>
+              <input type="search" id="pCmpSearch" placeholder="Buscar jogador para comparar (até 3)" autocomplete="off" aria-label="Buscar jogador para comparar">
+              <div class="results" id="pCmpResults" role="listbox" hidden></div>
+            </div>
+            <div class="table-wrap"><table class="rank pcmp" id="pCmp"></table></div>
+            <p class="hint" id="pCmpNote"></p>
+          </section>
+          <section class="card wide">
             <h2>Parecidos em todas as ligas</h2>
             <p class="hint">Distância entre os percentis ajustados à liga, dentro do mesmo grupo de posição. 100 = idêntico.</p>
             <div id="pSimilar"></div>
@@ -107,9 +122,15 @@
     <div id="viewTeam" hidden>
       <section class="kpis" id="tKpis"></section>
       <section class="card wide">
-        <h2 id="tTitle">Time</h2>
+        <div class="card-head">
+          <h2 id="tTitle">Time</h2>
+          <div class="seg" role="group" aria-label="O que mostrar" id="tMode">
+            <button type="button" data-mode="skills" aria-pressed="true">Skills</button>
+            <button type="button" data-mode="p90" aria-pressed="false">Por 90 min</button>
+          </div>
+        </div>
         <div id="tBody"></div>
-        <p class="hint">Quem entrou em campo pelo time nesta competição, por função. Jogos, minutos, gols e assistências são só por este time; o score e as skills são do jogador na competição inteira (quem trocou de time no ano tem um só). Score do elenco: média ponderada pelos minutos de quem tem <span class="js-min"></span>+ min, e a posição entre os elencos da competição. Skills: percentil no mundo, com o nível de cada liga (o mesmo do perfil); passe o mouse para ver o percentil na liga. * = amostra pequena.</p>
+        <p class="hint">Quem entrou em campo pelo time nesta competição, por função. Jogos, minutos, gols e assistências são só por este time; o score e as skills são do jogador na competição inteira (quem trocou de time no ano tem um só). Score do elenco: média ponderada pelos minutos de quem tem <span class="js-min"></span>+ min, e a posição entre os elencos da competição. Skills: percentil no mundo, com o nível de cada liga (o mesmo do perfil); passe o mouse para ver o percentil na liga. Por 90 min: os números da competição inteira divididos pelos minutos (taxas em %), com a cor do percentil na liga dentro da função. * = amostra pequena.</p>
       </section>
     </div>
 
