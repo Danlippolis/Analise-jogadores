@@ -234,3 +234,28 @@ table.pcmp th .x { border: 0; background: none; color: var(--muted); cursor: poi
 table.pcmp th.me b { color: var(--s1); }
 table.pcmp td small { color: var(--muted); }
 table.pcmp tr.sc-row td { background: var(--panel-2); }
+
+/* comparar: títulos das colunas e nomes das métricas "congelados" ao rolar */
+.chips { margin: 6px 0 10px; }
+.chips .chip small { color: var(--muted); font-weight: 400; }
+.pcmp-wrap { overflow: auto; max-height: 72vh; border: 1px solid var(--border); border-radius: 10px; -webkit-overflow-scrolling: touch; }
+table.pcmp { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12.5px; }
+table.pcmp th, table.pcmp td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+table.pcmp thead th { position: sticky; top: 0; z-index: 2; background: var(--panel-2); color: var(--text); font-weight: 600; font-size: 11.5px;
+  vertical-align: top; min-width: 120px; max-width: 170px; white-space: normal; box-shadow: 0 1px 0 var(--border); }
+table.pcmp thead th small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; line-height: 1.3; }
+table.pcmp th.l, table.pcmp td.l { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--panel); white-space: normal;
+  min-width: 170px; max-width: 220px; box-shadow: 1px 0 0 var(--border); }
+table.pcmp thead th.l { z-index: 3; background: var(--panel-2); }
+table.pcmp tr.sc-row td { background: var(--panel-2); }
+table.pcmp tr.sc-row td.l { background: var(--panel-2); }
+table.pcmp td small { color: var(--muted); }
+table.pcmp i.pf { font-style: normal; color: var(--accent); font-size: 9px; vertical-align: 1px; }
+@media (max-width: 640px) {
+  .pcmp-wrap { max-height: 70vh; }
+  table.pcmp { font-size: 12px; }
+  table.pcmp th.l, table.pcmp td.l { min-width: 92px; max-width: 104px; padding: 6px; }
+  table.pcmp thead th { min-width: 104px; max-width: 128px; padding: 6px; }
+  table.pcmp th select { max-width: 100%; }
+}
+table.pcmp td.hint { text-align: left; white-space: normal; }

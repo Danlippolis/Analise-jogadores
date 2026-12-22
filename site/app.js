@@ -750,11 +750,17 @@
   // liga), que é a escala comparável entre ligas e temporadas diferentes.
   function pcmpColumns(p) {
     if ((ui.pcmp || 'seasons') === 'seasons') {
-      return profileRows(p.id).filter(function (r) { return r.mins > 0; }).sort(function (a, b) { return a.season - b.season || b.mins - a.mins; });
+      var all = pcmpSeasons(p), hide = ui.pcmpHide || [];
+      var on = all.filter(function (r) { return hide.indexOf(key(r)) < 0; });
+      return on.length ? on : all;
     }
     var others = (ui.pcmpOthers || []).map(function (k) { return D.players.filter(function (r) { return key(r) === k; })[0]; }).filter(Boolean);
     return [p].concat(others.filter(function (q) { return q.id !== p.id; }));
   }
+  function pcmpSeasons(p) {
+    return profileRows(p.id).filter(function (r) { return r.mins > 0; }).sort(function (a, b) { return a.season - b.season || b.mins - a.mins; });
+  }
+  function narrow() { return window.matchMedia && window.matchMedia('(max-width: 640px)').matches; }
   function bestRow(p, id) {   // a temporada do outro jogador: a mesma do perfil, senão a com mais minutos da mais recente
     var rows = D.players.filter(function (r) { return r.id === id && r.mins > 0; });
     var same = rows.filter(function (r) { return r.season === p.season; }).sort(function (a, b) { return b.mins - a.mins; })[0];
@@ -765,6 +771,15 @@
     Array.prototype.forEach.call(document.querySelectorAll('#pCmpMode button'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') === mode)); });
     $('pCmpPick').hidden = mode !== 'players';
     var cols = pcmpColumns(p);
+    // temporadas: cada uma entra ou sai com um toque
+    var seasons = pcmpSeasons(p);
+    $('pCmpChips').hidden = mode !== 'seasons' || seasons.length < 2;
+    $('pCmpChips').innerHTML = seasons.map(function (r) {
+      var rc = compOf(r), on = cols.indexOf(r) >= 0;
+      return '<button type="button" class="toggle chip" data-season="' + esc(key(r)) + '" aria-pressed="' + on + '">' + esc(seasonLabel(rc, r.season)) +
+        ' <small>' + esc(rc.name.replace('Brasileirão ', '')) + (seasons.filter(function (o) { return o.season === r.season; }).length > 1 ? ' · ' + esc(r.team) : '') + '</small></button>';
+    }).join('');
+    var sm = narrow();
     var gkeys = (D.weights[p.group] || []).map(function (w) { return w[0]; });
     var keys = gkeys.concat(D.metrics.map(function (m) { return m.key; }).filter(function (k) { return gkeys.indexOf(k) < 0; }))
       .filter(function (k) { return cols.some(function (c) { return fin(val(c, k)); }); });
@@ -773,13 +788,20 @@
       var title = mode === 'seasons' ? seasonLabel(cc, c.season) : c.name;
       var sub = mode === 'seasons' ? cc.name + ' · ' + c.team : c.team + ' · ' + cc.name + ' ' + seasonLabel(cc, c.season);
       var ctrl = '';
+      if (mode === 'players' && me) {   // a temporada do próprio jogador também pode ser trocada aqui
+        var mine = pcmpSeasons(p).slice().reverse();
+        if (mine.length > 1) ctrl = '<select data-base="1" aria-label="Temporada de ' + esc(c.name) + '">' + mine.map(function (r) {
+          var rc = compOf(r); return '<option value="' + esc(key(r)) + '"' + (r === c ? ' selected' : '') + '>' + esc(seasonLabel(rc, r.season) + ' · ' + rc.name) + '</option>';
+        }).join('') + '</select>';
+      }
       if (mode === 'players' && !me) {
         var rows = D.players.filter(function (r) { return r.id === c.id && r.mins > 0; }).sort(function (a, b) { return b.season - a.season || b.mins - a.mins; });
         ctrl = '<select data-swap="' + i + '" aria-label="Temporada de ' + esc(c.name) + '">' + rows.map(function (r) {
           var rc = compOf(r); return '<option value="' + esc(key(r)) + '"' + (r === c ? ' selected' : '') + '>' + esc(seasonLabel(rc, r.season) + ' · ' + rc.name) + '</option>';
         }).join('') + '</select><button type="button" class="x" data-drop="' + i + '" aria-label="Tirar ' + esc(c.name) + '">✕</button>';
       }
-      return '<th class="' + (me ? 'me' : '') + '"><div class="ch">' + (mode === 'players' ? avatar(c, 'xs') : '') + '<b>' + esc(title) + '</b></div><small>' + esc(sub) + ' · ' + fmt('mins', c.mins) + ' min · ' + esc(ROLE[c.group] || c.group) + '</small>' + ctrl + '</th>';
+      if (sm) sub = mode === 'seasons' ? cc.name.replace('Brasileirão ', '') : c.team;   // no celular, o cabeçalho fica curto
+      return '<th class="' + (me ? 'me' : '') + '" title="' + esc(c.name + ' · ' + c.team + ' · ' + cc.name + ' ' + seasonLabel(cc, c.season)) + '"><div class="ch">' + (mode === 'players' && !sm ? avatar(c, 'xs') : '') + '<b>' + esc(title) + '</b></div><small>' + esc(sub) + '</small><small>' + fmt('mins', c.mins) + ' min' + (sm ? '' : ' · ' + esc(ROLE[c.group] || c.group)) + '</small>' + ctrl + '</th>';
     };
     var best = function (k) {
       var vs = cols.map(function (c) { return val(c, k); }).filter(fin); if (vs.length < 2) return null;
@@ -788,11 +810,14 @@
     var scoreRow = function (k, l) {
       return '<tr class="sc-row"><td class="l"><b>' + l + '</b></td>' + cols.map(function (c) { return '<td><b>' + (fin(c[k]) ? NF[0].format(c[k]) + (small(c) ? '*' : '') : '—') + '</b></td>'; }).join('') + '</tr>';
     };
-    var h = '<thead><tr><th class="l">Métrica</th>' + cols.map(head).join('') + '</tr></thead><tbody>' +
+    var h = '<thead><tr><th class="l">' + (sm ? '' : 'Métrica') + '</th>' + cols.map(head).join('') + '</tr></thead><tbody>' +
       scoreRow('scoreAdj', 'Score mundo') + scoreRow('scoreCountry', 'Score país') + scoreRow('score', 'Score liga') +
       keys.map(function (k) {
         var b = best(k);
-        return '<tr><td class="l">' + esc(label(k)) + (gkeys.indexOf(k) >= 0 ? ' <span class="tag">perfil</span>' : '') + (MET[k] && MET[k].dir < 0 ? ' <small>(menos é melhor)</small>' : '') + '</td>' +
+        var down = MET[k] && MET[k].dir < 0, prof = gkeys.indexOf(k) >= 0;
+        return '<tr><td class="l" title="' + esc(label(k) + (down ? ' (menos é melhor)' : '') + (prof ? ' · métrica do perfil' : '')) + '">' +
+          (sm ? esc(short(k)) + (prof ? ' <i class="pf" aria-label="perfil">●</i>' : '') + (down ? ' <small>↓</small>' : '')
+              : esc(label(k)) + (prof ? ' <span class="tag">perfil</span>' : '') + (down ? ' <small>(menos é melhor)</small>' : '')) + '</td>' +
           cols.map(function (c) {
             var v = val(c, k), pa = pctAdj(c, k);
             return '<td style="' + pctBg(pa) + '" title="' + esc(c.name + ' · ' + label(k)) + (fin(pa) ? ': percentil ' + NF[0].format(pa) + ' no mundo' : '') + '">' +
@@ -986,6 +1011,13 @@
       var b = e.target.closest('[data-mode]'); if (!b) return;
       ui.pcmp = b.getAttribute('data-mode'); save(); var p = curP(); if (p) renderPcmp(p);
     });
+    $('pCmpChips').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-season]'), p = curP(); if (!b || !p) return;
+      var k = b.getAttribute('data-season'), hide = (ui.pcmpHide || []).slice(), i = hide.indexOf(k);
+      if (i >= 0) hide.splice(i, 1);
+      else if (pcmpColumns(p).length > 1) hide.push(k);   // sempre fica pelo menos uma
+      ui.pcmpHide = hide; save(); renderPcmp(p);
+    });
     var cs = $('pCmpSearch'), cr = $('pCmpResults');
     var cmpList = function (list) {
       cr.hidden = !list.length;
@@ -1005,6 +1037,8 @@
       cs.value = ''; cmpList([]); save(); renderPcmp(p);
     });
     $('pCmp').addEventListener('change', function (e) {
+      var bs = e.target.closest('select[data-base]');
+      if (bs) { P.key = bs.value; renderProfile(); return; }
       var s = e.target.closest('select[data-swap]'), p = curP(); if (!s || !p) return;
       var id = s.value.split('|')[2];
       ui.pcmpOthers = (ui.pcmpOthers || []).map(function (k) { return k.split('|')[2] === id ? s.value : k; });
