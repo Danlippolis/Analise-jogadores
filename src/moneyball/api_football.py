@@ -51,7 +51,7 @@ class ApiFootball:
         self.close()
 
     def get(self, endpoint: str, **params: Any) -> dict:
-        """GET com espera entre chamadas e até 3 tentativas em 429/5xx."""
+        """GET com espera entre chamadas e até 3 tentativas em 429/5xx e em falha de rede (tempo esgotado etc.)."""
         if self.requests_used >= self.max_requests:
             raise QuotaExhausted(f"teto de {self.max_requests} requisições desta execução atingido")
         for attempt in range(3):
@@ -60,7 +60,12 @@ class ApiFootball:
                 time.sleep(wait)
             self._last = time.monotonic()
             self.requests_used += 1
-            r = self._client.get(f"/{endpoint}", params=params)
+            try:
+                r = self._client.get(f"/{endpoint}", params=params)
+            except httpx.TransportError as e:   # tempo esgotado, conexão caída: tenta de novo, com espera maior
+                log.warning("%s %s: %s, tentativa %s", endpoint, params, type(e).__name__, attempt + 1)
+                time.sleep(max(self.min_interval, 1) * 5 * (attempt + 1))
+                continue
             if r.status_code == 429 or r.status_code >= 500:
                 log.warning("%s %s: HTTP %s, tentativa %s", endpoint, params, r.status_code, attempt + 1)
                 time.sleep(self.min_interval * (attempt + 2))

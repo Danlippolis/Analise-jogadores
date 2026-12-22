@@ -1028,3 +1028,19 @@ def test_pending_seasons(conn):
         db.finish_run(conn, rid, "ok", 1, 1)
     assert pending_seasons(conn, "71", 2022, 2024) == [2023, 2024]
     assert pending_seasons(conn, "71,72", 2022, 2022) == [2022]
+
+
+def test_api_retries_on_timeout(monkeypatch):
+    import httpx
+    from moneyball import api_football
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ReadTimeout("lento", request=request)
+        return httpx.Response(200, json={"response": [1], "errors": []})
+    monkeypatch.setattr(api_football.time, "sleep", lambda s: None)
+    with api_football.ApiFootball("k", min_interval=0, transport=httpx.MockTransport(handler)) as api:
+        assert api.get("status")["response"] == [1]
+    assert calls["n"] == 2
