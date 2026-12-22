@@ -875,3 +875,43 @@ def test_value_regression_recovers_slope():
     assert abs(liga["beta"][1] / 10 - 0.04) < 0.005 and liga["r2"] > mundo["r2"]
     r = {"comp": 2, "score": 50, "age": 25}
     assert abs(math.log(predict(liga, r)) - (13 + 0.04 * 50)) < 0.1
+
+
+def test_nowcast_learns_convergence_and_beats_repeating():
+    """Histórico sintético: a cada temporada o valor anda metade do caminho até o valor pela produção. O teste
+    fora do tempo tem de achar isso e errar menos que repetir o valor antigo; a estimativa de hoje vai na
+    direção do valor pela produção."""
+    import math
+    import random
+    from datetime import date, timedelta
+    from moneyball.value import nowcast, nowcast_backtest
+    rnd = random.Random(5)
+    rows = []
+    for pid in range(300):
+        score, age0 = rnd.uniform(20, 80), rnd.uniform(19, 30)
+        v = math.exp(rnd.gauss(14, 1))
+        hist = []
+        for season in range(2020, 2027):
+            age = age0 + season - 2020
+            score = min(95, max(5, score + rnd.gauss(0, 6)))
+            fair = math.exp(13 + 0.04 * score - 0.01 * (age - 25) ** 2)
+            mid, end = date(season, 6, 15), date(season, 12, 10)
+            hist.append((mid, v))
+            v = v * math.exp(0.5 * (math.log(fair) - math.log(v)) + rnd.gauss(0, 0.15))
+            if season < 2026:
+                hist.append((end, v))
+            rows.append({"player_id": pid, "comp": 1 + pid % 2, "season": season, "group": "st", "score": score,
+                         "minutes": 2500, "value": hist[-1][1], "value_date": hist[-1][0], "age": age,
+                         "end": end, "current": season == 2026, "history": list(hist), "_fair": fair})
+    bt = nowcast_backtest(rows, 900)
+    assert bt and bt["rmse_modelo"] < bt["rmse_repetir"]
+    fair = {(r["player_id"], r["comp"], r["season"]): r["_fair"] for r in rows}
+    est, beta = nowcast(rows, fair, date(2026, 12, 20))
+    assert est and 0.2 < beta[2] < 1.2
+    moved = 0
+    for r in rows:
+        k = (r["player_id"], r["comp"], r["season"])
+        if k in est:
+            last = r["history"][-1][1]
+            moved += (est[k] - last) * (r["_fair"] - last) > 0
+    assert moved > 0.8 * len(est)

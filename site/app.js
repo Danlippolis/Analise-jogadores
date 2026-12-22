@@ -26,6 +26,7 @@
     var s = v >= 1e6 ? NF[v >= 1e8 ? 0 : 1].format(v / 1e6) + ' mi' : v >= 1e3 ? NF[0].format(v / 1e3) + ' mil' : NF[0].format(v);
     return ({ EUR: '€', BRL: 'R$', USD: 'US$', GBP: '£' }[cur] || cur || '') + ' ' + s;
   }
+  function fdate(d) { return d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : ''; }
   function eur2(v) { var fx = D.market && D.market.eurBrl; return fin(v) ? (fx ? money(v * fx, 'BRL') : money(v, 'EUR')) : '—'; }
   function vfmCell(r) {
     if (!fin(r)) return '<span class="dim">—</span>';
@@ -309,7 +310,7 @@
         '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreCountry) ? '<b>' + fmt('scoreCountry', p.scoreCountry) + '</b>' : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreAdj) ? '<b>' + fmt('scoreAdj', p.scoreAdj) + '</b>' : '<span class="dim">—</span>') + '</td>' +
-        (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + '</td><td>' + vfmCell(p.vfm) + '</td>' : '') +
+        (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + (p.valEst ? ' <span class="tag" title="Estimado: o último valor oficial da Transfermarkt é de ' + esc(fdate(p.val[8])) + '">est.</span>' : '') + '</td><td>' + vfmCell(p.vfm) + '</td>' : '') +
         C.keys.map(function (k) { return '<td style="' + pctBg(pct(p, k)) + '" title="' + (fin(pct(p, k)) ? 'Percentil ' + NF[0].format(pct(p, k)) : 'Fora do percentil') + '">' + fmt(k, val(p, k)) + '</td>'; }).join('') + '</tr>';
     });
     $('table').innerHTML = h + '</tbody>';
@@ -1134,7 +1135,10 @@
     var fx = data.market && data.market.eurBrl;
     data.players.forEach(function (p) {
       if (!p.val) return;
-      p.value = fin(p.val[0]) ? (fx ? p.val[0] * fx : p.val[0]) : null;
+      // temporada em andamento com valor oficial antigo: usa a estimativa de hoje (val[5])
+      var cur = fin(p.val[5]) ? p.val[5] : p.val[0];
+      p.valEst = fin(p.val[5]);
+      p.value = fin(cur) ? (fx ? cur * fx : cur) : null;
       p.valueCur = fx ? 'BRL' : 'EUR';
       p.vfm = p.val[4];
     });
@@ -1222,19 +1226,22 @@
     var role = (GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
     var d = v[1] ? v[1].slice(8, 10) + '/' + v[1].slice(5, 7) + '/' + v[1].slice(0, 4) : '';
     function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
+    var est = fin(v[5]), cur = est ? v[5] : v[0];
     var h = '<div class="kpis games-kpis">' +
-      kpi('Valor de mercado', eur2(v[0]), money(v[0], 'EUR') + (d ? ' · ' + d : ''), 'Último valor da Transfermarkt até 30 dias depois do fim da temporada') +
+      (est ? kpi('Valor estimado hoje', eur2(v[5]), money(v[5], 'EUR') + ' · oficial ' + eur2(v[7]) + ' em ' + fdate(v[8]),
+                 'O último valor oficial da Transfermarkt é de ' + fdate(v[8]) + ' (a base aberta parou de atualizar). A estimativa parte dele e soma o que o mercado costuma fazer depois: chegar mais perto do valor pela produção e a deriva com o tempo e a idade') :
+       kpi('Valor de mercado', eur2(v[0]), money(v[0], 'EUR') + (d ? ' · ' + d : ''), 'Último valor da Transfermarkt até 30 dias depois do fim da temporada')) +
       kpi('Valor pela produção', fin(v[2]) ? eur2(v[2]) : '—', (c ? esc(c.name) : 'mercado da liga'),
           'Quanto o mercado desta liga paga, em média, por um jogador da mesma função, com a mesma idade e o mesmo score mundo') +
       kpi('No mercado de todas as ligas', fin(v[3]) ? eur2(v[3]) : '—', 'mesma produção e idade',
           'Quanto valeria a mesma produção no mercado de todas as ligas carregadas; a diferença para o anterior é o desconto ou prêmio da liga') +
       kpi('Custo-benefício', fin(v[4]) ? vfmCell(v[4]) : '—', fin(v[4]) ? (v[4] >= 1 ? 'custa ' + NF[1].format(v[4]) + '× menos do que produz' : 'custa ' + NF[1].format(1 / v[4]) + '× mais do que produz') : 'sem score nesta temporada',
-          'Valor pela produção (mercado da liga) ÷ valor de mercado') +
+          'Valor pela produção (mercado da liga) ÷ valor de mercado' + (est ? ' (estimado)' : '')) +
       '</div>';
     var lead = '';
     if (fin(v[4])) {
       lead = 'No mercado desta liga' + (c ? ' (' + esc(c.name) + ')' : '') + ', ' + esc(role) + ' com ' + (fin(p.age) ? p.age + ' anos e ' : '') + 'score mundo ' + NF[0].format(p.scoreAdj) +
-        ' valem em média <b>' + eur2(v[2]) + '</b>; ele está avaliado em <b>' + eur2(v[0]) + '</b>. ' +
+        ' valem em média <b>' + eur2(v[2]) + '</b>; ele está avaliado em <b>' + eur2(cur) + '</b>' + (est ? ' (estimado; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) + ')' : '') + '. ' +
         (v[4] >= 1.5 ? 'Produz bem mais do que custa.' : v[4] >= 1 ? 'Custa um pouco menos do que produz.' : v[4] > 0.67 ? 'Custa um pouco mais do que produz.' : 'Custa bem mais do que produz hoje: o mercado está pagando outra coisa (potencial, histórico, nome) além da produção da temporada.');
       if (fin(v[3]) && fin(v[2]) && v[3] / v[2] >= 1.3) lead += ' No mercado de todas as ligas a mesma produção valeria ' + eur2(v[3]) + ': a liga dele paga menos pelo mesmo rendimento.';
     }
@@ -1245,11 +1252,12 @@
   }
   function valueChart(p) {
     var el = $('pValueChart'); if (!el) return;
-    var peers = D.players.filter(function (q) { return q.comp === p.comp && q.season === p.season && q.group === p.group && q.val && fin(q.val[0]) && q.val[0] > 0 && fin(q.scoreAdj); });
+    function cv(q) { return fin(q.val[5]) ? q.val[5] : q.val[0]; }
+    var peers = D.players.filter(function (q) { return q.comp === p.comp && q.season === p.season && q.group === p.group && q.val && fin(cv(q)) && cv(q) > 0 && fin(q.scoreAdj); });
     if (peers.length < 3) { el.innerHTML = '<p class="hint">Poucos ' + esc((GROUPS[p.group] || '').toLowerCase()) + ' com valor de mercado nesta competição para comparar.</p>'; return; }
     var W = Math.max(320, el.clientWidth || 700), H = 300, m = { l: 40, r: 14, t: 12, b: 34 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
     var fx = (D.market && D.market.eurBrl) || 1;
-    var vs = peers.map(function (q) { return q.val[0]; }), lo = Math.log10(Math.min.apply(null, vs)), hi = Math.log10(Math.max.apply(null, vs));
+    var vs = peers.map(cv), lo = Math.log10(Math.min.apply(null, vs)), hi = Math.log10(Math.max.apply(null, vs));
     if (hi - lo < 0.5) { lo -= 0.25; hi += 0.25; }
     var pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
     var sx = function (v) { return m.l + (Math.log10(v) - lo) / (hi - lo) * iw; }, sy = function (s) { return m.t + (1 - s / 100) * ih; };
@@ -1274,11 +1282,11 @@
     peers.forEach(function (q) {
       if (q === p) return;
       el._pts.push(q);
-      s += '<circle class="vpt" cx="' + sx(q.val[0]).toFixed(1) + '" cy="' + sy(q.scoreAdj).toFixed(1) + '" r="4"/><circle class="hit" data-v="' + (el._pts.length - 1) + '" cx="' + sx(q.val[0]).toFixed(1) + '" cy="' + sy(q.scoreAdj).toFixed(1) + '" r="9"/>';
+      s += '<circle class="vpt" cx="' + sx(cv(q)).toFixed(1) + '" cy="' + sy(q.scoreAdj).toFixed(1) + '" r="4"/><circle class="hit" data-v="' + (el._pts.length - 1) + '" cx="' + sx(cv(q)).toFixed(1) + '" cy="' + sy(q.scoreAdj).toFixed(1) + '" r="9"/>';
     });
     if (fin(p.scoreAdj)) {
       el._pts.push(p);
-      s += '<circle class="vme" cx="' + sx(p.val[0]).toFixed(1) + '" cy="' + sy(p.scoreAdj).toFixed(1) + '" r="7"/><circle class="hit" data-v="' + (el._pts.length - 1) + '" cx="' + sx(p.val[0]).toFixed(1) + '" cy="' + sy(p.scoreAdj).toFixed(1) + '" r="11"/>';
+      s += '<circle class="vme" cx="' + sx(cv(p)).toFixed(1) + '" cy="' + sy(p.scoreAdj).toFixed(1) + '" r="7"/><circle class="hit" data-v="' + (el._pts.length - 1) + '" cx="' + sx(cv(p)).toFixed(1) + '" cy="' + sy(p.scoreAdj).toFixed(1) + '" r="11"/>';
     }
     el.innerHTML = s + '</svg>';
     $('pValueLegend').innerHTML = '<span><i style="background:var(--s1)"></i>' + esc(p.name) + '</span><span><i style="background:var(--muted)"></i>' + esc((GROUPS[p.group] || '').toLowerCase()) + ' da competição</span>' +
@@ -1287,11 +1295,12 @@
       'Valor pela produção: regressão por função, com todos os jogadores com valor de mercado e ' + 900 + '+ min, de ln(valor) contra score mundo, idade e liga' +
       (model ? ' (explica ' + NF[0].format(100 * model.r2) + '% da variação do valor entre ' + model.n + ' temporadas de ' + esc((GROUPS[p.group] || '').toLowerCase()) + ')' : '') +
       '. Valor de mercado: Transfermarkt, pela base aberta dcaribou/transfermarkt-datasets (CC0), com valores até ' + (D.market.lastValue ? D.market.lastValue.slice(8, 10) + '/' + D.market.lastValue.slice(5, 7) + '/' + D.market.lastValue.slice(0, 4) : '—') +
+      (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (teste nas temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ': erro mediano de ' + NF[0].format(100 * D.market.estimate.err) + '%, contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '% repetindo o valor antigo)' : '') +
       (D.market.eurBrl ? '; em reais pelo PTAX do euro de ' + D.market.fxDate.slice(8, 10) + '/' + D.market.fxDate.slice(5, 7) + '/' + D.market.fxDate.slice(0, 4) + ' (R$ ' + NF[2].format(D.market.eurBrl) + ')' : '') + '.';
   }
   function valueTip(q) {
     return '<b>' + esc(q.name) + '</b> · ' + esc(q.team) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') +
-      '<br>Valor ' + eur2(q.val[0]) + ' · score mundo ' + NF[0].format(q.scoreAdj) +
+      '<br>Valor ' + eur2(fin(q.val[5]) ? q.val[5] : q.val[0]) + (fin(q.val[5]) ? ' (estimado)' : '') + ' · score mundo ' + NF[0].format(q.scoreAdj) +
       (fin(q.val[2]) ? '<br>Valor pela produção ' + eur2(q.val[2]) + ' · ' + vfmCell(q.val[4]) : '');
   }
 

@@ -77,14 +77,17 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
-    for pid, comp, season, v, vd, fair, world, ratio in conn.execute(
-            """SELECT player_id, competition_id, season, value_eur, value_date, fair_eur, fair_world_eur, ratio
+    for pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od in conn.execute(
+            """SELECT player_id, competition_id, season, value_eur, value_date, fair_eur, fair_world_eur, ratio,
+                      est_eur, est_date, official_eur, official_date
                FROM mart.player_value"""):
         p = players.get((pid, comp, season))
         if p is not None:
             shown = p["mins"] >= show_min and p.get("scoreAdj") is not None
             p["val"] = [v, _plain(vd), fair if shown else None, world if shown else None,
                         round(float(ratio), 2) if shown and ratio is not None else None]
+            if est:   # temporada em andamento com valor oficial antigo: estimativa de hoje (value.py)
+                p["val"] += [est, _plain(ed), off, _plain(od)]
     for pid, comp, season, gls, ast in conn.execute(
             "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
         p = players.get((pid, comp, season))
@@ -188,7 +191,10 @@ def _market_info(conn) -> dict:
     models = {}
     for g, kind, n, r2, coef in conn.execute("SELECT position_group, kind, n, r2, coef FROM mart.value_model"):
         models.setdefault(g, {})[kind] = {"n": n, "r2": float(r2), **coef}
+    bt = conn.execute("SELECT value, baseline, extra FROM mart.predictive_check WHERE check_key = 'valor_estimado'").fetchone()
     return {"eurBrl": float(fx[1]) if fx else None, "fxDate": _plain(fx[0]) if fx else None,
+            "estimate": {"err": float(bt[0]), "errRepeat": float(bt[1]), **{k: bt[2].get(k) for k in
+                         ("publicado", "temporadas_teste", "n_teste", "estimados")}} if bt else None,
             "lastValue": _plain(last), "linked": linked, "models": models,
             "source": "Transfermarkt (base aberta dcaribou/transfermarkt-datasets, CC0)"}
 
