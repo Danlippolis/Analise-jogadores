@@ -632,7 +632,7 @@
       var on = vis.indexOf(sr) >= 0;
       return '<button type="button" class="toggle" data-series="' + sr.k + '" aria-pressed="' + on + '" title="' + (on ? 'Esconder ' : 'Mostrar ') + sr.label + '">' +
         (sr.k === 'own' ? '<i class="line"></i>' : '<i style="background:' + sr.color + '"></i>') + sr.label + '</button>';
-    }).join('') + '<span><i style="background:var(--panel);border:1.5px solid var(--s1)"></i>Amostra pequena (' + D.settings.scoreMinMinutes + '–' + (D.settings.minMinutes - 1) + ' min)</span>' +
+    }).join('') + (D.settings.scoreMinMinutes < D.settings.minMinutes ? '<span><i style="background:var(--panel);border:1.5px solid var(--s1)"></i>Amostra pequena (' + D.settings.scoreMinMinutes + '–' + (D.settings.minMinutes - 1) + ' min)</span>' : '') +
       '<span><i style="background:var(--panel);border:1.5px dashed var(--neutral)"></i>Sem score (&lt; ' + D.settings.scoreMinMinutes + ' min)</span>';
   }
 
@@ -742,6 +742,7 @@
       return '<a class="simlink" href="#perfil-' + q.id + '"><span class="head">' + avatar(q, 'sm') + '<b>' + esc(q.name) + '</b></span><small>' + esc(q.team) + ' · ' + esc(qc.name) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') + ' · ' + fmt('mins', q.mins) + ' min</small>' +
         '<small>Semelhança <b style="color:var(--text)">' + NF[0].format(r.sim) + '</b> · score ' + fmt('score', q.score) + '</small><span class="bar"><i style="width:' + Math.max(0, r.sim).toFixed(0) + '%"></i></span></a>';
     }).join('') + '</div>';
+    renderRead(p);
     renderGames(p);
     renderPcmp(p);
     document.title = p.name + ' · Moneyball';
@@ -1115,6 +1116,65 @@
     return data;
   }
 
+
+
+  // ---------- perfil: leitura da temporada (o que formou o score, pontos fortes e fracos) ----------
+  // Tudo calculado aqui com os números da temporada: contribuição de cada métrica do perfil = peso da métrica ×
+  // (percentil no mundo − 50); a soma, mais 50, é o score mundo (salvo métricas sem dado).
+  function ordinal(n) { return n + 'º'; }
+  function renderRead(p) {
+    var el = $('pRead'), role = (GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
+    if (!fin(p.scoreAdj)) {
+      el.innerHTML = '<p class="read-lead">Sem score nesta temporada: com ' + fmt('mins', p.mins) + ' min a amostra é pequena demais para o score ser confiável. ' +
+        'O score só aparece a partir de <b>' + D.settings.scoreMinMinutes + ' min</b>, a minutagem em que ele se mostrou estável de um ano para o outro ' +
+        '(o card "O score prevê o ano seguinte?" no fim do ranking mostra o teste). Os números da temporada continuam na tabela de métricas.</p>';
+      return;
+    }
+    var ws = D.weights[p.group] || [], tot = ws.reduce(function (a, w) { return a + w[1]; }, 0);
+    var parts = ws.map(function (w) {
+      var v = pctAdj(p, w[0]);
+      return { k: w[0], w: w[1] / tot, pc: v, c: fin(v) ? w[1] / tot * (v - 50) : null };
+    }).filter(function (x) { return fin(x.c); }).sort(function (a, b) { return b.c - a.c; });
+    // posição entre os da mesma função na competição (quem tem o mínimo de minutos)
+    var peers = D.players.filter(function (q) { return q.comp === p.comp && q.season === p.season && q.group === p.group && q.mins >= D.settings.minMinutes && fin(q.score); })
+      .sort(function (a, b) { return b.score - a.score; });
+    var pos = peers.indexOf(p);
+    var lead = 'Score mundo <b>' + NF[0].format(p.scoreAdj) + '</b> (a média dos ' + esc(role) + ' de todas as ligas é 50)' +
+      (fin(p.score) ? ' e <b>' + NF[0].format(p.score) + '</b> na liga' : '') +
+      (pos >= 0 ? ', ' + ordinal(pos + 1) + ' de ' + peers.length + ' ' + esc(role) + ' com ' + D.settings.minMinutes + '+ min em ' + esc(c ? c.name : '') : '') + '. ';
+    var up = parts.filter(function (x) { return x.c > 0.5; }), down = parts.filter(function (x) { return x.c < -0.5; }).reverse();
+    if (up.length) lead += 'O que mais puxou para cima: ' + up.slice(0, 3).map(function (x) { return esc(label(x.k).toLowerCase()) + ' (' + sgn(x.c, 1) + ')'; }).join(', ') + '. ';
+    if (down.length) lead += 'O que mais puxou para baixo: ' + down.slice(0, 3).map(function (x) { return esc(label(x.k).toLowerCase()) + ' (' + sgn(x.c, 1) + ')'; }).join(', ') + '.';
+    var max = Math.max.apply(null, parts.map(function (x) { return Math.abs(x.c); }).concat([1]));
+    var h = '<p class="read-lead">' + lead + '</p>';
+    h += '<h3 class="sub">O que formou o score</h3><div class="contrib">' + parts.map(function (x) {
+      var w = 50 * Math.abs(x.c) / max;
+      return '<div class="crow" title="Percentil ' + NF[0].format(x.pc) + ' no mundo · peso ' + NF[0].format(100 * x.w) + '% do perfil · ' + sgn(x.c, 1) + ' ponto(s) no score">' +
+        '<span class="cl">' + esc(label(x.k)) + ' <small>p' + NF[0].format(x.pc) + ' · ' + NF[0].format(100 * x.w) + '%</small></span>' +
+        '<span class="ctrack"><i class="cmid"></i><i class="cbar ' + (x.c >= 0 ? 'pos' : 'neg') + '" style="' + (x.c >= 0 ? 'left:50%' : 'right:50%') + ';width:' + w.toFixed(1) + '%"></i></span>' +
+        '<span class="num">' + sgn(x.c, 1) + '</span></div>';
+    }).join('') + '</div>';
+    // pontos fortes e fracos: métricas (todas, percentil no mundo) e skills contra a média da função no mundo
+    var gk = ws.map(function (w) { return w[0]; });
+    var mets = Object.keys(p.m).filter(function (k) { return k !== 'rating' && fin(pctAdj(p, k)); }).map(function (k) { return { k: k, v: pctAdj(p, k), prof: gk.indexOf(k) >= 0 }; });
+    var strong = mets.filter(function (x) { return x.v >= 70; }).sort(function (a, b) { return (b.prof - a.prof) || (b.v - a.v); }).slice(0, 5);
+    var weak = mets.filter(function (x) { return x.v <= 30; }).sort(function (a, b) { return (b.prof - a.prof) || (a.v - b.v); }).slice(0, 5);
+    var refs = skillRefs(p), sks = skillList(p).map(function (sk) { return { s: sk, v: playerSk(p, sk), r: refVal(refs.w, sk) }; })
+      .filter(function (x) { return fin(x.v); });
+    var skUp = sks.filter(function (x) { return x.v >= 65; }).sort(function (a, b) { return b.v - a.v; });
+    var skDn = sks.filter(function (x) { return x.v <= 35; }).sort(function (a, b) { return a.v - b.v; });
+    function item(x) { return '<li><b>' + esc(label(x.k)) + '</b> <span class="m">' + fmt(x.k, val(p, x.k)) + ' · percentil ' + NF[0].format(x.v) + ' no mundo' + (x.prof ? ' · métrica do perfil' : '') + '</span></li>'; }
+    function skItem(x) { return '<li><b>' + esc(x.s.label) + '</b> <span class="m">' + NF[0].format(x.v) + (fin(x.r) ? ' (média dos ' + esc(role) + ': ' + NF[0].format(x.r) + ')' : '') + '</span></li>'; }
+    h += '<div class="sw-grid"><div><h3 class="sub">Pontos fortes</h3>' +
+      (skUp.length || strong.length ? '<ul class="swl">' + skUp.map(skItem).join('') + strong.map(item).join('') + '</ul>' : '<p class="hint">Nenhuma skill ou métrica entre os 30% melhores da função.</p>') +
+      '</div><div><h3 class="sub">Pontos fracos</h3>' +
+      (skDn.length || weak.length ? '<ul class="swl">' + skDn.map(skItem).join('') + weak.map(item).join('') + '</ul>' : '<p class="hint">Nenhuma skill ou métrica entre os 30% piores da função.</p>') +
+      '</div></div>';
+    if (small(p)) h += '<p class="hint"><b>Amostra pequena:</b> ' + esc(relText(p.rel)) + '. Leia os percentis com cautela.</p>';
+    h += '<p class="hint">Contribuição = peso da métrica no perfil da função × (percentil no mundo − 50). Somadas, mais 50, dão o score mundo (métricas sem dado ficam de fora). ' +
+      'Pontos fortes: skills a partir de 65 e métricas a partir do percentil 70 no mundo; fracos: skills até 35 e métricas até o percentil 30. As métricas do perfil vêm primeiro.</p>';
+    el.innerHTML = h;
+  }
 
   // ---------- perfil: jogo a jogo (arquivo m/<id>.json, baixado só quando o perfil abre) ----------
   // linha: [data, adversário, mandante, terço do adversário, min, titular, nota, gols, assist., gols do time em campo,

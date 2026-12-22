@@ -270,3 +270,19 @@ table.splits td, table.splits th { white-space: nowrap; }
 h3.sub { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 h3.sub:first-child { margin-top: 2px; }
 .legend span > .ln { margin-right: 6px; vertical-align: 3px; }
+
+/* leitura da temporada */
+.read-lead { margin: 2px 0 6px; line-height: 1.55; }
+.contrib { display: grid; gap: 4px; }
+.crow { display: grid; grid-template-columns: minmax(150px, 30%) 1fr 56px; align-items: center; gap: 10px; font-size: 13px; }
+.crow .cl small { color: var(--muted); }
+.ctrack { position: relative; height: 12px; }
+.ctrack .cmid { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--border); }
+.ctrack .cbar { position: absolute; top: 1px; bottom: 1px; border-radius: 4px; }
+.ctrack .cbar.pos { background: rgb(var(--pos)); }
+.ctrack .cbar.neg { background: rgb(var(--neg)); }
+.crow .num { text-align: right; font-variant-numeric: tabular-nums; }
+.sw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.swl { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.swl .m { color: var(--muted); }
+@media (max-width: 640px) { .sw-grid { grid-template-columns: 1fr; } .crow { grid-template-columns: 42% 1fr 44px; gap: 6px; font-size: 12px; } }

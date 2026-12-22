@@ -38,6 +38,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     for profile, metric, weight in conn.execute("SELECT profile, metric, weight FROM mart.profile_weight ORDER BY profile, weight DESC, metric"):
         weights.setdefault(profile, []).append([metric, float(weight)])
     settings = dict(conn.execute("SELECT key, value FROM etl.setting").fetchall())
+    # score só a partir da minutagem em que ele se mostrou confiável (predict.py); abaixo, só as estatísticas
+    show_min = min(int(float(settings.get("score_show_minutes", 450))), int(settings.get("min_minutes", 450)))
     last_run = conn.execute("""SELECT finished_at, status FROM etl.load_run WHERE status IN ('ok', 'failed')
                                ORDER BY run_id DESC LIMIT 1""").fetchone()
 
@@ -54,7 +56,9 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             "groupSrc": r["group_source"], "roleStarts": r["role_starts"], "roleShare": r["role_share"],
             "roles": r["role_detail"],
             "apps": r["appearances"], "mins": r["minutes"], "rating": r["rating"],
-            "score": r["score"], "coverage": r["coverage"], "rel": r["reliability"], "scoreAdj": r["score_adj"], "scoreCountry": r["score_country"],
+            **({"score": r["score"], "coverage": r["coverage"], "rel": r["reliability"], "scoreAdj": r["score_adj"],
+                "scoreCountry": r["score_country"]} if (r["minutes"] or 0) >= show_min else
+               {"score": None, "coverage": None, "rel": None, "scoreAdj": None, "scoreCountry": None}),
             "wage": r["wage_annual"], "wageCur": r["wage_currency"], "wageVerified": r["wage_verified"],
             "value": r["market_value"], "valueCur": r["market_value_currency"],
             "height": r["height_cm"], "weight": r["weight_kg"], "birth": r["birth_date"],
@@ -70,7 +74,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         p = players.get((pid, comp, season))
         if p is not None:
             # [valor, percentil na liga, percentil no mundo (todas as ligas, ajustado), percentil no país (ajustado)]
-            p["m"][metric] = [round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
+            p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
+                              if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
     for pid, comp, season, gls, ast in conn.execute(
             "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
         p = players.get((pid, comp, season))
@@ -79,7 +84,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     for pid, comp, season, skill, own, adj, ctry in conn.execute(
             "SELECT player_id, competition_id, season, skill, own_level, adj_level, country_level FROM mart.player_skill"):
         p = players.get((pid, comp, season))
-        if p is not None:
+        if p is not None and p["mins"] >= show_min:
             # [percentil na liga, no mundo, no país]
             p["sk"][skill] = [num(own), num(adj), num(ctry)]
 
@@ -125,14 +130,16 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                WHERE ss.minutes > 0 ORDER BY ss.player_id, ss.season"""):
         if pid in ids:
             # [temporada, mundo, liga, minutos, função, competição, time, país, confiabilidade]
-            hist.setdefault(pid, []).append([season, num(adj), num(own), int(mins), group, comp, team, num(ctry), num(rel)])
+            shown = mins >= show_min
+            hist.setdefault(pid, []).append([season, num(adj) if shown else None, num(own) if shown else None, int(mins),
+                                             group, comp, team, num(ctry) if shown else None, num(rel) if shown else None])
 
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
-                     "scoreMinMinutes": min(int(settings.get("score_min_minutes", 180)), int(settings.get("min_minutes", 450)))},
+                     "scoreMinMinutes": show_min},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
                           "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv, "full": num(sf)}
                          for c, n, s, st, rt, nt, ext, country, sp, sm, mv, sf in comps],
