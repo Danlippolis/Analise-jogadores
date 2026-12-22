@@ -27,7 +27,11 @@
     return ({ EUR: '€', BRL: 'R$', USD: 'US$', GBP: '£' }[cur] || cur || '') + ' ' + s;
   }
   function fdate(d) { return d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : ''; }
-  function eur2(v) { var fx = D.market && D.market.eurBrl; return fin(v) ? (fx ? money(v * fx, 'BRL') : money(v, 'EUR')) : '—'; }
+  function eur2(v) { return fin(v) ? money(v, 'EUR') : '—'; }   // valores de mercado sempre em euro
+  function eurRange(lo, hi) {
+    if (lo >= 1e6 && hi >= 1e6) return '€ ' + NF[hi >= 1e8 ? 0 : 1].format(lo / 1e6) + ' a ' + NF[hi >= 1e8 ? 0 : 1].format(hi / 1e6) + ' mi';
+    return eur2(lo) + ' a ' + eur2(hi);
+  }
   function vfmCell(r) {
     if (!fin(r)) return '<span class="dim">—</span>';
     var cls = r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '';
@@ -286,7 +290,7 @@
     ];
     if (C.hasWage) cols.push({ k: 'wage', l: 'Salário/ano', get: function (p) { return p.wage; } });
     if (C.hasValue) {
-      cols.push({ k: 'value', l: 'Valor', title: 'Valor de mercado no fim da temporada (Transfermarkt), em reais', get: function (p) { return p.value; } });
+      cols.push({ k: 'value', l: 'Valor', title: 'Valor de mercado no fim da temporada (Transfermarkt), em euros', get: function (p) { return p.value; } });
       cols.push({ k: 'vfm', l: 'Custo-benef.', title: 'Valor pela produção ÷ valor de mercado: quanto o mercado da liga paga, em média, por um jogador da mesma função, idade e score mundo, dividido pelo valor dele. Acima de 1, custa menos do que produz', get: function (p) { return p.vfm; } });
     }
     C.keys.forEach(function (k) { cols.push({ k: 'm:' + k, l: short(k), title: label(k) + (MET[k] && MET[k].dir < 0 ? ' (menos é melhor)' : ''), get: function (p) { return fin(pct(p, k)) ? pct(p, k) : -1; } }); });
@@ -1131,15 +1135,14 @@
       p.m = m; p.sk = s;
       if (p.ph != null) { p.photo = data.photoBase ? data.photoBase + p.ph + '.webp' : 'https://media.api-sports.io/football/players/' + p.ph + '.png'; delete p.ph; }
     });
-    // valor de mercado vem em euro; a página mostra em reais pelo câmbio guardado (PTAX do Banco Central)
-    var fx = data.market && data.market.eurBrl;
+    // valor de mercado em euro, como a Transfermarkt publica
     data.players.forEach(function (p) {
       if (!p.val) return;
       // temporada em andamento com valor oficial antigo: usa a estimativa de hoje (val[5])
       var cur = fin(p.val[5]) ? p.val[5] : p.val[0];
       p.valEst = fin(p.val[5]);
-      p.value = fin(cur) ? (fx ? cur * fx : cur) : null;
-      p.valueCur = fx ? 'BRL' : 'EUR';
+      p.value = fin(cur) ? cur : null;
+      p.valueCur = 'EUR';
       p.vfm = p.val[4];
     });
     return data;
@@ -1228,9 +1231,9 @@
     function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
     var est = fin(v[5]), cur = est ? v[5] : v[0];
     var h = '<div class="kpis games-kpis">' +
-      (est ? kpi('Valor estimado hoje', eur2(v[5]), (fin(v[9]) && fin(v[10]) ? 'faixa provável ' + eur2(v[9]).replace(' mi', '') + ' a ' + eur2(v[10]) : money(v[5], 'EUR')) + ' · oficial ' + eur2(v[7]) + ' em ' + fdate(v[8]),
+      (est ? kpi('Valor estimado hoje', eur2(v[5]), (fin(v[9]) && fin(v[10]) ? 'faixa ' + eurRange(v[9], v[10]) + ' · ' : '') + 'oficial ' + eur2(v[7]) + ' em ' + fdate(v[8]),
                  'O último valor oficial da Transfermarkt é de ' + fdate(v[8]) + ' (a base aberta parou de atualizar). A estimativa parte dele e aplica o que o mercado costuma fazer depois com jogadores parecidos (produção, valor pela produção, idade, minutos, evolução sobre a temporada anterior). A faixa provável cobre 8 em cada 10 casos no teste com temporadas passadas: saltos grandes, como uma valorização de 5× em seis meses, ficam no topo dela ou acima') :
-       kpi('Valor de mercado', eur2(v[0]), money(v[0], 'EUR') + (d ? ' · ' + d : ''), 'Último valor da Transfermarkt até 30 dias depois do fim da temporada')) +
+       kpi('Valor de mercado', eur2(v[0]), d ? 'em ' + d : '', 'Último valor da Transfermarkt até 30 dias depois do fim da temporada')) +
       kpi('Valor pela produção', fin(v[2]) ? eur2(v[2]) : '—', (c ? esc(c.name) : 'mercado da liga'),
           'Quanto o mercado desta liga paga, em média, por um jogador da mesma função, com a mesma idade e o mesmo score mundo') +
       kpi('No mercado de todas as ligas', fin(v[3]) ? eur2(v[3]) : '—', 'mesma produção e idade',
@@ -1256,7 +1259,6 @@
     var peers = D.players.filter(function (q) { return q.comp === p.comp && q.season === p.season && q.group === p.group && q.val && fin(cv(q)) && cv(q) > 0 && fin(q.scoreAdj); });
     if (peers.length < 3) { el.innerHTML = '<p class="hint">Poucos ' + esc((GROUPS[p.group] || '').toLowerCase()) + ' com valor de mercado nesta competição para comparar.</p>'; return; }
     var W = Math.max(320, el.clientWidth || 700), H = 300, m = { l: 40, r: 14, t: 12, b: 34 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
-    var fx = (D.market && D.market.eurBrl) || 1;
     var vs = peers.map(cv), lo = Math.log10(Math.min.apply(null, vs)), hi = Math.log10(Math.max.apply(null, vs));
     if (hi - lo < 0.5) { lo -= 0.25; hi += 0.25; }
     var pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
@@ -1265,9 +1267,9 @@
     [0, 25, 50, 75, 100].forEach(function (y) { s += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + sy(y) + '" y2="' + sy(y) + '"/><text x="' + (m.l - 6) + '" y="' + (sy(y) + 4) + '" text-anchor="end">' + y + '</text>'; });
     for (var e = Math.ceil(lo * 2) / 2; e <= hi; e += 0.5) {
       var vv = Math.pow(10, e);
-      s += '<line class="gl" x1="' + sx(vv) + '" x2="' + sx(vv) + '" y1="' + m.t + '" y2="' + (H - m.b) + '"/><text x="' + sx(vv) + '" y="' + (H - m.b + 16) + '" text-anchor="middle">' + money(vv * fx, D.market && D.market.eurBrl ? 'BRL' : 'EUR').replace(/^\S+ /, '') + '</text>';
+      s += '<line class="gl" x1="' + sx(vv) + '" x2="' + sx(vv) + '" y1="' + m.t + '" y2="' + (H - m.b) + '"/><text x="' + sx(vv) + '" y="' + (H - m.b + 16) + '" text-anchor="middle">' + money(vv, 'EUR').replace(/^\S+ /, '') + '</text>';
     }
-    s += '<text x="' + (m.l + iw / 2) + '" y="' + (H - 2) + '" text-anchor="middle">Valor de mercado (' + (D.market && D.market.eurBrl ? 'R$' : '€') + ', escala log) →</text>';
+    s += '<text x="' + (m.l + iw / 2) + '" y="' + (H - 2) + '" text-anchor="middle">Valor de mercado (€, escala log) →</text>';
     // curva: valor pela produção do mercado da liga, na idade do jogador
     var model = D.market.models && D.market.models[p.group] && D.market.models[p.group].liga, age = p.val && p.age;
     if (model && fin(p.age)) {
@@ -1296,7 +1298,7 @@
       (model ? ' (explica ' + NF[0].format(100 * model.r2) + '% da variação do valor entre ' + model.n + ' temporadas de ' + esc((GROUPS[p.group] || '').toLowerCase()) + ')' : '') +
       '. Valor de mercado: Transfermarkt, pela base aberta dcaribou/transfermarkt-datasets (CC0), com valores até ' + (D.market.lastValue ? D.market.lastValue.slice(8, 10) + '/' + D.market.lastValue.slice(5, 7) + '/' + D.market.lastValue.slice(0, 4) : '—') +
       (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (no teste com as temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ', erro típico de ' + NF[0].format(100 * D.market.estimate.err) + '% contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '% repetindo o valor antigo; a faixa provável é calibrada para cobrir 8 em cada 10 casos)' : '') +
-      (D.market.eurBrl ? '; em reais pelo PTAX do euro de ' + D.market.fxDate.slice(8, 10) + '/' + D.market.fxDate.slice(5, 7) + '/' + D.market.fxDate.slice(0, 4) + ' (R$ ' + NF[2].format(D.market.eurBrl) + ')' : '') + '.';
+      '.';
   }
   function valueTip(q) {
     return '<b>' + esc(q.name) + '</b> · ' + esc(q.team) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') +
