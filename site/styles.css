@@ -294,3 +294,5 @@ h3.sub:first-child { margin-top: 2px; }
 .chart.value-chart .vme { fill: var(--s1); stroke: var(--panel); stroke-width: 2; }
 .chart.value-chart .vfair { stroke: var(--s2); stroke-width: 2; fill: none; }
 .chart.value-chart .hit { fill: transparent; }
+
+table.transfers td.l { max-width: 260px; white-space: normal; }

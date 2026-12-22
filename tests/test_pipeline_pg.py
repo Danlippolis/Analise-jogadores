@@ -982,3 +982,18 @@ def test_api_transfers_weekly(conn):
     assert kinds.get("compra") and kinds.get("emprestimo") and kinds.get("nao divulgado")
     assert count(conn, "SELECT count(*) FROM core.transfer WHERE kind = 'compra' AND fee_eur = 2500000 AND to_team_id IS NOT NULL") > 0
     assert sync_api_transfers(conn, FakeApi())["skipped"] is True              # dentro de 7 dias não busca de novo
+
+
+def test_transfer_career_merges_sources(conn):
+    from datetime import date
+    from moneyball import matches
+    pid = conn.execute("INSERT INTO core.player (name) VALUES ('Fulano') RETURNING player_id").fetchone()[0]
+    rows = [("transfermarkt", date(2021, 1, 10), "Santos", "Palmeiras", 2_000_000, "compra"),
+            ("api_football", date(2021, 1, 20), "Santos", "SE Palmeiras", None, "nao divulgado"),  # mesma chegada
+            ("api_football", date(2024, 7, 1), "Palmeiras", "Benfica", 9_000_000, "compra"),
+            ("transfermarkt", date(2024, 6, 25), "SE Palmeiras", "SL Benfica", None, "nao divulgado")]
+    for src, d, frm, to, fee, kind in rows:
+        conn.execute("INSERT INTO core.transfer (source, player_id, transfer_date, from_club, to_club, fee_eur, kind)"
+                     " VALUES (%s,%s,%s,%s,%s,%s,%s)", (src, pid, d, frm, to, fee, kind))
+    t = matches.transfers(conn)[pid]
+    assert [(r[2], r[3], r[4]) for r in t] == [("Palmeiras", 2_000_000, "compra"), ("Benfica", 9_000_000, "compra")]

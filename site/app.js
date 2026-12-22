@@ -760,6 +760,7 @@
     renderRead(p);
     renderValue(p);
     renderGames(p);
+    renderTransfers(p);
     renderPcmp(p);
     document.title = p.name + ' · Moneyball';
   }
@@ -1334,6 +1335,63 @@
       (fin(q.val[2]) ? '<br>Valor pela produção ' + eur2(q.val[2]) + ' · ' + vfmCell(q.val[4]) : '');
   }
 
+
+  // ---------- perfil: todas as transferências (arquivo m/<id>.json, campo t) ----------
+  // t = [data, de, para, valor pago em €, tipo, fonte, valor de mercado na chegada]
+  var KIND_TXT = { compra: '', 'sem custo': 'sem custo', emprestimo: 'empréstimo', 'nao divulgado': 'não divulgado' };
+  function dayDiff(a, b) { return Math.abs(new Date(a) - new Date(b)) / 864e5; }
+  function stintOf(p, t, rows) {
+    // temporadas carregadas em que a chegada ao time é esta transferência (mesma regra do servidor, 45 dias)
+    var rs = rows.filter(function (q) { return q.buy && dayDiff(q.buy[1], t[0]) <= 45; });
+    var mins = 0, sw = 0, ss = 0, fw = 0, fs = 0, seasons = {};
+    rs.forEach(function (q) {
+      mins += q.mins; seasons[q.season] = 1;
+      if (fin(q.scoreAdj)) { sw += q.mins; ss += q.scoreAdj * q.mins; }
+      if (q.val && fin(q.val[2])) { fw += q.mins; fs += q.val[2] * q.mins; }
+    });
+    var last = rs.slice().sort(function (a, b) { return b.season - a.season; })[0];
+    var lastVal = last && last.val ? (fin(last.val[5]) ? last.val[5] : last.val[0]) : null;
+    return { rows: rs, mins: mins, score: sw ? ss / sw : null, fair: fw ? fs / fw : null,
+             seasons: Object.keys(seasons).map(Number).sort(), lastVal: lastVal, lastEst: last && last.val && fin(last.val[5]) };
+  }
+  function renderTransfers(p) {
+    var card = $('pTransfersCard'), el = $('pTransfers'), d = GAMES[p.id];
+    if (!D.matchBase) { card.hidden = true; return; }
+    card.hidden = false;
+    if (d === 'loading' || d === undefined) { el.innerHTML = '<p class="hint">Carregando…</p>'; $('pTransfersNote').textContent = ''; return; }
+    var ts = (d && d.t) || [];
+    if (!ts.length) { el.innerHTML = '<p class="hint">Sem transferências registradas para ele nas fontes (desde 2010).</p>'; $('pTransfersNote').textContent = ''; return; }
+    var rows = D.players.filter(function (q) { return q.id === p.id; });
+    var paid = 0, nPaid = 0, sold = 0, nSold = 0;
+    var body = ts.map(function (t, i) {
+      var st = stintOf(p, t, rows), next = ts[i + 1], fee = t[4] === 'compra' && fin(t[3]) ? t[3] : null;
+      if (fee) { paid += fee; nPaid++; }
+      var exitVal = next ? next[6] : st.lastVal, exitTxt;
+      if (next) {
+        var nf = next[4] === 'compra' && fin(next[3]) ? next[3] : null;
+        exitTxt = 'para ' + esc(next[2]) + (nf ? ' por <b>' + eur2(nf) + '</b>' + (fee ? ' (' + xCell(nf / fee) + ' o pago)' : '') : KIND_TXT[next[4]] ? ' (' + KIND_TXT[next[4]] + ')' : '');
+        if (nf && fee) { sold += nf; nSold++; }
+      } else exitTxt = '<span class="dim">atual</span>';
+      var stTxt = st.rows.length ? st.seasons.join('–').replace(/(\d{4})–.*–(\d{4})/, '$1–$2') + ' · ' + fmt('mins', st.mins) + ' min' + (fin(st.score) ? ' · score ' + NF[0].format(st.score) : '')
+        : '<span class="dim">sem temporadas carregadas</span>';
+      var prodTxt = fee && fin(st.fair) ? xCell(st.fair / fee) : '<span class="dim">—</span>';
+      var gain = fin(exitVal) && fin(t[6]) && t[6] > 0 ? exitVal / t[6] : null;
+      return '<tr><td>' + fdate(t[0]) + '</td><td class="l">' + (t[1] ? esc(t[1]) + ' → ' : '') + '<b>' + esc(t[2]) + '</b></td>' +
+        '<td>' + (fee ? '<b>' + eur2(fee) + '</b>' : '<span class="dim">' + (KIND_TXT[t[4]] || '—') + '</span>') + '</td>' +
+        '<td>' + (fin(t[6]) ? eur2(t[6]) : '<span class="dim">—</span>') + '</td>' +
+        '<td class="l">' + stTxt + '</td><td title="Valor pela produção na passagem (média das temporadas, peso = minutos) ÷ valor pago">' + prodTxt + '</td>' +
+        '<td title="Valor de mercado na saída' + (next ? '' : ' (hoje' + (st.lastEst ? ', estimado' : '') + ')') + ' ÷ valor de mercado na chegada">' + (fin(gain) ? xCell(gain) : '<span class="dim">—</span>') + '</td>' +
+        '<td class="l">' + exitTxt + '</td></tr>';
+    }).reverse().join('');
+    var lead = nPaid ? '<p class="read-lead">' + nPaid + ' transferência' + (nPaid > 1 ? 's' : '') + ' com valor pago, somando <b>' + eur2(paid) + '</b>' +
+      (nSold ? (nSold > 1 ? '; nas ' + nSold + ' em que ele também saiu vendido, as revendas somaram <b>' : '; na que terminou em venda, a revenda foi de <b>') + eur2(sold) + '</b>' : '') + '.</p>' : '';
+    el.innerHTML = lead + '<div class="table-wrap"><table class="rank splits transfers"><thead><tr><th>Data</th><th class="l">Transferência</th><th>Pago</th><th title="Valor de mercado (Transfermarkt) na data da transferência">Valor na chegada</th>' +
+      '<th class="l">Passagem</th><th title="Valor pela produção na passagem ÷ valor pago">Produção ÷ pago</th><th title="Valor de mercado na saída (ou hoje) ÷ na chegada">Valorização</th><th class="l">Saída</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+    $('pTransfersNote').textContent = 'Mais recente primeiro. Passagem: temporadas carregadas (Brasileirão, Série B e as ligas europeias, desde 2022) em que ele chegou ao clube por essa transferência. ' +
+      'Produção ÷ pago: o que o mercado da liga pagaria, em média, pela produção dele na passagem, dividido pelo valor pago (acima de 1×, a compra se pagou). Valorização: valor de mercado na saída, ou hoje na passagem atual, sobre o valor na chegada. ' +
+      'Saída: a transferência seguinte, com o valor da revenda quando divulgado. Fontes: Transfermarkt (base aberta, até 07/2026) e API-Football (janelas seguintes); empréstimos e voltas de empréstimo aparecem como chegadas sem custo.';
+  }
+
   // ---------- perfil: jogo a jogo (arquivo m/<id>.json, baixado só quando o perfil abre) ----------
   // linha: [data, adversário, mandante, terço do adversário, min, titular, nota, gols, assist., gols do time em campo,
   //         gols sofridos em campo, xG a favor, xG contra, placar do time, placar do adversário]
@@ -1369,7 +1427,7 @@
       el.innerHTML = '<p class="hint">Carregando os jogos…</p>'; $('pGamesLegend').innerHTML = ''; $('pGamesNote').textContent = '';
       fetch(D.matchBase + p.id + '.json').then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
-        .then(function (d) { GAMES[p.id] = d; if (P.key === key(p)) renderGames(p); });
+        .then(function (d) { GAMES[p.id] = d; if (P.key === key(p)) { renderGames(p); renderTransfers(p); } });
       return;
     }
     if (GAMES[p.id] === 'loading') return;

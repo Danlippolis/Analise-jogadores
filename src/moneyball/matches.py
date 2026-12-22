@@ -131,8 +131,43 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
     return out
 
 
+def transfers(conn: psycopg.Connection) -> dict[int, list]:
+    """Carreira de transferências de cada jogador (core.transfer, as duas fontes), sem duplicatas: chegadas ao
+    mesmo clube com até 45 dias de diferença viram uma só, a que tem valor (ou a da Transfermarkt).
+    Linha: [data, de, para, valor pago em €, tipo, fonte, valor de mercado na chegada (último até a data)]."""
+    from .value import _club_words
+    from .market import name_score
+    values = defaultdict(list)
+    for pid, d, v in conn.execute(
+            """SELECT x.internal_id, mv.value_date, mv.value_eur FROM core.market_value mv
+               JOIN core.external_id x ON x.source = 'transfermarkt' AND x.entity = 'player'
+                                      AND x.external_id = mv.tm_player_id::text
+               ORDER BY 1, 2"""):
+        values[pid].append((d, v))
+    out: dict[int, list] = defaultdict(list)
+    for pid, d, frm, to, fee, kind, src in conn.execute(
+            """SELECT player_id, transfer_date, from_club, to_club, fee_eur, kind, source FROM core.transfer
+               ORDER BY player_id, transfer_date, (fee_eur IS NULL), source DESC"""):
+        rows = out[pid]
+        dup = next((r for r in rows if abs((d - r[0]).days) <= 45
+                    and name_score(_club_words(to), _club_words(r[2])) >= 0.5), None)
+        if dup:
+            if fee and not dup[3]:                # a outra fonte tem o valor: fica ela
+                dup[1:6] = [frm or dup[1], to, fee, kind, src]
+            continue
+        at = None
+        for vd, vv in reversed(values.get(pid, [])):
+            if vd <= d:
+                at = vv
+                break
+        rows.append([d, frm, to, fee, kind, src, at])
+    return {pid: [[r[0].isoformat(), *r[1:]] for r in rows] for pid, rows in out.items()}
+
+
 def write(conn: psycopg.Connection, folder: Path) -> dict:
     data = build(conn)
+    for pid, ts in transfers(conn).items():      # transferências vão no mesmo arquivo do jogo a jogo
+        data.setdefault(pid, {"v": 1, "s": []})["t"] = ts
     folder.mkdir(parents=True, exist_ok=True)
     total = 0
     for pid, d in data.items():

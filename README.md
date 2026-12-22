@@ -214,3 +214,12 @@ Os testes de ponta a ponta **apagam os schemas** do banco apontado. Use um Postg
 2. Posse por jogo (`/fixtures/statistics`) para ajustar desarmes e interceptações pela posse do time.
 
 Antes de publicar dados num site público, confira os termos da API: muitas proíbem republicar os dados brutos.
+
+## Transferências: custo e retorno de cada passagem
+
+O perfil lista todas as transferências do jogador (Transfermarkt desde 2010 + API-Football nas janelas seguintes),
+sem duplicatas entre as fontes (mesmo clube com até 45 dias de diferença; fica a que tem valor). Para cada uma:
+valor pago, valor de mercado na chegada, a passagem (temporadas carregadas, minutos e score), produção ÷ valor pago
+(média do valor pela produção nas temporadas da passagem, peso = minutos), valorização (valor na saída, ou hoje,
+÷ valor na chegada) e a saída, com o valor da revenda quando divulgado. Os dados vão no arquivo `m/<id>.json`
+(campo `t`), carregado só ao abrir o perfil, e são gerados a cada exportação sem intervenção.
