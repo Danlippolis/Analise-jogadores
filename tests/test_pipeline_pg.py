@@ -997,3 +997,23 @@ def test_transfer_career_merges_sources(conn):
                      " VALUES (%s,%s,%s,%s,%s,%s,%s)", (src, pid, d, frm, to, fee, kind))
     t = matches.transfers(conn)[pid]
     assert [(r[2], r[3], r[4]) for r in t] == [("Palmeiras", 2_000_000, "compra"), ("Benfica", 9_000_000, "compra")]
+
+
+def test_transfer_career_keeps_buyback_and_drops_youth(conn):
+    from datetime import date
+    from moneyball import matches
+    pid = conn.execute("INSERT INTO core.player (name) VALUES ('Ciclano') RETURNING player_id").fetchone()[0]
+    rows = [("transfermarkt", date(2012, 7, 1), "Espanyol Youth", "Barça U16", None, "sem custo"),
+            ("transfermarkt", date(2019, 6, 30), "SD Eibar", "Barcelona", None, "sem custo"),   # volta de empréstimo
+            ("transfermarkt", date(2019, 7, 1), "Barcelona", "SD Eibar", 2_000_000, "compra"),
+            ("api_football", date(2019, 7, 16), "Eibar", "Barcelona", 4_000_000, "compra"),     # recompra: não funde com 30/06
+            ("transfermarkt", date(2019, 7, 16), "SD Eibar", "Barcelona", 4_000_000, "compra"),
+            ("transfermarkt", date(2020, 7, 1), "Barcelona", "Getafe", 11_800_000, "compra"),
+            ("api_football", date(2020, 9, 1), "Barcelona", "Getafe", 10_000_000, "compra")]     # mesma compra
+    for src, d, frm, to, fee, kind in rows:
+        conn.execute("INSERT INTO core.transfer (source, player_id, transfer_date, from_club, to_club, fee_eur, kind)"
+                     " VALUES (%s,%s,%s,%s,%s,%s,%s)", (src, pid, d, frm, to, fee, kind))
+    t = matches.transfers(conn)[pid]
+    assert [(r[0], r[2], r[3], r[5]) for r in t] == [
+        ("2019-06-30", "Barcelona", None, "transfermarkt"), ("2019-07-01", "SD Eibar", 2_000_000, "transfermarkt"),
+        ("2019-07-16", "Barcelona", 4_000_000, "transfermarkt"), ("2020-07-01", "Getafe", 11_800_000, "transfermarkt")]

@@ -1342,7 +1342,7 @@
   function dayDiff(a, b) { return Math.abs(new Date(a) - new Date(b)) / 864e5; }
   function stintOf(p, t, rows) {
     // temporadas carregadas em que a chegada ao time é esta transferência (mesma regra do servidor, 45 dias)
-    var rs = rows.filter(function (q) { return q.buy && dayDiff(q.buy[1], t[0]) <= 45; });
+    var rs = rows.filter(function (q) { return q.buy && dayDiff(q.buy[1], t[0]) <= 90; });
     var mins = 0, sw = 0, ss = 0, fw = 0, fs = 0, seasons = {};
     rs.forEach(function (q) {
       mins += q.mins; seasons[q.season] = 1;

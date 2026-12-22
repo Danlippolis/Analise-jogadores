@@ -218,7 +218,7 @@ Antes de publicar dados num site público, confira os termos da API: muitas pro�
 ## Transferências: custo e retorno de cada passagem
 
 O perfil lista todas as transferências do jogador (Transfermarkt desde 2010 + API-Football nas janelas seguintes),
-sem duplicatas entre as fontes (mesmo clube com até 45 dias de diferença; fica a que tem valor). Para cada uma:
+sem duplicatas entre as fontes (duas chegadas seguidas ao mesmo clube com até 90 dias de diferença; fica a que tem valor e, empatando, a da Transfermarkt; mudanças entre categorias de base ficam de fora). Para cada uma:
 valor pago, valor de mercado na chegada, a passagem (temporadas carregadas, minutos e score), produção ÷ valor pago
 (média do valor pela produção nas temporadas da passagem, peso = minutos), valorização (valor na saída, ou hoje,
 ÷ valor na chegada) e a saída, com o valor da revenda quando divulgado. Os dados vão no arquivo `m/<id>.json`

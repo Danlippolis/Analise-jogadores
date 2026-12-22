@@ -17,6 +17,7 @@ xG com ele em campo não existe: a API dá o xG do time só pela partida inteira
 """
 from __future__ import annotations
 
+import re
 import json
 import logging
 from collections import defaultdict
@@ -131,9 +132,14 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
     return out
 
 
+YOUTH = re.compile(r"\b(U-?\d{2}|Sub-?\d{2}|Youth|Juvenil|Jugend|Primavera|Academy|Juniors?)\b", re.I)
+SAME_MOVE_DAYS = 90
+
+
 def transfers(conn: psycopg.Connection) -> dict[int, list]:
-    """Carreira de transferências de cada jogador (core.transfer, as duas fontes), sem duplicatas: chegadas ao
-    mesmo clube com até 45 dias de diferença viram uma só, a que tem valor (ou a da Transfermarkt).
+    """Carreira de transferências de cada jogador (core.transfer, as duas fontes), sem base (categorias de base) e
+    sem duplicatas: duas chegadas seguidas ao mesmo clube com até 90 dias de diferença são a mesma transferência
+    contada pelas duas fontes; fica a que tem valor e, empatando, a da Transfermarkt.
     Linha: [data, de, para, valor pago em €, tipo, fonte, valor de mercado na chegada (último até a data)]."""
     from .value import _club_words
     from .market import name_score
@@ -144,24 +150,26 @@ def transfers(conn: psycopg.Connection) -> dict[int, list]:
                                       AND x.external_id = mv.tm_player_id::text
                ORDER BY 1, 2"""):
         values[pid].append((d, v))
+    rank = lambda r: (r[3] is not None, r[5] == "transfermarkt")
     out: dict[int, list] = defaultdict(list)
     for pid, d, frm, to, fee, kind, src in conn.execute(
             """SELECT player_id, transfer_date, from_club, to_club, fee_eur, kind, source FROM core.transfer
                ORDER BY player_id, transfer_date, (fee_eur IS NULL), source DESC"""):
-        rows = out[pid]
-        dup = next((r for r in rows if abs((d - r[0]).days) <= 45
-                    and name_score(_club_words(to), _club_words(r[2])) >= 0.5), None)
-        if dup:
-            if fee and not dup[3]:                # a outra fonte tem o valor: fica ela
-                dup[1:6] = [frm or dup[1], to, fee, kind, src]
+        if YOUTH.search(to or ""):
             continue
-        at = None
-        for vd, vv in reversed(values.get(pid, [])):
-            if vd <= d:
-                at = vv
-                break
-        rows.append([d, frm, to, fee, kind, src, at])
-    return {pid: [[r[0].isoformat(), *r[1:]] for r in rows] for pid, rows in out.items()}
+        rows, row = out[pid], [d, frm, to, fee, kind, src]
+        last = rows[-1] if rows else None
+        if last and (d - last[0]).days <= SAME_MOVE_DAYS and name_score(_club_words(to), _club_words(last[2])) >= 0.5:
+            if rank(row) > rank(last):
+                last[:6] = row
+            continue
+        rows.append(row)
+    res = {}
+    for pid, rows in out.items():
+        for r in rows:                            # valor de mercado na chegada: o último oficial até a data
+            r.append(next((vv for vd, vv in reversed(values.get(pid, [])) if vd <= r[0]), None))
+        res[pid] = [[r[0].isoformat(), *r[1:]] for r in rows]
+    return res
 
 
 def write(conn: psycopg.Connection, folder: Path) -> dict:
