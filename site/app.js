@@ -33,10 +33,16 @@
     return eur2(lo) + ' a ' + eur2(hi);
   }
   function xCell(r) { return '<b class="' + (r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '') + '">' + NF[1].format(r) + '×</b>'; }
+  // leitura do custo-benefício (valor pela produção ÷ valor de mercado) em palavras, sem um segundo número
+  function vfmVerdict(r) {
+    return r >= 1.5 ? 'barato: produz bem mais do que custa' : r >= 1.1 ? 'produz mais do que custa' : r > 0.9 ? 'preço justo pela produção'
+      : r > 0.67 ? 'custa um pouco mais do que produz' : 'custa bem mais do que produz';
+  }
+  function cap1(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
   function vfmCell(r) {
     if (!fin(r)) return '<span class="dim">—</span>';
     var cls = r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '';
-    return '<b class="' + cls + '" title="' + (r >= 1 ? 'Custa ' + NF[1].format(r) + '× menos do que o mercado da liga paga pela produção dele' : 'Custa ' + NF[1].format(1 / r) + '× mais do que o mercado da liga paga pela produção dele') + '">' + NF[1].format(r) + '×</b>';
+    return '<b class="' + cls + '" title="Valor pela produção ÷ valor de mercado: ' + cap1(vfmVerdict(r)) + '">' + NF[1].format(r) + '×</b>';
   }
   function fmt(k, v) {
     if (!fin(v)) return '—';
@@ -1266,14 +1272,15 @@
           'Quanto o mercado desta liga paga, em média, por um jogador da mesma função, com a mesma idade e o mesmo score mundo') +
       kpi('No mercado de todas as ligas', fin(v[3]) ? eur2(v[3]) : '—', 'mesma produção e idade',
           'Quanto valeria a mesma produção no mercado de todas as ligas carregadas; a diferença para o anterior é o desconto ou prêmio da liga') +
-      kpi('Custo-benefício', fin(v[4]) ? vfmCell(v[4]) : '—', fin(v[4]) ? (v[4] >= 1 ? 'custa ' + NF[1].format(v[4]) + '× menos do que produz' : 'custa ' + NF[1].format(1 / v[4]) + '× mais do que produz') : (fin(p.scoreAdj) ? 'poucos jogadores desta liga têm valor na base: sem comparação justa' : 'sem score nesta temporada'),
+      kpi('Custo-benefício', fin(v[4]) ? vfmCell(v[4]) : '—', fin(v[4]) ? vfmVerdict(v[4]) : (fin(p.scoreAdj) ? 'poucos jogadores desta liga têm valor na base: sem comparação justa' : 'sem score nesta temporada'),
           'Valor pela produção (mercado da liga) ÷ valor de mercado' + (est ? ' (estimado)' : '')) +
       '</div>';
     var lead = '';
     if (fin(v[4])) {
       lead = 'No mercado desta liga' + (c ? ' (' + esc(c.name) + ')' : '') + ', ' + esc(role) + ' com ' + (fin(p.age) ? p.age + ' anos e ' : '') + 'score mundo ' + NF[0].format(p.scoreAdj) +
         ' valem em média <b>' + eur2(v[2]) + '</b>; ele está avaliado em <b>' + eur2(cur) + '</b>' + (est ? ' (estimado' + (fin(v[9]) && fin(v[10]) ? ', provavelmente entre ' + eur2(v[9]) + ' e ' + eur2(v[10]) : '') + '; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) + ')' : '') + '. ' +
-        (v[4] >= 1.5 ? 'Produz bem mais do que custa.' : v[4] >= 1 ? 'Custa um pouco menos do que produz.' : v[4] > 0.67 ? 'Custa um pouco mais do que produz.' : 'Custa bem mais do que produz hoje: o mercado está pagando outra coisa (potencial, histórico, nome) além da produção da temporada.');
+        'Custo-benefício <b>' + NF[1].format(v[4]) + '×</b> (valor pela produção ÷ valor de mercado): ' + vfmVerdict(v[4]) +
+        (v[4] <= 0.67 ? ' hoje; o mercado está pagando outra coisa (potencial, histórico, nome) além da produção da temporada.' : '.');
       if (fin(v[3]) && fin(v[2]) && v[3] / v[2] >= 1.3) lead += ' No mercado de todas as ligas a mesma produção valeria ' + eur2(v[3]) + ': a liga dele paga menos pelo mesmo rendimento.';
     }
     h += lead ? '<p class="read-lead">' + lead + '</p>' : '';
