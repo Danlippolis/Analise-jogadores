@@ -1387,7 +1387,7 @@
       (nSold ? (nSold > 1 ? '; nas ' + nSold + ' em que ele também saiu vendido, as revendas somaram <b>' : '; na que terminou em venda, a revenda foi de <b>') + eur2(sold) + '</b>' : '') + '.</p>' : '';
     el.innerHTML = lead + '<div class="table-wrap"><table class="rank splits transfers"><thead><tr><th>Data</th><th class="l">Transferência</th><th>Pago</th><th title="Valor de mercado (Transfermarkt) na data da transferência">Valor na chegada</th>' +
       '<th class="l">Passagem</th><th title="Valor pela produção na passagem ÷ valor pago">Produção ÷ pago</th><th title="Valor de mercado na saída (ou hoje) ÷ na chegada">Valorização</th><th class="l">Saída</th></tr></thead><tbody>' + body + '</tbody></table></div>';
-    $('pTransfersNote').textContent = 'Mais recente primeiro. Passagem: temporadas carregadas (Brasileirão, Série B e as ligas europeias, desde 2022) em que ele chegou ao clube por essa transferência. ' +
+    $('pTransfersNote').textContent = 'Mais recente primeiro. Passagem: temporadas carregadas (Brasileirão, Série B e as ligas europeias, desde 2022) em que ele chegou ao clube por essa transferência; mudanças entre categorias de base ficam de fora. ' +
       'Produção ÷ pago: o que o mercado da liga pagaria, em média, pela produção dele na passagem, dividido pelo valor pago (acima de 1×, a compra se pagou). Valorização: valor de mercado na saída, ou hoje na passagem atual, sobre o valor na chegada. ' +
       'Saída: a transferência seguinte, com o valor da revenda quando divulgado. Fontes: Transfermarkt (base aberta, até 07/2026) e API-Football (janelas seguintes); empréstimos e voltas de empréstimo aparecem como chegadas sem custo.';
   }
