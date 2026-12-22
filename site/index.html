@@ -17,6 +17,7 @@
       </div>
       <nav class="views" aria-label="Seção">
         <a href="#ranking" id="navRank" aria-current="page">Ranking</a>
+        <a href="#times" id="navTeam">Times</a>
         <a href="#perfil" id="navProfile">Perfil do jogador</a>
       </nav>
     </div>
@@ -29,6 +30,9 @@
       </label>
       <label>Temporada
         <select id="fSeason"></select>
+      </label>
+      <label id="fTeamWrap" hidden>Time
+        <select id="fTeam"></select>
       </label>
       <label>Função
         <select id="fGroup"></select>
@@ -99,6 +103,15 @@
         </div>
       </div>
     </section>
+
+    <div id="viewTeam" hidden>
+      <section class="kpis" id="tKpis"></section>
+      <section class="card wide">
+        <h2 id="tTitle">Time</h2>
+        <div id="tBody"></div>
+        <p class="hint">Quem entrou em campo pelo time nesta competição, por função. Jogos, minutos, gols e assistências são só por este time; o score e as skills são do jogador na competição inteira (quem trocou de time no ano tem um só). Score do elenco: média ponderada pelos minutos de quem tem <span class="js-min"></span>+ min, e a posição entre os elencos da competição. Skills: percentil no mundo, com o nível de cada liga (o mesmo do perfil); passe o mouse para ver o percentil na liga. * = amostra pequena.</p>
+      </section>
+    </div>
 
     <div id="viewRank">
 

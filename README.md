@@ -39,6 +39,8 @@ Fotos: `python -m moneyball photos` baixa as que faltam para `site/ph/` (96 × 9
 
 A página mostra:
 
+- **Times** (`#times`): mesmos filtros do ranking mais o time da competição. Lista quem entrou em campo pelo time, por função, com jogos, minutos, gols e assistências por aquele time (da carreira), o score do jogador na competição (liga, país, mundo) e as skills na escala do mundo. No topo, o score médio do elenco ponderado pelos minutos e a posição entre os elencos da competição.
+
 - KPIs da competição e do grupo;
 - dispersão com eixos escolhidos. Com salário carregado, o eixo de custo ganha a linha do esperado e marca barganhas;
 - radar de percentis comparando até 3 jogadores;
