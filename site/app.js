@@ -310,7 +310,7 @@
         '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreCountry) ? '<b>' + fmt('scoreCountry', p.scoreCountry) + '</b>' : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreAdj) ? '<b>' + fmt('scoreAdj', p.scoreAdj) + '</b>' : '<span class="dim">—</span>') + '</td>' +
-        (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + (p.valEst ? ' <span class="tag" title="Estimado: o último valor oficial da Transfermarkt é de ' + esc(fdate(p.val[8])) + '">est.</span>' : '') + '</td><td>' + vfmCell(p.vfm) + '</td>' : '') +
+        (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + (p.valEst ? ' <span class="tag" title="Estimado (faixa provável ' + esc(eur2(p.val[9])) + ' a ' + esc(eur2(p.val[10])) + '): o último valor oficial da Transfermarkt é de ' + esc(fdate(p.val[8])) + '">est.</span>' : '') + '</td><td>' + vfmCell(p.vfm) + '</td>' : '') +
         C.keys.map(function (k) { return '<td style="' + pctBg(pct(p, k)) + '" title="' + (fin(pct(p, k)) ? 'Percentil ' + NF[0].format(pct(p, k)) : 'Fora do percentil') + '">' + fmt(k, val(p, k)) + '</td>'; }).join('') + '</tr>';
     });
     $('table').innerHTML = h + '</tbody>';
@@ -1228,8 +1228,8 @@
     function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
     var est = fin(v[5]), cur = est ? v[5] : v[0];
     var h = '<div class="kpis games-kpis">' +
-      (est ? kpi('Valor estimado hoje', eur2(v[5]), money(v[5], 'EUR') + ' · oficial ' + eur2(v[7]) + ' em ' + fdate(v[8]),
-                 'O último valor oficial da Transfermarkt é de ' + fdate(v[8]) + ' (a base aberta parou de atualizar). A estimativa parte dele e soma o que o mercado costuma fazer depois: chegar mais perto do valor pela produção e a deriva com o tempo e a idade') :
+      (est ? kpi('Valor estimado hoje', eur2(v[5]), (fin(v[9]) && fin(v[10]) ? 'faixa provável ' + eur2(v[9]).replace(' mi', '') + ' a ' + eur2(v[10]) : money(v[5], 'EUR')) + ' · oficial ' + eur2(v[7]) + ' em ' + fdate(v[8]),
+                 'O último valor oficial da Transfermarkt é de ' + fdate(v[8]) + ' (a base aberta parou de atualizar). A estimativa parte dele e aplica o que o mercado costuma fazer depois com jogadores parecidos (produção, valor pela produção, idade, minutos, evolução sobre a temporada anterior). A faixa provável cobre 8 em cada 10 casos no teste com temporadas passadas: saltos grandes, como uma valorização de 5× em seis meses, ficam no topo dela ou acima') :
        kpi('Valor de mercado', eur2(v[0]), money(v[0], 'EUR') + (d ? ' · ' + d : ''), 'Último valor da Transfermarkt até 30 dias depois do fim da temporada')) +
       kpi('Valor pela produção', fin(v[2]) ? eur2(v[2]) : '—', (c ? esc(c.name) : 'mercado da liga'),
           'Quanto o mercado desta liga paga, em média, por um jogador da mesma função, com a mesma idade e o mesmo score mundo') +
@@ -1241,7 +1241,7 @@
     var lead = '';
     if (fin(v[4])) {
       lead = 'No mercado desta liga' + (c ? ' (' + esc(c.name) + ')' : '') + ', ' + esc(role) + ' com ' + (fin(p.age) ? p.age + ' anos e ' : '') + 'score mundo ' + NF[0].format(p.scoreAdj) +
-        ' valem em média <b>' + eur2(v[2]) + '</b>; ele está avaliado em <b>' + eur2(cur) + '</b>' + (est ? ' (estimado; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) + ')' : '') + '. ' +
+        ' valem em média <b>' + eur2(v[2]) + '</b>; ele está avaliado em <b>' + eur2(cur) + '</b>' + (est ? ' (estimado' + (fin(v[9]) && fin(v[10]) ? ', provavelmente entre ' + eur2(v[9]) + ' e ' + eur2(v[10]) : '') + '; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) + ')' : '') + '. ' +
         (v[4] >= 1.5 ? 'Produz bem mais do que custa.' : v[4] >= 1 ? 'Custa um pouco menos do que produz.' : v[4] > 0.67 ? 'Custa um pouco mais do que produz.' : 'Custa bem mais do que produz hoje: o mercado está pagando outra coisa (potencial, histórico, nome) além da produção da temporada.');
       if (fin(v[3]) && fin(v[2]) && v[3] / v[2] >= 1.3) lead += ' No mercado de todas as ligas a mesma produção valeria ' + eur2(v[3]) + ': a liga dele paga menos pelo mesmo rendimento.';
     }
@@ -1295,7 +1295,7 @@
       'Valor pela produção: regressão por função, com todos os jogadores com valor de mercado e ' + 900 + '+ min, de ln(valor) contra score mundo, idade e liga' +
       (model ? ' (explica ' + NF[0].format(100 * model.r2) + '% da variação do valor entre ' + model.n + ' temporadas de ' + esc((GROUPS[p.group] || '').toLowerCase()) + ')' : '') +
       '. Valor de mercado: Transfermarkt, pela base aberta dcaribou/transfermarkt-datasets (CC0), com valores até ' + (D.market.lastValue ? D.market.lastValue.slice(8, 10) + '/' + D.market.lastValue.slice(5, 7) + '/' + D.market.lastValue.slice(0, 4) : '—') +
-      (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (no teste com as temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ', o erro típico fica parecido com o de repetir o valor antigo, ' + NF[0].format(100 * D.market.estimate.err) + '% contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '%, mas os erros grandes, de quem subiu ou caiu muito, diminuem)' : '') +
+      (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (no teste com as temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ', erro típico de ' + NF[0].format(100 * D.market.estimate.err) + '% contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '% repetindo o valor antigo; a faixa provável é calibrada para cobrir 8 em cada 10 casos)' : '') +
       (D.market.eurBrl ? '; em reais pelo PTAX do euro de ' + D.market.fxDate.slice(8, 10) + '/' + D.market.fxDate.slice(5, 7) + '/' + D.market.fxDate.slice(0, 4) + ' (R$ ' + NF[2].format(D.market.eurBrl) + ')' : '') + '.';
   }
   function valueTip(q) {

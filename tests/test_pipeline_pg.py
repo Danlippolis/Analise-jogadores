@@ -906,14 +906,16 @@ def test_nowcast_learns_convergence_and_beats_repeating():
     bt = nowcast_backtest(rows, 900)
     assert bt and bt["rmse_modelo"] < bt["rmse_repetir"]
     fair = {(r["player_id"], r["comp"], r["season"]): r["_fair"] for r in rows}
-    est, beta = nowcast(rows, fair, date(2026, 12, 20))
-    assert est and 0.2 < beta[2] < 1.2
+    est, n = nowcast(rows, fair, date(2026, 12, 20))
+    assert est and n > 100
     moved = 0
     for r in rows:
         k = (r["player_id"], r["comp"], r["season"])
         if k in est:
+            mid, lo, hi = est[k]
+            assert lo <= mid <= hi
             last = r["history"][-1][1]
-            moved += (est[k] - last) * (r["_fair"] - last) > 0
+            moved += (mid - last) * (r["_fair"] - last) > 0
     assert moved > 0.8 * len(est)
 
 
@@ -939,5 +941,5 @@ def test_value_skips_poorly_covered_league_and_old_values():
                           "value": v0 * 1.1, "value_date": date(2024, 12, 1), "age": 25, "current": False,
                           "history": [(date(2024, 5, 1), v0), (date(2024, 12, 1), v0 * 1.1)]})
     fair = {(r["player_id"], r["comp"], r["season"]): 2e6 for r in hist_rows + [old]}
-    est, beta = nowcast(hist_rows + [old], fair, date(2026, 12, 20))
-    assert beta is not None and (1, 1, 2026) not in est     # valor oficial de 2023: longe demais para estimar
+    est, n = nowcast(hist_rows + [old], fair, date(2026, 12, 20))
+    assert n >= 60 and (1, 1, 2026) not in est              # valor oficial de 2023: longe demais para estimar

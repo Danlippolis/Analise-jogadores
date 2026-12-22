@@ -77,9 +77,9 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
-    for pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od in conn.execute(
+    for pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi in conn.execute(
             """SELECT player_id, competition_id, season, value_eur, value_date, fair_eur, fair_world_eur, ratio,
-                      est_eur, est_date, official_eur, official_date
+                      est_eur, est_date, official_eur, official_date, est_lo_eur, est_hi_eur
                FROM mart.player_value"""):
         p = players.get((pid, comp, season))
         if p is not None:
@@ -87,7 +87,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             p["val"] = [v, _plain(vd), fair if shown else None, world if shown else None,
                         round(float(ratio), 2) if shown and ratio is not None else None]
             if est:   # temporada em andamento com valor oficial antigo: estimativa de hoje (value.py)
-                p["val"] += [est, _plain(ed), off, _plain(od)]
+                p["val"] += [est, _plain(ed), off, _plain(od), lo, hi]
     for pid, comp, season, gls, ast in conn.execute(
             "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
         p = players.get((pid, comp, season))
@@ -194,7 +194,8 @@ def _market_info(conn) -> dict:
     bt = conn.execute("SELECT value, baseline, extra FROM mart.predictive_check WHERE check_key = 'valor_estimado'").fetchone()
     return {"eurBrl": float(fx[1]) if fx else None, "fxDate": _plain(fx[0]) if fx else None,
             "estimate": {"err": float(bt[0]), "errRepeat": float(bt[1]), **{k: bt[2].get(k) for k in
-                         ("publicado", "temporadas_teste", "n_teste", "estimados")}} if bt else None,
+                         ("publicado", "temporadas_teste", "n_teste", "estimados", "cobertura_faixa_bruta",
+                                                        "erro_mediano_saltos", "rmse_modelo", "rmse_repetir")}} if bt else None,
             "lastValue": _plain(last), "linked": linked, "models": models,
             "source": "Transfermarkt (base aberta dcaribou/transfermarkt-datasets, CC0)"}
 

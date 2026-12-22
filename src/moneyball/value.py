@@ -21,14 +21,14 @@ Checagem (mart.predictive_check 'valor_mercado'): o valor de mercado em t prevê
 score em t já prevê? Se sim, o mercado enxerga algo que o score não mede (ou o score erra algo).
 
 Valor estimado (nowcast): quando o último valor oficial da temporada em andamento é antigo (a base aberta parou
-em 06/2026), estima o valor de hoje a partir dele. Com o histórico, mede como o valor muda entre duas datas:
-
-    ln(valor novo / valor antigo) = a + b·anos + c·[ln(valor pela produção) − ln(valor antigo)] + d·(idade − 25)·anos
-
-O termo c é o mercado corrigindo o preço na direção do que o jogador produz; b e d, a deriva com o tempo e a
-idade. Antes de usar, o modelo é testado fora do tempo: ajustado com as temporadas até T−2 (inclusive o valor
-pela produção, reajustado só com elas) e testado nas duas últimas temporadas completas, contra repetir o valor
-antigo. Só é publicado se errar menos (mart.predictive_check 'valor_estimado').
+em 06/2026), estima o valor de hoje a partir dele. Com o histórico de pares de valores oficiais (um no fim de uma
+temporada completa, outro de 120 a 400 dias antes), modelos de árvores (gradient boosting) aprendem
+ln(valor novo / valor antigo) a partir de: tempo entre os dois, distância entre o valor pela produção e o valor
+antigo, idade, valor antigo, score mundo, parte dos minutos do time que o jogador jogou, e a variação de score e
+de minutos para a temporada anterior. Três modelos: mediana e percentis 10 e 90; a faixa é alargada (conformal)
+até cobrir 80% dos casos do teste. Antes de usar, teste fora do tempo: ajuste com as temporadas até T−2 (o valor
+pela produção também, só com elas) e teste nas duas últimas completas, contra repetir o valor antigo. Só é
+publicado se errar menos (mart.predictive_check 'valor_estimado').
 """
 from __future__ import annotations
 
@@ -71,18 +71,26 @@ def _rows(conn) -> list[dict]:
              FROM core.fixture WHERE kickoff IS NOT NULL GROUP BY 1, 2)
            SELECT sa.player_id, sa.competition_id, sa.season, sa.position_group, sa.score_adj::float,
                   ps.minutes, coalesce(e.end_date, make_date(sa.season, 12, 31)), p.birth_date, x.external_id::bigint,
-                  sa.season = max(sa.season) OVER (PARTITION BY sa.competition_id) AS current
+                  sa.season = max(sa.season) OVER (PARTITION BY sa.competition_id) AS current,
+                  ps.minutes::float / nullif(90 * tr.games, 0) AS share,
+                  prev.score_adj::float AS prev_score,
+                  prev.minutes::float / nullif(90 * ptr.games, 0) AS prev_share
            FROM mart.player_score_adj sa
            JOIN mart.player_season ps USING (player_id, competition_id, season)
-           LEFT JOIN ends e USING (competition_id, season)  -- sem jogos carregados: fim do ano
-           JOIN core.player p USING (player_id)
+           LEFT JOIN mart.team_season_result tr ON tr.team_id = ps.main_team_id AND tr.competition_id = ps.competition_id
+                                               AND tr.season = ps.season
+           LEFT JOIN mart.player_season_score prev ON prev.player_id = sa.player_id AND prev.season = sa.season - 1
+           LEFT JOIN mart.team_season_result ptr ON ptr.team_id = prev.main_team_id
+                                                AND ptr.competition_id = prev.main_competition_id AND ptr.season = prev.season
+           LEFT JOIN ends e ON e.competition_id = sa.competition_id AND e.season = sa.season  -- sem jogos: fim do ano
+           JOIN core.player p ON p.player_id = sa.player_id
            LEFT JOIN core.external_id x ON x.source = 'transfermarkt' AND x.entity = 'player' AND x.internal_id = sa.player_id
            WHERE sa.score_adj IS NOT NULL AND sa.season >= %s""", (FIRST_SEASON,)).fetchall()
     values = defaultdict(list)
     for tid, d, v in conn.execute("SELECT tm_player_id, value_date, value_eur FROM core.market_value ORDER BY tm_player_id, value_date"):
         values[tid].append((d, v))
     out = []
-    for pid, comp, season, group, score, mins, end, born, tid, current in q:
+    for pid, comp, season, group, score, mins, end, born, tid, current, share, prev_score, prev_share in q:
         val = vdate = None
         for d, v in reversed(values.get(tid, [])):
             if d <= end + timedelta(days=30):
@@ -92,7 +100,9 @@ def _rows(conn) -> list[dict]:
         age = (end - born).days / 365.25 if born else None
         out.append({"player_id": pid, "comp": comp, "season": season, "group": group, "score": score,
                     "minutes": mins or 0, "value": val, "value_date": vdate, "age": age, "end": end,
-                    "current": current, "history": values.get(tid, [])})
+                    "current": current, "history": values.get(tid, []),
+                    "share": min(1.0, share) if share is not None else None, "prev_score": prev_score,
+                    "prev_share": min(1.0, prev_share) if prev_share is not None else None})
     return out
 
 
@@ -205,8 +215,18 @@ def _prior_value(history: list, before: date, after: date):
     return None
 
 
-def _now_features(gap_years: float, fair: float, v0: float, age: float) -> list[float]:
-    return [1.0, gap_years, math.log(fair) - math.log(v0), (age - 25) * gap_years]
+QUANTILES = (0.1, 0.5, 0.9)
+COVERAGE = 0.8
+
+
+def _now_features(gap_years: float, fair: float, v0: float, r: dict) -> list[float]:
+    share = r.get("share")
+    prev = r.get("prev_share")
+    return [gap_years, math.log(fair) - math.log(v0), r["age"], math.log(v0), r["score"],
+            share if share is not None else -1.0,
+            (r["score"] - r["prev_score"]) / 10 if r.get("prev_score") is not None else 0.0,
+            math.log((share + 0.05) / (prev + 0.05)) if share is not None and prev is not None else 0.0,
+            1.0 if r.get("prev_score") is not None else 0.0]
 
 
 def nowcast_pairs(rows: list[dict], fair_of) -> list[tuple]:
@@ -221,12 +241,33 @@ def nowcast_pairs(rows: list[dict], fair_of) -> list[tuple]:
         if not prior or not prior[1] or not fair:
             continue
         gap = (r["value_date"] - prior[0]).days / 365.25
-        pairs.append((_now_features(gap, fair, prior[1], r["age"]), math.log(r["value"] / prior[1]), r["season"]))
+        pairs.append((_now_features(gap, fair, prior[1], r), math.log(r["value"] / prior[1]), r["season"]))
     return pairs
 
 
+def _train(pairs: list[tuple]) -> dict:
+    import numpy as np
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    x = np.array([p[0] for p in pairs])
+    y = np.array([p[1] for p in pairs])
+    out = {}
+    for q in QUANTILES:
+        m = HistGradientBoostingRegressor(loss="quantile", quantile=q, max_iter=300, learning_rate=0.05,
+                                          max_leaf_nodes=15, min_samples_leaf=min(40, max(5, len(pairs) // 20)),
+                                          early_stopping=False, random_state=0)
+        out[q] = m.fit(x, y)
+    return out
+
+
+def _predict(models: dict, feats: list[list[float]]):
+    import numpy as np
+    x = np.array(feats)
+    return {q: models[q].predict(x) for q in QUANTILES}
+
+
 def nowcast_backtest(rows: list[dict], min_minutes: int) -> dict | None:
-    """Ajusta com as temporadas completas até T−2 e testa nas duas últimas (T−1 e T), fora do tempo."""
+    """Ajusta com as temporadas completas até T−2 e testa nas duas últimas (T−1 e T), fora do tempo. Devolve
+    também quanto alargar a faixa (em ln) para cobrir COVERAGE dos casos do teste."""
     done = sorted({r["season"] for r in rows if not r["current"]})
     if len(done) < 4:
         return None
@@ -243,29 +284,31 @@ def nowcast_backtest(rows: list[dict], min_minutes: int) -> dict | None:
     te = [p for p in pairs if p[2] in test]
     if len(tr) < MIN_ROWS or len(te) < MIN_ROWS:
         return None
-    beta = solve([p[0] for p in tr], [p[1] for p in tr])
-    if beta is None:
-        return None
-    err_m = sorted(abs(p[1] - sum(b * x for b, x in zip(beta, p[0]))) for p in te)
-    err_n = sorted(abs(p[1]) for p in te)
+    pred = _predict(_train(tr), [p[0] for p in te])
+    ys = [p[1] for p in te]
+    err_m = sorted(abs(y - m) for y, m in zip(ys, pred[0.5]))
+    err_n = sorted(abs(y) for y in ys)
+    # conformal: quanto a faixa precisa crescer para cobrir COVERAGE dos casos do teste
+    need = sorted(max(lo - y, y - hi, 0.0) for y, lo, hi in zip(ys, pred[0.1], pred[0.9]))
+    widen = need[min(len(need) - 1, int(math.ceil(COVERAGE * len(need))) - 1)]
+    raw_cov = sum(1 for y, lo, hi in zip(ys, pred[0.1], pred[0.9]) if lo <= y <= hi) / len(ys)
+    big = [abs(y - m) for y, m in zip(ys, pred[0.5]) if y > math.log(3)]
     med = lambda e: math.exp(e[len(e) // 2]) - 1
     rmse = lambda e: math.sqrt(sum(x * x for x in e) / len(e))
     return {"n_treino": len(tr), "n_teste": len(te), "temporadas_teste": sorted(test),
             "erro_mediano_modelo": round(med(err_m), 3), "erro_mediano_repetir": round(med(err_n), 3),
             "rmse_modelo": round(rmse(err_m), 3), "rmse_repetir": round(rmse(err_n), 3),
-            "beta": [round(b, 4) for b in beta]}
+            "cobertura_faixa_bruta": round(raw_cov, 3), "alargamento_ln": round(widen, 3),
+            "saltos_3x": len(big), "erro_mediano_saltos": round(med(sorted(big)), 3) if big else None}
 
 
-def nowcast(rows: list[dict], fair: dict, today: date) -> tuple[dict, list[float] | None]:
-    """Coeficientes com todas as temporadas completas e a estimativa de hoje para as temporadas em andamento
-    com valor oficial antigo. fair: {(player, comp, season): valor pela produção}. Devolve ({chave: valor}, beta)."""
+def nowcast(rows: list[dict], fair: dict, today: date, widen: float = 0.0) -> tuple[dict, int]:
+    """Treina com todas as temporadas completas e estima hoje as temporadas em andamento com valor oficial de
+    60 a 400 dias atrás. Devolve ({chave: (mediana, p10, p90)}, pares de treino)."""
     pairs = nowcast_pairs(rows, lambda r: fair.get((r["player_id"], r["comp"], r["season"])))
     if len(pairs) < MIN_ROWS:
-        return {}, None
-    beta = solve([p[0] for p in pairs], [p[1] for p in pairs])
-    if beta is None:
-        return {}, None
-    out = {}
+        return {}, len(pairs)
+    keys, feats, base = [], [], []
     for r in rows:
         k = (r["player_id"], r["comp"], r["season"])
         last = r["history"][-1] if r["history"] else None
@@ -273,10 +316,17 @@ def nowcast(rows: list[dict], fair: dict, today: date) -> tuple[dict, list[float
             continue
         if not NOW_STALE <= (today - last[0]).days <= NOW_MAX_GAP:   # fora disso o modelo não aprendeu: sem estimativa
             continue
-        gap = (today - last[0]).days / 365.25
-        x = _now_features(gap, fair[k], last[1], r["age"])
-        out[k] = round(last[1] * math.exp(sum(b * v for b, v in zip(beta, x))))
-    return out, beta
+        keys.append(k)
+        feats.append(_now_features((today - last[0]).days / 365.25, fair[k], last[1], r))
+        base.append(last[1])
+    if not keys:
+        return {}, len(pairs)
+    pred = _predict(_train(pairs), feats)
+    out = {}
+    for i, k in enumerate(keys):
+        lo, mid, hi = sorted((pred[0.1][i] - widen, pred[0.5][i], pred[0.9][i] + widen))
+        out[k] = tuple(round(base[i] * math.exp(v)) for v in (mid, lo, hi))
+    return out, len(pairs)
 
 
 def run(conn: psycopg.Connection, today: date | None = None) -> dict:
@@ -305,7 +355,7 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
     fair_map = {(t[0], t[1], t[2]): t[5] for t in out if t[5]}
     bt = nowcast_backtest(rows, min_minutes)
     use_now = bool(bt and bt["rmse_modelo"] < bt["rmse_repetir"])
-    est, now_beta = nowcast(rows, fair_map, today) if use_now else ({}, None)
+    est, n_pairs = nowcast(rows, fair_map, today, bt["alargamento_ln"]) if use_now else ({}, 0)
     hist = {(r["player_id"], r["comp"], r["season"]): r["history"] for r in rows}
     final = []
     for t in out:
@@ -313,16 +363,16 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
         e = est.get(k)
         last = hist.get(k)[-1] if hist.get(k) else None
         if e and last:
-            ratio = t[5] / e if t[5] else None
-            final.append((*t[:7], None if ratio is None else round(ratio, 3), t[8], e, today, last[1], last[0]))
+            ratio = t[5] / e[0] if t[5] else None
+            final.append((*t[:7], None if ratio is None else round(ratio, 3), t[8], e[0], today, last[1], last[0], e[1], e[2]))
         else:
-            final.append((*t, None, None, None, None))
+            final.append((*t, None, None, None, None, None, None))
     out = final
     with conn.transaction():
         conn.execute("DELETE FROM mart.player_value")
         with conn.cursor() as cur, cur.copy("""COPY mart.player_value (player_id, competition_id, season, value_eur, value_date,
                                                   fair_eur, fair_world_eur, ratio, age, est_eur, est_date,
-                                                  official_eur, official_date) FROM STDIN""") as cp:
+                                                  official_eur, official_date, est_lo_eur, est_hi_eur) FROM STDIN""") as cp:
             for t in out:
                 cp.write_row(t)
         conn.execute("DELETE FROM mart.value_model")
@@ -338,8 +388,7 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
                             VALUES ('valor_estimado', 'Erro mediano do valor estimado (teste fora do tempo)', %s, %s, %s,
                                     'Repetir o último valor oficial', %s)""",
                          (bt["n_teste"], bt["erro_mediano_modelo"], bt["erro_mediano_repetir"],
-                          Jsonb({**bt, "publicado": use_now, "beta_final": [round(b, 4) for b in now_beta] if now_beta else None,
-                                 "estimados": len(est)})))
+                          Jsonb({**bt, "publicado": use_now, "pares_treino_final": n_pairs, "estimados": len(est)})))
         if check:
             conn.execute("""INSERT INTO mart.predictive_check (check_key, label, n, value, baseline, baseline_label, extra)
                             VALUES (%(check_key)s, %(label)s, %(n)s, %(value)s, %(baseline)s, %(baseline_label)s, %(extra)s)""",
