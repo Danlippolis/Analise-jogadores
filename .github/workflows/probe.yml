@@ -1,0 +1,23 @@
+name: probe
+# sondagens só de leitura na API (não grava nada no banco)
+on:
+  workflow_dispatch:
+    inputs:
+      leagues:
+        description: "ligas para sondar o /transfers"
+        default: "71 72 39 140"
+permissions:
+  contents: read
+jobs:
+  transfers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python scripts/probe_transfers.py ${{ inputs.leagues }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
