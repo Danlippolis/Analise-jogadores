@@ -145,7 +145,8 @@ jobs:
       - name: Conferir dados da página
         id: hasdata
         if: always() && steps.check.outputs.ok == 'true'
-        run: if [ -s site/data.json ]; then echo "has_data=true" >> "$GITHUB_OUTPUT"; else echo "::error::Sem data.json: a página não será publicada"; fi
+        run: |
+          if [ -s site/data.json ]; then echo "has_data=true" >> "$GITHUB_OUTPUT"; else echo "::error::Sem data.json, a página não será publicada"; fi
       - uses: actions/upload-pages-artifact@v3
         if: always() && steps.check.outputs.ok == 'true' && hashFiles('site/data.json') != ''   # nunca publica página sem dados
         with: { path: site }
