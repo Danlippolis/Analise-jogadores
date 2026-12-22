@@ -426,29 +426,10 @@ def test_small_samples_shrink_toward_role_mean(conn):
     for grp, v, vm, mins, k, share, k_fit in rows:
         assert k == (k_fit if k_fit is not None else 450)                                # K medido, ou o padrão
         mean = (vm * (mins + k) - v * mins) / k                                         # média implícita na fórmula
-        band = 1 if mins < 450 else 2 if mins < 900 else 3
-        means.setdefault((grp, band), set()).add(round(mean, 6))
+        means.setdefault(grp, set()).add(round(mean, 6))
         assert min(v, mean) - 1e-6 <= vm <= max(v, mean) + 1e-6                          # fica entre o número e a média
         assert abs(share - mins / (mins + k)) < 0.001
-    assert all(len(s) == 1 for s in means.values())                       # mesma média para a função e faixa de minutos
-
-
-def test_prior_follows_minutes_band(conn):
-    """Quem joga pouco é puxado para a média de quem tem minutagem parecida, não para a dos titulares:
-    com uma liga só, o alvo de cada faixa é a média (por minutos) da própria faixa na função."""
-    ingest_players(conn, FakeApi(), LEAGUE, SEASON, refresh=False)
-    with conn.transaction():
-        conn.execute("UPDATE core.player_season_stats SET minutes = CASE WHEN player_id % 3 = 0 THEN 300 ELSE 2000 END")
-        conn.execute("UPDATE core.player_season_stats SET passes_total = round(passes_total * 0.075) WHERE player_id % 3 = 0")
-    db.refresh_mart(conn)
-    rows = conn.execute("""SELECT g.position_group, ps.minutes < 450, sum(pm.value_padj * ps.minutes) / sum(ps.minutes),
-                                  avg((pm.value_model * (ps.minutes + pm.k) - pm.value_padj * ps.minutes) / pm.k)
-                           FROM mart.player_metric pm JOIN mart.player_season ps USING (player_id, competition_id, season)
-                           JOIN mart.player_group g USING (player_id, competition_id, season)
-                           WHERE pm.metric = 'passes90' GROUP BY 1, 2""").fetchall()
-    assert any(low for _, low, _, _ in rows)
-    for grp, low, mean, target in rows:
-        assert abs(mean - target) < 1e-6, (grp, low)
+    assert all(len(s) == 1 for s in means.values())                                     # mesma média para a função
 
 
 def test_score_hidden_below_reliable_minutes(conn, tmp_path):
@@ -475,7 +456,7 @@ def test_rates_shrink_by_attempts(conn):
     for grp, succ, att, v, vm, k, share, mins in rows:
         assert att > 0 and abs(v - succ / att) < 1e-9
         mean = (vm * (att + k) - succ) / k
-        means.setdefault((grp, 1 if mins < 450 else 2 if mins < 900 else 3), set()).add(round(mean, 6))
+        means.setdefault(grp, set()).add(round(mean, 6))
         assert abs(share - att / (att + k)) < 0.001                                     # peso pelas tentativas
     assert all(len(s) == 1 for s in means.values())
 
