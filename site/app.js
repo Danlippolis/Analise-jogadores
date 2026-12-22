@@ -1243,7 +1243,7 @@
       kpi('Valor pago', eur2(b[0]), origin, 'Valor da transferência que trouxe o jogador ao clube') +
       kpi('Produção ÷ valor pago', fin(rp) ? xCell(rp) : '—', fin(rp) ? 'a produção vale ' + NF[1].format(rp) + '× o que o clube pagou' : 'sem score nesta temporada',
           'Valor pela produção (o que o mercado desta liga paga, em média, por jogador da mesma função, idade e score mundo) ÷ valor pago na contratação') +
-      kpi('Valor hoje ÷ valor pago', fin(rv) ? xCell(rv) : '—', fin(rv) ? (rv >= 1 ? 'valorizou ' + NF[0].format(100 * (rv - 1)) + '% desde a compra' : 'desvalorizou ' + NF[0].format(100 * (1 - rv)) + '% desde a compra') : 'sem valor de mercado',
+      kpi('Valor hoje ÷ valor pago', fin(rv) ? xCell(rv) : '—', fin(rv) ? (rv >= 1.05 ? 'vale mais hoje do que o clube pagou' : rv > 0.95 ? 'vale hoje o que o clube pagou' : 'vale menos hoje do que o clube pagou') : 'sem valor de mercado',
           'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor pago na contratação') +
       '</div>';
     if (fin(rp)) h += '<p class="read-lead">O ' + esc(p.team) + ' pagou <b>' + eur2(b[0]) + '</b>; pelo que ele produziu nesta temporada, o mercado da liga pagaria <b>' + eur2(fair) + '</b>. ' +
