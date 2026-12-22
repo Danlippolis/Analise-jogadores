@@ -20,6 +20,7 @@ concurrency: ingest               # nunca duas cargas ao mesmo tempo
 
 permissions:
   contents: read
+  actions: read                   # baixar a última página publicada quando o banco não responde
   pages: write                    # publicar a página no GitHub Pages
   id-token: write
 
@@ -47,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ok: ${{ steps.check.outputs.ok }}
+      has_data: ${{ steps.hasdata.outputs.has_data }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -101,21 +103,56 @@ jobs:
         uses: actions/cache/save@v4
         with: { path: site/ph, key: "player-photos-${{ github.run_id }}" }
       - name: Exportar dados da página
+        id: export
         if: always() && steps.check.outputs.ok == 'true'   # mesmo com carga parcial, publica o que já está no banco
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m moneyball export --out site/data.json --photos site/ph
+      # banco fora do ar (cota estourada, manutenção): a página continua no ar com os últimos dados publicados e o
+      # código novo. Os dados vêm do último artefato publicado com sucesso (o GitHub guarda por 1 dia) ou do cache.
+      - name: Guardar dados exportados
+        if: always() && steps.export.outcome == 'success'
+        uses: actions/cache/save@v4
+        with: { path: "site/data.json\nsite/m", key: "site-data-${{ github.run_id }}" }
+      - name: Recuperar dados do cache
+        id: datacache
+        if: always() && steps.check.outputs.ok == 'true' && steps.export.outcome != 'success'
+        uses: actions/cache/restore@v4
+        with: { path: "site/data.json\nsite/m", key: "site-data-${{ github.run_id }}", restore-keys: "site-data-" }
+      - name: Recuperar dados da última página publicada
+        if: always() && steps.check.outputs.ok == 'true' && steps.export.outcome != 'success' && steps.datacache.outputs.cache-matched-key == ''
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e
+          for run in $(gh api "repos/${{ github.repository }}/actions/workflows/ingest.yml/runs?status=success&per_page=10" -q '.workflow_runs[].id'); do
+            art=$(gh api "repos/${{ github.repository }}/actions/runs/$run/artifacts" -q '.artifacts[] | select(.name=="github-pages" and (.expired|not)) | .id' | head -1)
+            [ -n "$art" ] || continue
+            gh api "repos/${{ github.repository }}/actions/artifacts/$art/zip" > /tmp/pages.zip
+            mkdir -p /tmp/pages && unzip -o -q /tmp/pages.zip -d /tmp/pages && tar -xf /tmp/pages/artifact.tar -C /tmp/pages
+            cp /tmp/pages/data.json site/data.json && rm -rf site/m && cp -r /tmp/pages/m site/m
+            echo "::warning::Banco indisponível: publicada a página com os dados do run $run"
+            exit 0
+          done
+          echo "::error::Banco indisponível e nenhuma página anterior encontrada"; exit 1
+      - name: Guardar dados recuperados
+        if: always() && steps.check.outputs.ok == 'true' && steps.export.outcome != 'success' && steps.datacache.outputs.cache-matched-key == '' && hashFiles('site/data.json') != ''
+        uses: actions/cache/save@v4
+        with: { path: "site/data.json\nsite/m", key: "site-data-${{ github.run_id }}" }
       # versão no endereço do app.js e do styles.css: o navegador não fica com o código antigo em cache
       - name: Versionar arquivos da página
         if: always() && steps.check.outputs.ok == 'true'
         run: sed -i "s/app\.js\"/app.js?v=${GITHUB_SHA::7}\"/; s/styles\.css\"/styles.css?v=${GITHUB_SHA::7}\"/" site/index.html
-      - uses: actions/upload-pages-artifact@v3
+      - name: Conferir dados da página
+        id: hasdata
         if: always() && steps.check.outputs.ok == 'true'
+        run: if [ -s site/data.json ]; then echo "has_data=true" >> "$GITHUB_OUTPUT"; else echo "::error::Sem data.json: a página não será publicada"; fi
+      - uses: actions/upload-pages-artifact@v3
+        if: always() && steps.check.outputs.ok == 'true' && hashFiles('site/data.json') != ''   # nunca publica página sem dados
         with: { path: site }
 
   deploy:
     needs: ingest
-    if: always() && needs.ingest.outputs.ok == 'true' && needs.ingest.result != 'cancelled'
+    if: always() && needs.ingest.outputs.ok == 'true' && needs.ingest.outputs.has_data == 'true' && needs.ingest.result != 'cancelled'
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: "${{ steps.pages.outputs.page_url }}" }
     steps:
