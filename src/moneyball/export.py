@@ -76,6 +76,15 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             # [valor, percentil na liga, percentil no mundo (todas as ligas, ajustado), percentil no país (ajustado)]
             p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
+    # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
+    for pid, comp, season, v, vd, fair, world, ratio in conn.execute(
+            """SELECT player_id, competition_id, season, value_eur, value_date, fair_eur, fair_world_eur, ratio
+               FROM mart.player_value"""):
+        p = players.get((pid, comp, season))
+        if p is not None:
+            shown = p["mins"] >= show_min and p.get("scoreAdj") is not None
+            p["val"] = [v, _plain(vd), fair if shown else None, world if shown else None,
+                        round(float(ratio), 2) if shown and ratio is not None else None]
     for pid, comp, season, gls, ast in conn.execute(
             "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
         p = players.get((pid, comp, season))
@@ -137,6 +146,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
+        "market": _market_info(conn),
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
                      "scoreMinMinutes": show_min},
@@ -168,6 +178,19 @@ KEEP = {"id", "comp", "season", "mins"}
 
 def _int(v):
     return None if v is None else int(round(v))
+
+
+def _market_info(conn) -> dict:
+    """Câmbio, data do último valor de mercado e os modelos de valor pela produção (para a dispersão)."""
+    fx = conn.execute("SELECT rate_date, brl FROM core.fx_rate WHERE currency = 'EUR' ORDER BY rate_date DESC LIMIT 1").fetchone()
+    last = conn.execute("SELECT max(value_date) FROM core.market_value").fetchone()[0]
+    linked = conn.execute("SELECT count(*) FROM core.external_id WHERE source = 'transfermarkt' AND entity = 'player'").fetchone()[0]
+    models = {}
+    for g, kind, n, r2, coef in conn.execute("SELECT position_group, kind, n, r2, coef FROM mart.value_model"):
+        models.setdefault(g, {})[kind] = {"n": n, "r2": float(r2), **coef}
+    return {"eurBrl": float(fx[1]) if fx else None, "fxDate": _plain(fx[0]) if fx else None,
+            "lastValue": _plain(last), "linked": linked, "models": models,
+            "source": "Transfermarkt (base aberta dcaribou/transfermarkt-datasets, CC0)"}
 
 
 def pack(data: dict, local_photos: set[str] | None = None) -> dict:

@@ -77,6 +77,13 @@ jobs:
         run: |
           [ -n "$SEASON" ] || unset SEASON
           python -m moneyball ingest
+      # só republicar: atualiza o valor de mercado e o câmbio (a carga completa já faz isso)
+      - name: Valor de mercado
+        if: steps.check.outputs.ok == 'true' && inputs.ingest == false
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m moneyball market
       # fotos servidas pela própria página: o servidor de imagens da API limita acessos por IP. A pasta fica no
       # cache do Actions entre as cargas, então só fotos novas são baixadas (até 3.000 por rodada)
       - name: Recuperar fotos já baixadas

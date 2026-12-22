@@ -143,6 +143,8 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     from .predict import run as predictive_checks
     with conn.transaction():
         predictive_checks(conn)
+    from .value import run as value_for_production
+    value_for_production(conn)   # depois das checagens: grava a dele em mart.predictive_check
     took = time.monotonic() - t
     log.info("mart recalculado em %.1f s", took)
     return took

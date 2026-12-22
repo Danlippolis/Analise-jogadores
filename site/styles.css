@@ -286,3 +286,11 @@ h3.sub:first-child { margin-top: 2px; }
 .swl { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
 .swl .m { color: var(--muted); }
 @media (max-width: 640px) { .sw-grid { grid-template-columns: 1fr; } .crow { grid-template-columns: 42% 1fr 44px; gap: 6px; font-size: 12px; } }
+
+/* produção × custo */
+.vfm-good { color: rgb(var(--pos)); }
+.vfm-bad { color: rgb(var(--neg)); }
+.chart.value-chart .vpt { fill: var(--muted); opacity: .55; }
+.chart.value-chart .vme { fill: var(--s1); stroke: var(--panel); stroke-width: 2; }
+.chart.value-chart .vfair { stroke: var(--s2); stroke-width: 2; fill: none; }
+.chart.value-chart .hit { fill: transparent; }

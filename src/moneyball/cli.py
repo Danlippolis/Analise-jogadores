@@ -45,6 +45,19 @@ def _seasons(text: str) -> list[int]:
     return out
 
 
+def _market(conn, force: bool = False) -> None:
+    """Valor de mercado e câmbio; uma falha aqui não derruba a carga (fica o que já estava no banco)."""
+    from .market import sync_fx, sync_market
+    try:
+        print(json.dumps({"step": "market", **sync_market(conn, force=force)}, default=str))
+    except Exception as e:  # noqa: BLE001 - fonte externa opcional
+        logging.getLogger(__name__).warning("valor de mercado: não atualizou (%s)", e)
+    try:
+        print(json.dumps({"step": "fx", **sync_fx(conn)}, default=str))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("câmbio: não atualizou (%s)", e)
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     ap = argparse.ArgumentParser(prog="moneyball")
@@ -81,6 +94,9 @@ def main(argv: list[str] | None = None) -> None:
     rep.add_argument("--metric", default="rating")
 
     sub.add_parser("refresh", help="recalcula o mart (depois de mudar pesos, nível de liga ou perfis à mão)")
+
+    mkt = sub.add_parser("market", help="valor de mercado (base aberta da Transfermarkt), câmbio do euro e o mart")
+    mkt.add_argument("--force", action="store_true", help="baixa a base mesmo sem mudança de versão")
 
     exp = sub.add_parser("export", help="gera o JSON da página a partir do mart")
     exp.add_argument("--out", type=Path, default=Path("site/data.json"))
@@ -135,10 +151,15 @@ def main(argv: list[str] | None = None) -> None:
             finally:  # mesmo com erro: o que entrou ganha função e aparece no mart
                 for season in done_seasons:
                     print(json.dumps(roles.classify(conn, season)))
+                _market(conn)
                 db.refresh_mart(conn)
             expected = len(plan) * (1 if a.no_lineups else 2)
             if any(r["status"] != "ok" for r in results) or len(results) < expected:
                 sys.exit(2)
+        elif a.cmd == "market":
+            db.migrate(conn)
+            _market(conn, force=a.force)
+            db.refresh_mart(conn)
         elif a.cmd == "matches":
             db.migrate(conn)
             with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:

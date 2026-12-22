@@ -764,3 +764,114 @@ def test_bench_minutes_deflate_per90(conn, monkeypatch):
                           FROM mart.player_metric pm JOIN mart.player_bench b USING (player_id, competition_id, season)
                           WHERE pm.metric = 'shots90' AND b.sub_share > 0 AND pm.value > 0""").fetchone()
     assert row[1] > 0 and row[0] == row[1]
+
+
+def _gz_csv(rows: list[dict]) -> bytes:
+    import csv as _csv
+    import gzip as _gzip
+    import io as _io
+    buf = _io.StringIO()
+    w = _csv.DictWriter(buf, fieldnames=list(rows[0]))
+    w.writeheader()
+    w.writerows(rows)
+    return _gzip.compress(buf.getvalue().encode())
+
+
+def _letters(n: int) -> str:
+    s = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = "abcdefghijklmnopqrstuvwxyz"[r] + s
+    return s
+
+
+def _tm_setup(conn):
+    """Jogadores com nome e data de nascimento distintos e uma base da Transfermarkt falsa: todos casam
+    menos um (data diferente) e dois homônimos com a mesma data (empate: ficam sem vínculo)."""
+    import httpx
+    ingest_players(conn, FakeApi(), LEAGUE, SEASON)
+    ps = conn.execute("SELECT player_id FROM core.player ORDER BY player_id").fetchall()
+    with conn.transaction():
+        for (pid,) in ps:
+            conn.execute("""UPDATE core.player SET name = %s, first_name = %s, last_name = 'Silva',
+                            birth_date = date '1995-01-01' + %s WHERE player_id = %s""",
+                         (f"Fulano{_letters(pid)} Silva", f"Fulano{_letters(pid)}", pid, pid))
+    ours = conn.execute("SELECT player_id, name, first_name, birth_date FROM core.player ORDER BY player_id").fetchall()
+    players, vals = [], []
+    for k, (pid, name, first, born) in enumerate(ours):
+        tid = 9000 + pid
+        dob = str(born) if k != 0 else "1980-01-01"                       # o primeiro não casa (data diferente)
+        players.append({"player_id": tid, "name": name.replace("Silva", "da Silva"), "first_name": first,
+                        "last_name": "da Silva", "date_of_birth": dob + " 00:00:00"})
+        for d, v in ((f"{SEASON}-01-10", 1_000_000 * (1 + k % 7)), (f"{SEASON}-11-20", 1_200_000 * (1 + k % 7))):
+            vals.append({"player_id": tid, "date": d, "market_value_in_eur": v, "current_club_name": "X",
+                         "player_club_domestic_competition_id": "BRA1"})
+    pid1, name1, first1, born1 = ours[1]
+    players.append({"player_id": 99999, "name": name1, "first_name": first1, "last_name": "Silva",
+                    "date_of_birth": str(born1) + " 00:00:00"})               # homônimo: empate com o 2º
+    files = {"players.csv.gz": _gz_csv(players), "player_valuations.csv.gz": _gz_csv(vals)}
+    calls = []
+
+    def handler(req):
+        name = req.url.path.rsplit("/", 1)[-1]
+        calls.append((req.method, name))
+        if "olinda" in req.url.host:
+            return httpx.Response(200, json={"value": [
+                {"cotacaoVenda": 6.1234, "dataHoraCotacao": "2026-12-18 13:00:00.000", "tipoBoletim": "Fechamento"},
+                {"cotacaoVenda": 6.2, "dataHoraCotacao": "2026-12-18 10:00:00.000", "tipoBoletim": "Abertura"}]})
+        if name not in files:
+            return httpx.Response(404)
+        return httpx.Response(200, headers={"etag": f'"{name}-v1"'}, content=b"" if req.method == "HEAD" else files[name])
+    return httpx.Client(transport=httpx.MockTransport(handler)), ours, calls
+
+
+def test_market_value_matching_and_etag(conn):
+    from moneyball.market import sync_fx, sync_market
+    client, ours, calls = _tm_setup(conn)
+    out = sync_market(conn, client)
+    assert out["linked"] == len(ours) - 2                                    # sem o de data diferente e o empatado
+    linked = {int(x) for (x,) in conn.execute("SELECT internal_id FROM core.external_id WHERE source = 'transfermarkt'")}
+    assert ours[0][0] not in linked and ours[1][0] not in linked and ours[2][0] in linked
+    assert count(conn, "SELECT count(*) FROM core.market_value") == 2 * (len(ours) - 2)
+    calls.clear()
+    assert sync_market(conn, client)["skipped"] is True and all(m == "HEAD" for m, _ in calls)
+    fx = sync_fx(conn, client)
+    assert fx["new"] == 1 and float(fx["last"][1]) == 6.1234
+
+
+def test_value_for_production(conn, monkeypatch):
+    from moneyball import value
+    from moneyball.market import sync_market
+    client, ours, _ = _tm_setup(conn)
+    sync_market(conn, client)
+    monkeypatch.setattr(value, "MIN_ROWS", 5)
+    with conn.transaction():
+        conn.execute("UPDATE etl.setting SET value = '0' WHERE key = 'value_min_minutes'")
+    db.refresh_mart(conn)
+    rows = conn.execute("""SELECT value_eur, value_date, fair_eur, fair_world_eur, ratio FROM mart.player_value
+                           WHERE value_eur IS NOT NULL""").fetchall()
+    assert rows
+    for v, d, fair, world, ratio in rows:
+        assert str(d) == f"{SEASON}-11-20"                                   # último valor até o fim da temporada
+        if fair and ratio:
+            assert abs(ratio - fair / v) < 0.01
+    assert count(conn, "SELECT count(*) FROM mart.value_model") >= 1
+
+
+def test_value_regression_recovers_slope():
+    import math
+    import random
+    from moneyball.value import fit, predict
+    rnd = random.Random(3)
+    rows = []
+    for i in range(400):
+        score, age, comp = rnd.uniform(20, 80), rnd.uniform(19, 34), 1 + i % 2
+        lv = 13 + 0.04 * score - 0.02 * (age - 25) ** 2 + (0.7 if comp == 1 else 0) + rnd.gauss(0, 0.3)
+        rows.append({"player_id": i, "comp": comp, "season": 2025, "group": "st", "score": score, "minutes": 2000,
+                     "value": math.exp(lv), "age": age})
+    m = fit(rows, 900)
+    liga, mundo = m[("st", "liga")], m[("st", "mundo")]
+    assert abs(liga["beta"][1] / 10 - 0.04) < 0.005 and liga["r2"] > mundo["r2"]
+    r = {"comp": 2, "score": 50, "age": 25}
+    assert abs(math.log(predict(liga, r)) - (13 + 0.04 * 50)) < 0.1
