@@ -1235,7 +1235,7 @@
           'Quanto o mercado desta liga paga, em média, por um jogador da mesma função, com a mesma idade e o mesmo score mundo') +
       kpi('No mercado de todas as ligas', fin(v[3]) ? eur2(v[3]) : '—', 'mesma produção e idade',
           'Quanto valeria a mesma produção no mercado de todas as ligas carregadas; a diferença para o anterior é o desconto ou prêmio da liga') +
-      kpi('Custo-benefício', fin(v[4]) ? vfmCell(v[4]) : '—', fin(v[4]) ? (v[4] >= 1 ? 'custa ' + NF[1].format(v[4]) + '× menos do que produz' : 'custa ' + NF[1].format(1 / v[4]) + '× mais do que produz') : 'sem score nesta temporada',
+      kpi('Custo-benefício', fin(v[4]) ? vfmCell(v[4]) : '—', fin(v[4]) ? (v[4] >= 1 ? 'custa ' + NF[1].format(v[4]) + '× menos do que produz' : 'custa ' + NF[1].format(1 / v[4]) + '× mais do que produz') : (fin(p.scoreAdj) ? 'poucos jogadores desta liga têm valor na base: sem comparação justa' : 'sem score nesta temporada'),
           'Valor pela produção (mercado da liga) ÷ valor de mercado' + (est ? ' (estimado)' : '')) +
       '</div>';
     var lead = '';
@@ -1295,7 +1295,7 @@
       'Valor pela produção: regressão por função, com todos os jogadores com valor de mercado e ' + 900 + '+ min, de ln(valor) contra score mundo, idade e liga' +
       (model ? ' (explica ' + NF[0].format(100 * model.r2) + '% da variação do valor entre ' + model.n + ' temporadas de ' + esc((GROUPS[p.group] || '').toLowerCase()) + ')' : '') +
       '. Valor de mercado: Transfermarkt, pela base aberta dcaribou/transfermarkt-datasets (CC0), com valores até ' + (D.market.lastValue ? D.market.lastValue.slice(8, 10) + '/' + D.market.lastValue.slice(5, 7) + '/' + D.market.lastValue.slice(0, 4) : '—') +
-      (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (teste nas temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ': erro mediano de ' + NF[0].format(100 * D.market.estimate.err) + '%, contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '% repetindo o valor antigo)' : '') +
+      (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (no teste com as temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ', o erro típico fica parecido com o de repetir o valor antigo, ' + NF[0].format(100 * D.market.estimate.err) + '% contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '%, mas os erros grandes, de quem subiu ou caiu muito, diminuem)' : '') +
       (D.market.eurBrl ? '; em reais pelo PTAX do euro de ' + D.market.fxDate.slice(8, 10) + '/' + D.market.fxDate.slice(5, 7) + '/' + D.market.fxDate.slice(0, 4) + ' (R$ ' + NF[2].format(D.market.eurBrl) + ')' : '') + '.';
   }
   function valueTip(q) {

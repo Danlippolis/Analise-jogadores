@@ -915,3 +915,29 @@ def test_nowcast_learns_convergence_and_beats_repeating():
             last = r["history"][-1][1]
             moved += (est[k] - last) * (r["_fair"] - last) > 0
     assert moved > 0.8 * len(est)
+
+
+def test_value_skips_poorly_covered_league_and_old_values():
+    import math
+    import random
+    from datetime import date
+    from moneyball.value import covered, nowcast
+    rnd = random.Random(2)
+    rows = []
+    for i in range(200):
+        comp = 1 + i % 2
+        has = comp == 1 or i % 10 == 1            # liga 2: só 10% com valor
+        rows.append({"player_id": i, "comp": comp, "season": 2025, "group": "st", "score": 50, "minutes": 2000,
+                     "value": 1e6 if has else None, "age": 26})
+    assert covered(rows, 900) == {1}
+    old = {"player_id": 1, "comp": 1, "season": 2026, "group": "st", "score": 50, "minutes": 2000, "value": 1e6,
+           "value_date": date(2023, 6, 1), "age": 30, "current": True, "history": [(date(2023, 6, 1), 1e6)]}
+    hist_rows = []
+    for i in range(80):
+        v0 = math.exp(rnd.gauss(14, 1))
+        hist_rows.append({"player_id": 100 + i, "comp": 1, "season": 2024, "group": "st", "score": 50, "minutes": 2000,
+                          "value": v0 * 1.1, "value_date": date(2024, 12, 1), "age": 25, "current": False,
+                          "history": [(date(2024, 5, 1), v0), (date(2024, 12, 1), v0 * 1.1)]})
+    fair = {(r["player_id"], r["comp"], r["season"]): 2e6 for r in hist_rows + [old]}
+    est, beta = nowcast(hist_rows + [old], fair, date(2026, 12, 20))
+    assert beta is not None and (1, 1, 2026) not in est     # valor oficial de 2023: longe demais para estimar

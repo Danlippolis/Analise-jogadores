@@ -44,6 +44,7 @@ log = logging.getLogger(__name__)
 
 MIN_ROWS = 60
 FIRST_SEASON = 2021
+MIN_COVERAGE = 0.6   # liga com menos que isso dos jogadores com valor de mercado fica fora (amostra enviesada)
 
 
 def solve(xs: list[list[float]], ys: list[float], ridge: float = 1e-6) -> list[float] | None:
@@ -103,12 +104,24 @@ def _features(r: dict, comps: list[int] | None) -> list[float]:
     return f
 
 
+def covered(rows: list[dict], min_minutes: int) -> set:
+    """Competições em que pelo menos MIN_COVERAGE de quem tem min_minutes tem valor de mercado. Na Série B, por
+    exemplo, a base só tem quem já passou pela A ou pela Europa: o valor típico dali sairia enviesado."""
+    tot, has = defaultdict(int), defaultdict(int)
+    for r in rows:
+        if r["minutes"] >= min_minutes:
+            tot[r["comp"]] += 1
+            has[r["comp"]] += bool(r["value"])
+    return {c for c in tot if has[c] / tot[c] >= MIN_COVERAGE}
+
+
 def fit(rows: list[dict], min_minutes: int) -> dict:
     """{(função, 'liga'|'mundo'): modelo}. Modelo: {"beta", "comps", "n", "r2", "sd"}."""
     models = {}
     by_group = defaultdict(list)
+    ok = covered(rows, min_minutes)
     for r in rows:
-        if r["value"] and r["value"] > 0 and r["age"] and r["minutes"] >= min_minutes:
+        if r["comp"] in ok and r["value"] and r["value"] > 0 and r["age"] and r["minutes"] >= min_minutes:
             by_group[r["group"]].append(r)
     for group, rs in by_group.items():
         if len(rs) < MIN_ROWS:
@@ -258,7 +271,7 @@ def nowcast(rows: list[dict], fair: dict, today: date) -> tuple[dict, list[float
         last = r["history"][-1] if r["history"] else None
         if not r["current"] or not last or not last[1] or not fair.get(k) or not r["age"]:
             continue
-        if (today - last[0]).days < NOW_STALE:
+        if not NOW_STALE <= (today - last[0]).days <= NOW_MAX_GAP:   # fora disso o modelo não aprendeu: sem estimativa
             continue
         gap = (today - last[0]).days / 365.25
         x = _now_features(gap, fair[k], last[1], r["age"])
@@ -271,13 +284,14 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
     min_minutes = int(row[0]) if row else 900
     rows = _rows(conn)
     models = fit(rows, min_minutes)
+    ok = covered(rows, min_minutes)
     out = []
     for r in rows:
         r["age"] = r["age"] or None
         if r["age"] is None:
             continue
         ml, mw = models.get((r["group"], "liga")), models.get((r["group"], "mundo"))
-        fl = predict(ml, r) if ml else None
+        fl = predict(ml, r) if ml and r["comp"] in ok else None
         fw = predict(mw, r) if mw else None
         if r["value"] is None and fl is None and fw is None:
             continue
