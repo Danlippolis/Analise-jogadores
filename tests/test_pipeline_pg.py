@@ -810,7 +810,15 @@ def _tm_setup(conn):
     pid1, name1, first1, born1 = ours[1]
     players.append({"player_id": 99999, "name": name1, "first_name": first1, "last_name": "Silva",
                     "date_of_birth": str(born1) + " 00:00:00"})               # homônimo: empate com o 2º
-    files = {"players.csv.gz": _gz_csv(players), "player_valuations.csv.gz": _gz_csv(vals)}
+    team_of = dict(conn.execute("""SELECT DISTINCT ON (ps.player_id) ps.player_id, t.name FROM core.player_season_stats ps
+                                    JOIN core.team t USING (team_id) ORDER BY ps.player_id, ps.minutes DESC NULLS LAST"""))
+    trs = []
+    for k, (pid, *_rest) in enumerate(ours):
+        fee = "" if k % 3 == 2 else ("0.000" if k % 3 == 1 else str(500_000 * (1 + k % 5)))
+        trs.append({"player_id": 9000 + pid, "transfer_date": f"{SEASON - 1}-07-01", "transfer_season": "x",
+                    "from_club_id": 1, "to_club_id": 2, "from_club_name": "Clube Antigo", "to_club_name": team_of.get(pid, "X"),
+                    "transfer_fee": fee, "market_value_in_eur": "", "player_name": "x"})
+    files = {"players.csv.gz": _gz_csv(players), "player_valuations.csv.gz": _gz_csv(vals), "transfers.csv.gz": _gz_csv(trs)}
     calls = []
 
     def handler(req):
@@ -852,6 +860,9 @@ def test_value_for_production(conn, monkeypatch):
     rows = conn.execute("""SELECT value_eur, value_date, fair_eur, fair_world_eur, ratio FROM mart.player_value
                            WHERE value_eur IS NOT NULL""").fetchall()
     assert rows
+    kinds = dict(conn.execute("SELECT buy_kind, count(*) FROM mart.player_value WHERE buy_kind IS NOT NULL GROUP BY 1").fetchall())
+    assert {"compra", "sem custo", "nao divulgado"} <= set(kinds)
+    assert count(conn, "SELECT count(*) FROM mart.player_value WHERE buy_kind = 'compra' AND buy_fee_eur > 0 AND buy_from = 'Clube Antigo'") > 0
     for v, d, fair, world, ratio in rows:
         assert str(d) == f"{SEASON}-11-20"                                   # último valor até o fim da temporada
         if fair and ratio:
@@ -943,3 +954,31 @@ def test_value_skips_poorly_covered_league_and_old_values():
     fair = {(r["player_id"], r["comp"], r["season"]): 2e6 for r in hist_rows + [old]}
     est, n = nowcast(hist_rows + [old], fair, date(2026, 12, 20))
     assert n >= 60 and (1, 1, 2026) not in est              # valor oficial de 2023: longe demais para estimar
+
+
+def test_arrival_picks_latest_transfer_to_the_team():
+    from datetime import date
+    from moneyball.market import parse_api_fee
+    from moneyball.value import arrival
+    trs = [(date(2021, 1, 10), "Bahia", "EC Vitória", None, 300_000, "compra", "transfermarkt"),
+           (date(2023, 1, 5), "EC Vitória", "SC Internacional", None, 2_000_000, "compra", "transfermarkt"),
+           (date(2025, 7, 1), "SC Internacional", "EC Vitória", None, None, "nao divulgado", "transfermarkt"),
+           (date(2025, 7, 20), "Internacional", "Vitoria", 55, 1_500_000, "compra", "api_football"),
+           (date(2027, 1, 1), "Vitória", "Santos FC", None, 9_000_000, "compra", "transfermarkt")]
+    a = arrival(trs, 55, "Vitoria", date(2026, 12, 5))
+    assert a[0] == date(2025, 7, 20) and a[4] == 1_500_000          # a de 2025 com valor, não a de 2021 nem a de 2027
+    assert arrival(trs, 99, "Internacional", date(2024, 12, 1))[4] == 2_000_000
+    assert arrival(trs, 98, "Sport Club Corinthians", date(2026, 12, 1)) is None   # "SC" sozinho não casa clube
+    assert parse_api_fee("€ 2.5M") == ("compra", 2_500_000) and parse_api_fee("Loan")[0] == "emprestimo"
+
+
+def test_api_transfers_weekly(conn):
+    from moneyball.pipeline import sync_api_transfers
+    _roles_setup(conn)
+    api = FakeApi()
+    out = sync_api_transfers(conn, api)
+    assert not out["skipped"] and out["teams"] > 0 and out["arrivals"] > 0
+    kinds = dict(conn.execute("SELECT kind, count(*) FROM core.transfer WHERE source = 'api_football' GROUP BY 1").fetchall())
+    assert kinds.get("compra") and kinds.get("emprestimo") and kinds.get("nao divulgado")
+    assert count(conn, "SELECT count(*) FROM core.transfer WHERE kind = 'compra' AND fee_eur = 2500000 AND to_team_id IS NOT NULL") > 0
+    assert sync_api_transfers(conn, FakeApi())["skipped"] is True              # dentro de 7 dias não busca de novo

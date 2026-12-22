@@ -77,9 +77,10 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
-    for pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi in conn.execute(
+    for pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi, bf, bd, bfrom, bk, bs in conn.execute(
             """SELECT player_id, competition_id, season, value_eur, value_date, fair_eur, fair_world_eur, ratio,
-                      est_eur, est_date, official_eur, official_date, est_lo_eur, est_hi_eur
+                      est_eur, est_date, official_eur, official_date, est_lo_eur, est_hi_eur,
+                      buy_fee_eur, buy_date, buy_from, buy_kind, buy_source
                FROM mart.player_value"""):
         p = players.get((pid, comp, season))
         if p is not None:
@@ -88,6 +89,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                         round(float(ratio), 2) if shown and ratio is not None else None]
             if est:   # temporada em andamento com valor oficial antigo: estimativa de hoje (value.py)
                 p["val"] += [est, _plain(ed), off, _plain(od), lo, hi]
+            if bk:    # a contratação que trouxe o jogador ao time da temporada
+                p["buy"] = [bf, _plain(bd), bfrom, bk, bs]
     for pid, comp, season, gls, ast in conn.execute(
             "SELECT player_id, competition_id, season, goals, assists FROM mart.player_season"):
         p = players.get((pid, comp, season))

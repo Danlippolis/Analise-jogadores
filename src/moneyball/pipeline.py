@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import psycopg
 
@@ -255,3 +256,56 @@ def backfill_matches(conn: psycopg.Connection, api: ApiFootball, max_calls: int 
     except QuotaExhausted as e:
         db.finish_run(conn, run_id, "failed", api.requests_used, done, f"cota: {e}")
         return {"run_id": run_id, "status": "partial", "fixtures": done, "requests": api.requests_used}
+
+
+def sync_api_transfers(conn: psycopg.Connection, api: ApiFootball, every_days: int = 7, max_calls: int = 200) -> dict:
+    """/transfers da API-Football para os times da temporada mais recente de cada competição (uma chamada por
+    time). Complementa a base aberta da Transfermarkt nas janelas depois de 07/2026. Refeito a cada
+    every_days dias; só grava chegadas de jogadores e times que já temos."""
+    from .market import parse_api_fee
+    row = conn.execute("SELECT value FROM etl.setting WHERE key = 'transfers_fetched_at'").fetchone()
+    if row and row[0]:
+        last = date.fromisoformat(row[0][:10])
+        if (date.today() - last).days < every_days:
+            return {"skipped": True, "last": str(last)}
+    teams = conn.execute(
+        """WITH cur AS (SELECT competition_id, max(season) AS season FROM core.fixture GROUP BY 1)
+           SELECT DISTINCT x.external_id, x.internal_id
+           FROM core.fixture f JOIN cur USING (competition_id, season)
+           JOIN core.external_id x ON x.source = %s AND x.entity = 'team' AND x.internal_id IN (f.home_team_id, f.away_team_id)
+           ORDER BY 1""", (SOURCE,)).fetchall()
+    players = dict(conn.execute("SELECT external_id, internal_id FROM core.external_id WHERE source = %s AND entity = 'player'",
+                                (SOURCE,)).fetchall())
+    team_ids = dict(conn.execute("SELECT external_id, internal_id FROM core.external_id WHERE source = %s AND entity = 'team'",
+                                 (SOURCE,)).fetchall())
+    rows, calls = [], 0
+    for ext, _ in teams:
+        if calls >= max_calls:
+            break
+        try:
+            data = api.get("transfers", team=ext)
+        except Exception as e:  # noqa: BLE001 - quota ou erro pontual: segue sem
+            log.warning("transferências da API: parou em %s (%s)", ext, e)
+            break
+        calls += 1
+        for item in data.get("response", []):
+            pid = players.get(str((item.get("player") or {}).get("id")))
+            if pid is None:
+                continue
+            for tr in item.get("transfers", []):
+                tin = (tr.get("teams") or {}).get("in") or {}
+                tout = (tr.get("teams") or {}).get("out") or {}
+                if str(tin.get("id")) != str(ext) or not tr.get("date") or tr["date"] < "2010-01-01":
+                    continue
+                kind, fee = parse_api_fee(tr.get("type"))
+                rows.append((pid, tr["date"][:10], tout.get("name"), tin.get("name") or "?", team_ids.get(str(tin.get("id"))), fee, kind))
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.executemany("""INSERT INTO core.transfer (source, player_id, transfer_date, from_club, to_club, to_team_id, fee_eur, kind)
+                               VALUES ('api_football', %s, %s, %s, %s, %s, %s, %s)
+                               ON CONFLICT (source, player_id, transfer_date, to_club)
+                               DO UPDATE SET fee_eur = EXCLUDED.fee_eur, kind = EXCLUDED.kind, to_team_id = EXCLUDED.to_team_id""", rows)
+        if calls == len(teams):
+            conn.execute("UPDATE etl.setting SET value = %s WHERE key = 'transfers_fetched_at'", (date.today().isoformat(),))
+    log.info("transferências da API: %s times, %s chegadas", calls, len(rows))
+    return {"skipped": False, "teams": calls, "arrivals": len(rows)}

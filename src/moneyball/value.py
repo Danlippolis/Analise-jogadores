@@ -74,7 +74,8 @@ def _rows(conn) -> list[dict]:
                   sa.season = max(sa.season) OVER (PARTITION BY sa.competition_id) AS current,
                   ps.minutes::float / nullif(90 * tr.games, 0) AS share,
                   prev.score_adj::float AS prev_score,
-                  prev.minutes::float / nullif(90 * ptr.games, 0) AS prev_share
+                  prev.minutes::float / nullif(90 * ptr.games, 0) AS prev_share,
+                  ps.main_team_id, tm.name AS team_name
            FROM mart.player_score_adj sa
            JOIN mart.player_season ps USING (player_id, competition_id, season)
            LEFT JOIN mart.team_season_result tr ON tr.team_id = ps.main_team_id AND tr.competition_id = ps.competition_id
@@ -84,13 +85,14 @@ def _rows(conn) -> list[dict]:
                                                 AND ptr.competition_id = prev.main_competition_id AND ptr.season = prev.season
            LEFT JOIN ends e ON e.competition_id = sa.competition_id AND e.season = sa.season  -- sem jogos: fim do ano
            JOIN core.player p ON p.player_id = sa.player_id
+           LEFT JOIN core.team tm ON tm.team_id = ps.main_team_id
            LEFT JOIN core.external_id x ON x.source = 'transfermarkt' AND x.entity = 'player' AND x.internal_id = sa.player_id
            WHERE sa.score_adj IS NOT NULL AND sa.season >= %s""", (FIRST_SEASON,)).fetchall()
     values = defaultdict(list)
     for tid, d, v in conn.execute("SELECT tm_player_id, value_date, value_eur FROM core.market_value ORDER BY tm_player_id, value_date"):
         values[tid].append((d, v))
     out = []
-    for pid, comp, season, group, score, mins, end, born, tid, current, share, prev_score, prev_share in q:
+    for pid, comp, season, group, score, mins, end, born, tid, current, share, prev_score, prev_share, team_id, team_name in q:
         val = vdate = None
         for d, v in reversed(values.get(tid, [])):
             if d <= end + timedelta(days=30):
@@ -102,7 +104,8 @@ def _rows(conn) -> list[dict]:
                     "minutes": mins or 0, "value": val, "value_date": vdate, "age": age, "end": end,
                     "current": current, "history": values.get(tid, []),
                     "share": min(1.0, share) if share is not None else None, "prev_score": prev_score,
-                    "prev_share": min(1.0, prev_share) if prev_share is not None else None})
+                    "prev_share": min(1.0, prev_share) if prev_share is not None else None,
+                    "team_id": team_id, "team_name": team_name})
     return out
 
 
@@ -200,6 +203,37 @@ def market_check(rows: list[dict], min_minutes: int) -> dict | None:
             "extra": {"r2_score": round(r_s ** 2, 3), "r2_valor": round(r_v ** 2, 3), "r2_os_dois": round(r2_both, 3),
                       "pontos_por_dobrar_valor": round(beta[1] * math.log(2), 2) if beta else None,
                       "corr_score_valor": round(r_sv, 3)}}
+
+
+CLUB_STOP = {"fc", "ec", "sc", "cf", "ac", "afc", "club", "clube", "de", "da", "do", "dos", "das", "futebol", "esporte",
+             "cr", "se", "ca", "cd", "ud", "ss", "as", "us", "rc", "fk", "sk", "ssc", "acf", "sv", "vfb", "vfl", "the"}
+
+
+def _club_words(name: str | None) -> set[str]:
+    from .market import words
+    return words(name) - CLUB_STOP
+
+
+def arrival(transfers: list[tuple], team_id: int | None, team_name: str | None, end) -> tuple | None:
+    """A chegada que trouxe o jogador ao time da temporada: a transferência mais recente até 30 dias depois do
+    fim da temporada para esse time (pelo id do time, na API-Football, ou pelo nome do clube, na Transfermarkt).
+    Em duas chegadas próximas (até 45 dias) de fontes diferentes, fica a que tem valor.
+    transfers: [(data, de, para, id do time, valor, tipo, fonte)] em ordem de data."""
+    from .market import name_score
+    mine = _club_words(team_name)
+    hits = []
+    for t in transfers:
+        d, _, to, to_id, *_ = t
+        if d > end + timedelta(days=30):
+            continue
+        if (to_id is not None and to_id == team_id) or (mine and name_score(_club_words(to), mine) >= 0.5):
+            hits.append(t)
+    if not hits:
+        return None
+    last = hits[-1]
+    close = [t for t in hits if abs((t[0] - last[0]).days) <= 45]
+    with_fee = [t for t in close if t[4]]
+    return with_fee[-1] if with_fee else last
 
 
 NOW_MIN_GAP = 120     # dias entre o valor antigo e o novo nos pares de treino
@@ -357,6 +391,16 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
     use_now = bool(bt and bt["rmse_modelo"] < bt["rmse_repetir"])
     est, n_pairs = nowcast(rows, fair_map, today, bt["alargamento_ln"]) if use_now else ({}, 0)
     hist = {(r["player_id"], r["comp"], r["season"]): r["history"] for r in rows}
+    trs = defaultdict(list)
+    for pid, d, frm, to, to_id, fee, kind, src in conn.execute(
+            """SELECT player_id, transfer_date, from_club, to_club, to_team_id, fee_eur, kind, source
+               FROM core.transfer ORDER BY player_id, transfer_date"""):
+        trs[pid].append((d, frm, to, to_id, fee, kind, src))
+    buys = {}
+    for r in rows:
+        a = arrival(trs.get(r["player_id"], []), r.get("team_id"), r.get("team_name"), r["end"]) if trs.get(r["player_id"]) else None
+        if a:
+            buys[(r["player_id"], r["comp"], r["season"])] = (a[4], a[0], a[1], a[5], a[6])
     final = []
     for t in out:
         k = (t[0], t[1], t[2])
@@ -364,15 +408,17 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
         last = hist.get(k)[-1] if hist.get(k) else None
         if e and last:
             ratio = t[5] / e[0] if t[5] else None
-            final.append((*t[:7], None if ratio is None else round(ratio, 3), t[8], e[0], today, last[1], last[0], e[1], e[2]))
+            final.append((*t[:7], None if ratio is None else round(ratio, 3), t[8], e[0], today, last[1], last[0], e[1], e[2],
+                          *buys.get(k, (None,) * 5)))
         else:
-            final.append((*t, None, None, None, None, None, None))
+            final.append((*t, None, None, None, None, None, None, *buys.get(k, (None,) * 5)))
     out = final
     with conn.transaction():
         conn.execute("DELETE FROM mart.player_value")
         with conn.cursor() as cur, cur.copy("""COPY mart.player_value (player_id, competition_id, season, value_eur, value_date,
                                                   fair_eur, fair_world_eur, ratio, age, est_eur, est_date,
-                                                  official_eur, official_date, est_lo_eur, est_hi_eur) FROM STDIN""") as cp:
+                                                  official_eur, official_date, est_lo_eur, est_hi_eur,
+                                                  buy_fee_eur, buy_date, buy_from, buy_kind, buy_source) FROM STDIN""") as cp:
             for t in out:
                 cp.write_row(t)
         conn.execute("DELETE FROM mart.value_model")

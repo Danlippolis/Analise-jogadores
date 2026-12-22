@@ -23,7 +23,7 @@ from pathlib import Path
 from . import db, export
 from .api_football import ApiFootball
 from . import roles
-from .pipeline import backfill_matches, current_season, ingest_lineups, ingest_players
+from .pipeline import backfill_matches, current_season, ingest_lineups, ingest_players, sync_api_transfers
 
 
 def _env(name: str) -> str:
@@ -148,6 +148,9 @@ def main(argv: list[str] | None = None) -> None:
                     # jogo a jogo das temporadas antigas (a carga diária só visita a atual); para quando acabar
                     if not a.no_lineups and a.match_calls > 0 and all(r["status"] == "ok" for r in results):
                         print(json.dumps({"step": "matches", **backfill_matches(conn, api, max_calls=a.match_calls)}))
+                    # transferências recentes (a base aberta da Transfermarkt para em 07/2026); a cada 7 dias
+                    if all(r["status"] == "ok" for r in results):
+                        print(json.dumps({"step": "transfers", **sync_api_transfers(conn, api)}))
             finally:  # mesmo com erro: o que entrou ganha função e aparece no mart
                 for season in done_seasons:
                     print(json.dumps(roles.classify(conn, season)))

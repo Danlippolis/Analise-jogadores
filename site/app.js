@@ -32,6 +32,7 @@
     if (lo >= 1e6 && hi >= 1e6) return '€ ' + NF[hi >= 1e8 ? 0 : 1].format(lo / 1e6) + ' a ' + NF[hi >= 1e8 ? 0 : 1].format(hi / 1e6) + ' mi';
     return eur2(lo) + ' a ' + eur2(hi);
   }
+  function xCell(r) { return '<b class="' + (r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '') + '">' + NF[1].format(r) + '×</b>'; }
   function vfmCell(r) {
     if (!fin(r)) return '<span class="dim">—</span>';
     var cls = r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '';
@@ -1217,13 +1218,39 @@
     if (lg == null) lg = 0;
     return Math.exp(model.a + model.score * score + model.age * a + model.age2 * a * a + lg);
   }
+  // contratação: buy = [valor pago em €, data, clube de origem, tipo, fonte]
+  var BUY_SRC = { transfermarkt: 'Transfermarkt (base aberta)', api_football: 'API-Football' };
+  function buyBlock(p) {
+    var b = p.buy, v = p.val || [];
+    if (!b) return '<h3 class="sub">Contratação</h3><p class="hint">Sem registro da chegada dele ao ' + esc(p.team) + ' nas fontes (transferências desde 2010; a base aberta da Transfermarkt vai até 07/2026 e a API-Football cobre as janelas seguintes, com menos valores).</p>';
+    var d = fdate(b[1]), cur = fin(v[5]) ? v[5] : v[0], fair = v[2];
+    function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
+    var origin = (b[2] ? 'do ' + esc(b[2]) + ' · ' : '') + d + ' · ' + esc(BUY_SRC[b[4]] || b[4]);
+    var h = '<h3 class="sub">Contratação pelo ' + esc(p.team) + '</h3>';
+    if (b[3] !== 'compra' || !fin(b[0])) {
+      var what = b[3] === 'emprestimo' ? 'Chegou emprestado' : b[3] === 'sem custo' ? 'Chegou sem custo de transferência (livre, empréstimo ou volta de empréstimo)' : 'Chegou com valor não divulgado';
+      return h + '<p class="read-lead">' + what + ' (' + origin + ').' + (b[3] === 'sem custo' && fin(fair) ? ' Toda a produção, que vale ' + eur2(fair) + ' no mercado da liga, veio sem custo de compra.' : '') + '</p>';
+    }
+    var rp = fin(fair) ? fair / b[0] : null, rv = fin(cur) && cur > 0 ? cur / b[0] : null;
+    h += '<div class="kpis games-kpis">' +
+      kpi('Valor pago', eur2(b[0]), origin, 'Valor da transferência que trouxe o jogador ao clube') +
+      kpi('Produção ÷ valor pago', fin(rp) ? xCell(rp) : '—', fin(rp) ? 'a produção vale ' + NF[1].format(rp) + '× o que o clube pagou' : 'sem score nesta temporada',
+          'Valor pela produção (o que o mercado desta liga paga, em média, por jogador da mesma função, idade e score mundo) ÷ valor pago na contratação') +
+      kpi('Valor hoje ÷ valor pago', fin(rv) ? xCell(rv) : '—', fin(rv) ? (rv >= 1 ? 'valorizou ' + NF[0].format(100 * (rv - 1)) + '% desde a compra' : 'desvalorizou ' + NF[0].format(100 * (1 - rv)) + '% desde a compra') : 'sem valor de mercado',
+          'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor pago na contratação') +
+      '</div>';
+    if (fin(rp)) h += '<p class="read-lead">O ' + esc(p.team) + ' pagou <b>' + eur2(b[0]) + '</b>; pelo que ele produziu nesta temporada, o mercado da liga pagaria <b>' + eur2(fair) + '</b>. ' +
+      (rp >= 1.5 ? 'A compra se pagou com folga.' : rp >= 1 ? 'A produção cobre o que foi pago.' : rp > 0.67 ? 'A produção ficou um pouco abaixo do que foi pago.' : 'A produção ficou bem abaixo do que foi pago (a compra pode ter apostado em potencial ou revenda).') + '</p>';
+    return h;
+  }
   function renderValue(p) {
     var el = $('pValue'), mk = D.market || {}, v = p.val;
     $('pValueCard').hidden = !mk.linked;
     if (!mk.linked) return;
     if (!v || !fin(v[0])) {
       el.innerHTML = '<p class="read-lead">Sem valor de mercado nesta temporada: o jogador não foi encontrado na base aberta da Transfermarkt ' +
-        '(ela cobre o Brasileirão Série A e as ligas europeias, não a Série B) ou não tem valor perto do fim da temporada.</p>';
+        '(ela cobre o Brasileirão Série A e as ligas europeias, não a Série B) ou não tem valor perto do fim da temporada.</p>' + buyBlock(p);
+      $('pValueLegend').innerHTML = ''; $('pValueNote').textContent = '';
       return;
     }
     var role = (GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
@@ -1250,6 +1277,7 @@
     }
     h += lead ? '<p class="read-lead">' + lead + '</p>' : '';
     h += '<div class="chart value-chart" id="pValueChart"></div>';
+    h += buyBlock(p);
     el.innerHTML = h;
     valueChart(p);
   }

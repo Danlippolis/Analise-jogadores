@@ -190,6 +190,17 @@ class FakeApi:
     def get(self, endpoint: str, **params) -> dict:
         self.requests_used += 1
         self.calls.append((endpoint, params))
+        if endpoint == "transfers":
+            # cada jogador do time chegou em 2025: o primeiro por € 2.5M, o segundo emprestado, o resto sem info
+            lu = next((l for f in self.fixtures for l in self.lineups(f["fixture"]["id"])
+                       if str(l["team"]["id"]) == str(params["team"])), None)
+            resp = []
+            for n, e in enumerate((lu or {}).get("startXI", [])):
+                kind = "€ 2.5M" if n == 0 else "Loan" if n == 1 else "N/A"
+                resp.append({"player": {"id": e["player"]["id"]}, "transfers": [
+                    {"date": "2025-07-01", "type": kind, "teams": {"in": {"id": int(params["team"]), "name": lu["team"]["name"]},
+                                                                  "out": {"id": 1, "name": "Antigo FC"}}}]})
+            return {"get": "transfers", "errors": [], "results": len(resp), "response": resp}
         if endpoint == "fixtures" and "ids" in params:
             ids = str(params["ids"]).split("-")
             assert len(ids) <= 20, "a API aceita até 20 ids"

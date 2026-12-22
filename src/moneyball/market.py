@@ -87,8 +87,10 @@ def sync_market(conn: psycopg.Connection, client: httpx.Client | None = None, fo
     client = client or httpx.Client(timeout=180, follow_redirects=True)
     try:
         tags = []
-        for f in ("players.csv.gz", "player_valuations.csv.gz"):
+        for f in ("players.csv.gz", "player_valuations.csv.gz", "transfers.csv.gz"):
             h = client.head(base + f)
+            if f == "transfers.csv.gz" and h.status_code == 404:
+                continue
             h.raise_for_status()
             tags.append(h.headers.get("etag") or h.headers.get("last-modified") or "")
         tag = "|".join(tags)
@@ -107,7 +109,24 @@ def sync_market(conn: psycopg.Connection, client: httpx.Client | None = None, fo
             if tid in wanted and v["date"] >= SINCE and v.get("market_value_in_eur"):
                 values.append((tid, v["date"][:10], int(float(v["market_value_in_eur"])),
                                v.get("current_club_name") or None, v.get("player_club_domestic_competition_id") or None))
+        by_tid = {tid: pid for pid, (tid, _) in links.items()}
+        transfers = []
+        try:
+            for t in _csv(client, base + "transfers.csv.gz"):
+                pid = by_tid.get(int(t["player_id"]))
+                if pid is None or not t.get("transfer_date") or t["transfer_date"] < "2010-01-01" or not t.get("to_club_name"):
+                    continue
+                fee = t.get("transfer_fee")
+                fee = None if fee in (None, "") else int(float(fee))
+                transfers.append((pid, t["transfer_date"][:10], t.get("from_club_name") or None, t["to_club_name"],
+                                  fee if fee else None, "compra" if fee else ("sem custo" if fee == 0 else "nao divulgado")))
+        except httpx.HTTPError as e:      # arquivo opcional: sem ele, fica só sem o custo da contratação
+            log.warning("transferências da base aberta: não baixou (%s)", e)
         with conn.transaction():
+            conn.execute("DELETE FROM core.transfer WHERE source = 'transfermarkt'")
+            with conn.cursor() as cur:
+                cur.executemany("""INSERT INTO core.transfer (source, player_id, transfer_date, from_club, to_club, fee_eur, kind)
+                                   VALUES ('transfermarkt', %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""", transfers)
             conn.execute("DELETE FROM core.external_id WHERE source = 'transfermarkt' AND entity = 'player'")
             with conn.cursor() as cur:
                 cur.executemany("""INSERT INTO core.external_id (source, entity, external_id, internal_id)
@@ -123,9 +142,10 @@ def sync_market(conn: psycopg.Connection, client: httpx.Client | None = None, fo
                         cp.write_row(row)
             conn.execute("UPDATE etl.setting SET value = %s WHERE key = 'tm_etag'", (tag,))
         last = max((v[1] for v in values), default=None)
-        log.info("valor de mercado: %s de %s jogadores casados, %s valores (último em %s)",
-                 len(links), len(ours), len(values), last)
-        return {"skipped": False, "linked": len(links), "players": len(ours), "values": len(values), "last": last}
+        log.info("valor de mercado: %s de %s jogadores casados, %s valores (último em %s), %s transferências",
+                 len(links), len(ours), len(values), last, len(transfers))
+        return {"skipped": False, "linked": len(links), "players": len(ours), "values": len(values), "last": last,
+                "transfers": len(transfers)}
     finally:
         if own:
             client.close()
@@ -155,3 +175,27 @@ def sync_fx(conn: psycopg.Connection, client: httpx.Client | None = None, today:
                             ON CONFLICT (currency, rate_date) DO UPDATE SET brl = EXCLUDED.brl""", (d, brl))
     last = conn.execute("SELECT rate_date, brl FROM core.fx_rate WHERE currency = 'EUR' ORDER BY rate_date DESC LIMIT 1").fetchone()
     return {"new": len(rows), "last": last}
+
+
+FEE = re.compile(r"(€|&euro;|eur)?\s*([\d]+(?:[.,]\d+)?)\s*([MK])\b\s*(€)?", re.I)
+
+
+def parse_api_fee(text: str | None) -> tuple[str, int | None]:
+    """'€ 1.1M' / '7.6M €' / '95K' / 'Free' / 'Loan' / 'N/A' / 'Transfer' -> (kind, valor em euro).
+    Libra e dólar ficam como não divulgado (sem câmbio confiável na data)."""
+    t = (text or "").strip()
+    low = t.lower()
+    if not t or low in ("n/a", "-", "transfer", "€ n/a", "swap", "player swap", "raise"):
+        return "nao divulgado", None
+    if "loan" in low or "empr" in low:
+        return "emprestimo", None
+    if "free" in low or "livre" in low:
+        return "sem custo", None
+    if "£" in t or "&pound;" in low or "$" in t:
+        return "nao divulgado", None
+    m = FEE.search(t)
+    if not m:
+        return "nao divulgado", None
+    value = float(m.group(2).replace(",", "."))
+    value *= 1_000_000 if m.group(3).upper() == "M" else 1_000
+    return ("compra", int(value)) if value > 0 else ("sem custo", None)
