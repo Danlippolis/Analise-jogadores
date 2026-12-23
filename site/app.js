@@ -533,6 +533,22 @@
   }
   function refOn(r) { return ui.skRef[r.k] !== false; }
   function refVal(ref, sk) { var i = D.skills.indexOf(sk); return ref && fin(ref.v[i]) ? ref.v[i] : null; }
+  // fases do jogo → skills → métricas. Goleiro começa pelo gol; os demais pela posse (construção → finalização)
+  var PHASES = [
+    { phase: 'Gol', sk: 'gk_defesas', title: 'Defesas', keys: ['saves90', 'save_pct'] },
+    { phase: 'Gol', sk: 'gk_vazado', title: 'Gols evitados', keys: ['conceded90'] },
+    { phase: 'Com a bola', sk: 'passe', title: 'Construção', keys: ['passes90'] },
+    { phase: 'Com a bola', sk: 'drible', title: 'Progressão', keys: ['dribbles90', 'dribble_pct', 'fouls_drawn90'] },
+    { phase: 'Com a bola', sk: 'criacao', title: 'Criação', keys: ['key_passes90', 'assists90'] },
+    { phase: 'Com a bola', sk: 'finalizacao', title: 'Finalização', keys: ['shots90', 'shots_on90', 'shot_on_pct', 'conversion', 'goals90', 'np_goals90', 'ga90'] },
+    { phase: 'Sem a bola', sk: 'defesa', title: 'Recuperação', keys: ['tackles90', 'interceptions90', 'recoveries90', 'blocks90', 'dribbled_past90'] },
+    { phase: 'Sem a bola', sk: 'duelos', title: 'Duelos', keys: ['duels_won90', 'duel_pct'] },
+    { phase: 'Sem a bola', sk: 'disciplina', title: 'Disciplina', keys: ['fouls_committed90', 'cards90'] },
+    { phase: 'Geral', sk: null, title: 'Nota da API', keys: ['rating'] }
+  ];
+  function metricPhases(p) {
+    return isGK(p.group) ? PHASES : PHASES.filter(function (g) { return g.phase !== 'Gol'; }).concat(PHASES.filter(function (g) { return g.phase === 'Gol'; }));
+  }
   function playerSk(p, sk) { var x = p.sk[sk.key]; return x && fin(x[1]) ? x[1] : null; }
   function refsShown(refs) { return SK_REFS.filter(function (r) { return refs[r.k] && refOn(r) && !(r.k === 'c' && refs[r.k].same); }); }
 
@@ -741,14 +757,30 @@
     $('pBars')._p = p; $('pBars')._refs = refs;
 
     var gkeys = (D.weights[p.group] || []).map(function (w) { return w[0]; });
-    var mkeys = gkeys.concat(Object.keys(p.m).filter(function (k) { return gkeys.indexOf(k) < 0; }));
+    // métricas na ordem das fases do jogo, agrupadas pela skill de que fazem parte (nota da skill no cabeçalho)
+    var phases = metricPhases(p), seen = {};
+    var mrow = function (k) {
+      seen[k] = 1;
+      return '<tr><td class="l">' + esc(label(k)) + (gkeys.indexOf(k) >= 0 ? ' <span class="tag">perfil</span>' : '') + (MET[k] && MET[k].dir < 0 ? ' <small>(menos é melhor)</small>' : '') + '</td>' +
+        '<td>' + fmt(k, val(p, k)) + '</td><td style="' + pctBg(pct(p, k)) + '">' + (fin(pct(p, k)) ? NF[0].format(pct(p, k)) : '—') + '</td>' +
+        '<td style="' + pctBg(pctCountry(p, k)) + '">' + (fin(pctCountry(p, k)) ? NF[0].format(pctCountry(p, k)) : '—') + '</td>' +
+        '<td style="' + pctBg(pctAdj(p, k)) + '">' + (fin(pctAdj(p, k)) ? NF[0].format(pctAdj(p, k)) : '—') + '</td></tr>';
+    };
+    var has = function (k) { return k in p.m || gkeys.indexOf(k) >= 0; };
+    var lastPhase = null, body = '';
+    phases.forEach(function (g) {
+      var ks = g.keys.filter(has);
+      if (!ks.length) return;
+      if (g.phase !== lastPhase) { body += '<tr class="mphase"><td class="l" colspan="5">' + esc(g.phase) + '</td></tr>'; lastPhase = g.phase; }
+      var sk = g.sk && D.skills.filter(function (x) { return x.key === g.sk; })[0], sv = sk ? playerSk(p, sk) : null;
+      body += '<tr class="mgrp"><td class="l" colspan="5"><b>' + esc(sk ? sk.label : g.title) + '</b>' + (sk && g.title !== sk.label ? ' <small>' + esc(g.title.toLowerCase()) + '</small>' : '') +
+        (fin(sv) ? '<span class="mskill" title="Nota da skill ' + esc(sk.label) + ' (0 a 100, contra os da mesma função em todas as ligas)">skill <b>' + NF[0].format(sv) + '</b></span>' : '') + '</td></tr>';
+      body += ks.map(mrow).join('');
+    });
+    var rest = Object.keys(p.m).concat(gkeys).filter(function (k, i, a) { return a.indexOf(k) === i && !seen[k]; });
+    if (rest.length) body += '<tr class="mphase"><td class="l" colspan="5">Outras</td></tr>' + rest.map(mrow).join('');
     $('pMetrics').innerHTML = '<thead><tr><th class="l">Métrica</th><th>Valor</th><th title="Percentil entre os da mesma função na própria competição">Liga</th><th title="Percentil entre os da mesma função em todas as competições do país, com o nível de cada uma">País</th><th title="Percentil entre os da mesma função em todas as ligas carregadas, com o nível de cada uma">Mundo</th></tr></thead><tbody>' +
-      mkeys.map(function (k) {
-        return '<tr><td class="l">' + esc(label(k)) + (gkeys.indexOf(k) >= 0 ? ' <span class="tag">perfil</span>' : '') + (MET[k] && MET[k].dir < 0 ? ' <small>(menos é melhor)</small>' : '') + '</td>' +
-          '<td>' + fmt(k, val(p, k)) + '</td><td style="' + pctBg(pct(p, k)) + '">' + (fin(pct(p, k)) ? NF[0].format(pct(p, k)) : '—') + '</td>' +
-          '<td style="' + pctBg(pctCountry(p, k)) + '">' + (fin(pctCountry(p, k)) ? NF[0].format(pctCountry(p, k)) : '—') + '</td>' +
-          '<td style="' + pctBg(pctAdj(p, k)) + '">' + (fin(pctAdj(p, k)) ? NF[0].format(pctAdj(p, k)) : '—') + '</td></tr>';
-      }).join('') + '</tbody>';
+      body + '</tbody>';
 
     var eligible = p.mins >= D.settings.minMinutes;
     var keys = gkeys.filter(function (k) { return fin(pctAdj(p, k)); });
