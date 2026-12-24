@@ -205,7 +205,7 @@ def main(argv: list[str] | None = None) -> None:
                 from .pitchapi import PitchApi, sync as pitch_sync
                 db.migrate(conn)
                 with PitchApi(key, max_requests=a.max_requests) as api:
-                    print(json.dumps(pitch_sync(conn, api), ensure_ascii=False))
+                    print(json.dumps(pitch_sync(conn, api), ensure_ascii=False, default=float))
                 if a.refresh:
                     print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
         elif a.cmd == "refresh":
