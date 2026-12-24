@@ -1269,6 +1269,9 @@
     if (rest.length) body += '<tr class="mphase"><td class="l" colspan="5">Outras</td></tr>' + rest.map(mrow).join('');
     $('pMetrics').innerHTML = '<thead><tr><th class="l">Métrica</th><th>Valor</th><th title="Percentil entre os da mesma função na própria competição">Liga</th><th title="Percentil entre os da mesma função em todas as competições do país, com o nível de cada uma">País</th><th title="Percentil entre os da mesma função em todas as ligas carregadas, com o nível de cada uma">Mundo</th></tr></thead><tbody>' +
       body + '</tbody>';
+    $('pMetricsView').textContent = p._view === 'all'
+      ? 'Combinado: valor = número real da temporada inteira; percentis = os de cada função que ele fez (contra os jogadores dela), pesados pelos minutos. '
+      : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + ': valor = número real desses jogos; percentis contra os ' + (GROUPS[p.group] || p.group).toLowerCase() + '. ' : '';
     renderRead(p);
   }
 
@@ -1314,7 +1317,7 @@
       var list = rs.map(function (b) { return (ROLE[b[0]] || b[0]).toLowerCase() + ' <b>' + NF[0].format(b[3]) + '</b> (' + b[2] + ' jogo' + (b[2] > 1 ? 's' : '') + ', ' + fmt('mins', b[1]) + ' min)'; }).join(', ');
       byRole = D.settings.roleBlend
         ? '<p class="read-lead">Ele jogou em mais de uma função, então o score junta a nota de cada uma, pesada pelos minutos: ' + list + '. ' +
-          (p.base && fin(p.base[0]) ? 'Julgado só como ' + esc(ROLE[p.group] || p.group).toLowerCase() + ' na temporada inteira, ficaria em ' + NF[0].format(p.base[0]) + '. ' : '') +
+          (p.base && fin(p.base[0]) ? 'Julgado só como ' + esc(ROLE[(p._orig || p).group] || (p._orig || p).group).toLowerCase() + ' na temporada inteira, ficaria em ' + NF[0].format(p.base[0]) + '. ' : '') +
           'Cada função é comparada com os jogadores dela e usa os pesos dela. Nos jogos em que entrou do banco a escalação não diz a casa, então eles contam na função principal.</p>'
         : '<p class="hint">Por função de cada jogo: ' + list + '. É só informativo: o score combinado ainda não entra na conta porque não previu o ano seguinte tão bem quanto o de uma função só (card "O score prevê o ano seguinte?").</p>';
     }
