@@ -172,10 +172,38 @@ def transfers(conn: psycopg.Connection) -> dict[int, list]:
     return res
 
 
+def role_views(conn: psycopg.Connection) -> dict[int, list]:
+    """Score por função de cada jogo, por temporada com score combinado: blocos
+    [função, minutos, jogos, score mundo, liga, país, {métrica: [valor, pct liga, pct mundo, pct país]},
+     {skill: [liga, mundo, país]}]. O perfil usa para a tabela de métricas e o radar por função e combinados."""
+    num = lambda v: None if v is None else round(float(v), 4)  # noqa: E731
+    mets, sks = defaultdict(dict), defaultdict(dict)
+    for pid, comp, season, role, metric, v, pl, pw, pc in conn.execute(
+            """SELECT player_id, competition_id, season, role, metric, value, percentile, percentile_adj, percentile_country
+               FROM mart.player_role_metric"""):
+        mets[(pid, comp, season, role)][metric] = [num(v), num(pl), num(pw), num(pc)]
+    for pid, comp, season, role, sk, own, adj, ctry in conn.execute(
+            "SELECT player_id, competition_id, season, role, skill, own_level, adj_level, country_level FROM mart.player_role_skill"):
+        sks[(pid, comp, season, role)][sk] = [num(own), num(adj), num(ctry)]
+    out: dict[int, dict] = defaultdict(dict)
+    for pid, comp, season, role, mins, matches, sa, sc, sco in conn.execute(
+            """SELECT rs.player_id, rs.competition_id, rs.season, rs.role, rs.minutes, rs.matches,
+                      rs.score_adj, rs.score, rs.score_country
+               FROM mart.player_role_score rs
+               JOIN mart.player_role_blend b USING (player_id, competition_id, season)
+               ORDER BY rs.minutes DESC"""):
+        k = (pid, comp, season, role)
+        out[pid].setdefault((comp, season), []).append(
+            [role, mins, matches, num(sa), num(sc), num(sco), mets.get(k, {}), sks.get(k, {})])
+    return {pid: [{"c": c, "s": s, "b": b} for (c, s), b in v.items()] for pid, v in out.items()}
+
+
 def write(conn: psycopg.Connection, folder: Path) -> dict:
     data = build(conn)
     for pid, ts in transfers(conn).items():      # transferências vão no mesmo arquivo do jogo a jogo
         data.setdefault(pid, {"v": 1, "s": []})["t"] = ts
+    for pid, rv in role_views(conn).items():     # métricas e skills por função de cada jogo
+        data.setdefault(pid, {"v": 1, "s": []})["r"] = rv
     folder.mkdir(parents=True, exist_ok=True)
     total = 0
     for pid, d in data.items():

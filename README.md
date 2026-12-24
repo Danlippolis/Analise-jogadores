@@ -246,3 +246,10 @@ jogadores que jogaram em mais de uma função, contra os dois alvos no ano t+1, 
 `role_blend_fixed` força). `mart.player_score_final` entrega o score que vale, e é dele que leem o card, a
 temporada e os modelos de valor. O perfil mostra a nota de cada função e o card "O score prevê o ano seguinte?"
 mostra o teste.
+
+No perfil, quem tem score combinado ganha um seletor "Ver a temporada: Combinado · Volante · Meia central…". Ele
+muda a leitura da temporada (contribuições), o radar e as barras de skills e a tabela de métricas. Por função: os
+números reais dos jogos naquela função e os percentis contra os jogadores dela (`mart.player_role_metric`,
+`mart.player_role_skill`). Combinado: os percentis e as skills de cada função pesados pelos minutos, e as médias de
+referência do radar também pesadas pelos minutos em cada função. Os dados vão no arquivo do jogador (`m/<id>.json`,
+campo `r`).

@@ -727,60 +727,8 @@
     $('pSelTitle').innerHTML = 'Temporada selecionada: <b>' + esc(c.name + ' ' + seasonLabel(c, c.season)) + '</b> · ' + esc(p.team) + ' · ' + esc(ROLE[p.group] || p.group) +
       ' · ' + fmt('mins', p.mins) + ' min' + smallTag(p);
 
-    var refs = skillRefs(p), hasSk = skills.some(function (k) { return fin(playerSk(p, k)); });
-    var gname = (GROUPS[p.group] || p.group).toLowerCase();
-    $('pRadar').innerHTML = hasSk ? profileRadar(p, skills, refs) : '<p class="hint">Com ' + fmt('mins', p.mins) + ' min o jogador fica abaixo de ' + D.settings.scoreMinMinutes + ' min, e as skills não são calculadas.</p>';
-    $('pRadar')._p = p; $('pRadar')._refs = refs;
-    $('pLegend').innerHTML = !hasSk ? '' : '<span><i style="background:var(--s1)"></i>' + esc(p.name) + '</span>' +
-      SK_REFS.map(function (r) {
-        var ref = refs[r.k]; if (!ref) return '';
-        var on = refOn(r), same = r.k === 'c' && ref.same;
-        return '<button type="button" class="toggle" data-ref="' + r.k + '" aria-pressed="' + on + '" title="' + (on ? 'Esconder' : 'Mostrar') + ' a média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga') + ' (' + ref.n + ' jogadores)">' +
-          '<i class="ln" style="border-top-color:' + r.color + (r.dash ? ';border-top-style:dashed' : '') + '"></i>Média ' + r.label.toLowerCase() + (same ? ' = liga' : '') + '</button>';
-      }).join('');
-    var others = D.competitions.filter(function (x) { return x.season === p.season; });
-    var rc = refs.l ? refs.l.n : 0, rn = refs.c ? refs.c.n : 0, rw = refs.w ? refs.w.n : 0;
-    $('pScaleNote').innerHTML = !hasSk ? '' :
-      'Tudo na mesma escala: percentil entre os ' + esc(gname) + ' de todas as ligas carregadas em ' + p.season + ', com a produção ajustada ao nível de cada liga (' +
-      esc(others.map(function (x) { return x.name + ' ' + NF[2].format(x.strength); }).join(', ')) + '). As linhas são a média dos ' + esc(gname) + ' com ' + D.settings.minMinutes +
-      '+ min nessa temporada: da liga (' + rc + '), do país (' + rn + ') e do mundo (' + rw + '). A do mundo fica perto de 50 por construção; a da liga mostra o patamar dela.' +
-      (small(p) ? ' <b>Amostra pequena:</b> ' + esc(relText(p.rel)) + '.' : '');
-
-    $('pBars').innerHTML = !hasSk ? '<p class="hint">Sem skills: minutos abaixo do mínimo.</p>' : skills.map(function (sk) {
-      var v = playerSk(p, sk), vis = refsShown(refs).filter(function (r) { return fin(refVal(refs[r.k], sk)); });
-      return '<div class="bar-row sk" data-sk="' + sk.key + '"><span>' + esc(sk.label) + '</span>' +
-        '<span class="track">' + (fin(v) ? '<i class="fill" style="width:' + v.toFixed(0) + '%"></i>' : '') +
-        vis.map(function (r) { return '<i class="ref" style="left:calc(' + refVal(refs[r.k], sk).toFixed(1) + '% - 1.5px);background:' + r.color + '"></i>'; }).join('') + '</span>' +
-        '<span class="num"><b>' + (fin(v) ? NF[0].format(v) : '—') + '</b><small>' +
-        vis.map(function (r) { return '<i class="sw" style="background:' + r.color + '"></i>' + NF[0].format(refVal(refs[r.k], sk)); }).join(' ') + '</small></span></div>';
-    }).join('') + (hasSk ? '<p class="hint">Barra: o jogador. Traços: ' + refsShown(refs).map(function (r) { return 'média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga'); }).join(', ') + '. Passe o mouse para ver a diferença.</p>' : '');
-    $('pBars')._p = p; $('pBars')._refs = refs;
-
+    renderRoleView(p);
     var gkeys = (D.weights[p.group] || []).map(function (w) { return w[0]; });
-    // métricas na ordem das fases do jogo, agrupadas pela skill de que fazem parte (nota da skill no cabeçalho)
-    var phases = metricPhases(p), seen = {};
-    var mrow = function (k) {
-      seen[k] = 1;
-      return '<tr><td class="l">' + esc(label(k)) + (gkeys.indexOf(k) >= 0 ? ' <span class="tag">perfil</span>' : '') + (MET[k] && MET[k].dir < 0 ? ' <small>(menos é melhor)</small>' : '') + '</td>' +
-        '<td>' + fmt(k, val(p, k)) + '</td><td style="' + pctBg(pct(p, k)) + '">' + (fin(pct(p, k)) ? NF[0].format(pct(p, k)) : '—') + '</td>' +
-        '<td style="' + pctBg(pctCountry(p, k)) + '">' + (fin(pctCountry(p, k)) ? NF[0].format(pctCountry(p, k)) : '—') + '</td>' +
-        '<td style="' + pctBg(pctAdj(p, k)) + '">' + (fin(pctAdj(p, k)) ? NF[0].format(pctAdj(p, k)) : '—') + '</td></tr>';
-    };
-    var has = function (k) { return k in p.m || gkeys.indexOf(k) >= 0; };
-    var lastPhase = null, body = '';
-    phases.forEach(function (g) {
-      var ks = g.keys.filter(has);
-      if (!ks.length) return;
-      if (g.phase !== lastPhase) { body += '<tr class="mphase"><td class="l" colspan="5">' + esc(g.phase) + '</td></tr>'; lastPhase = g.phase; }
-      var sk = g.sk && D.skills.filter(function (x) { return x.key === g.sk; })[0], sv = sk ? playerSk(p, sk) : null;
-      body += '<tr class="mgrp"><td class="l" colspan="5"><b>' + esc(sk ? sk.label : g.title) + '</b>' + (sk && g.title !== sk.label ? ' <small>' + esc(g.title.toLowerCase()) + '</small>' : '') +
-        (fin(sv) ? '<span class="mskill" title="Nota da skill ' + esc(sk.label) + ' (0 a 100, contra os da mesma função em todas as ligas)">skill <b>' + NF[0].format(sv) + '</b></span>' : '') + '</td></tr>';
-      body += ks.map(mrow).join('');
-    });
-    var rest = Object.keys(p.m).concat(gkeys).filter(function (k, i, a) { return a.indexOf(k) === i && !seen[k]; });
-    if (rest.length) body += '<tr class="mphase"><td class="l" colspan="5">Outras</td></tr>' + rest.map(mrow).join('');
-    $('pMetrics').innerHTML = '<thead><tr><th class="l">Métrica</th><th>Valor</th><th title="Percentil entre os da mesma função na própria competição">Liga</th><th title="Percentil entre os da mesma função em todas as competições do país, com o nível de cada uma">País</th><th title="Percentil entre os da mesma função em todas as ligas carregadas, com o nível de cada uma">Mundo</th></tr></thead><tbody>' +
-      body + '</tbody>';
 
     var eligible = p.mins >= D.settings.minMinutes;
     var keys = gkeys.filter(function (k) { return fin(pctAdj(p, k)); });
@@ -795,7 +743,6 @@
       return '<a class="simlink" href="#perfil-' + q.id + '"><span class="head">' + avatar(q, 'sm') + '<b>' + esc(q.name) + '</b></span><small>' + esc(q.team) + ' · ' + esc(qc.name) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') + ' · ' + fmt('mins', q.mins) + ' min</small>' +
         '<small>Semelhança <b style="color:var(--text)">' + NF[0].format(r.sim) + '</b> · score ' + fmt('score', q.score) + '</small><span class="bar"><i style="width:' + Math.max(0, r.sim).toFixed(0) + '%"></i></span></a>';
     }).join('') + '</div>';
-    renderRead(p);
     renderValue(p);
     renderGames(p);
     renderTransfers(p);
@@ -1141,6 +1088,11 @@
       tip(gameTip(ch._rows[+t.getAttribute('data-g')]), e);
     });
     gm.addEventListener('mouseleave', untip);
+    $('pRoleView').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-rv]'), el = $('pRoleView'); if (!b || !el._p) return;
+      ui.roleView = b.getAttribute('data-rv');
+      renderRoleView(el._p);
+    });
     $('pLegend').addEventListener('click', function (e) {
       var b = e.target.closest('[data-ref]'); if (!b) return;
       var k = b.getAttribute('data-ref'), next = Object.assign({}, ui.skRef);
@@ -1194,6 +1146,132 @@
   // Tudo calculado aqui com os números da temporada: contribuição de cada métrica do perfil = peso da métrica ×
   // (percentil no mundo − 50); a soma, mais 50, é o score mundo (salvo métricas sem dado).
   function ordinal(n) { return n + 'º'; }
+
+  // ---------- score pela função de cada jogo: a mesma seção (leitura, skills, métricas) por função ou combinada ----------
+  // blocos vindos do arquivo m/<id>.json: [função, minutos, jogos, mundo, liga, país, {métrica: [v, liga, mundo, país]}, {skill: [liga, mundo, país]}]
+  function roleBlocks(p) {
+    if (!D.settings.roleBlend) return null;
+    var g = GAMES[p.id];
+    if (!g || g === 'loading' || !g.r) return null;
+    var e = g.r.filter(function (x) { return x.c === p.comp && x.s === p.season; })[0];
+    return e && e.b.length > 1 ? e.b : null;
+  }
+  function roleViewPlayer(p) {
+    var bl = roleBlocks(p);
+    if (!bl) return p;
+    var v = ui.roleView || 'all', b = bl.filter(function (x) { return x[0] === v; })[0];
+    var q = Object.assign({}, p, { _orig: p, _blocks: bl, _view: b ? v : 'all' });
+    if (b) {
+      q.group = b[0]; q.mins = b[1]; q._matches = b[2]; q.scoreAdj = b[3]; q.score = b[4]; q.scoreCountry = b[5];
+      q.m = b[6]; q.sk = b[7]; q._refs = skillRefs(q);
+      return q;
+    }
+    var avg = function (get) {
+      var sum = 0, w = 0;
+      bl.forEach(function (x) { var y = get(x); if (fin(y)) { sum += y * x[1]; w += x[1]; } });
+      return w ? sum / w : null;
+    };
+    q.m = {};
+    Object.keys(p.m).concat(Object.keys(bl[0][6])).forEach(function (k) {
+      if (q.m[k]) return;
+      var own = p.m[k] || [];
+      var pick = function (i) { var y = avg(function (x) { return x[6][k] && x[6][k][i]; }); return fin(y) ? y : own[i]; };
+      q.m[k] = [fin(own[0]) ? own[0] : (bl[0][6][k] || [])[0], pick(1), pick(2), pick(3)];
+    });
+    q.sk = {};
+    Object.keys(p.sk).concat(Object.keys(bl[0][7])).forEach(function (k) {
+      if (q.sk[k]) return;
+      var own = p.sk[k] || [];
+      q.sk[k] = [0, 1, 2].map(function (i) { var y = avg(function (x) { return x[7][k] && x[7][k][i]; }); return fin(y) ? y : own[i]; });
+    });
+    // médias de referência: as de cada função, pesadas pelos minutos dele em cada uma
+    var refs = {}, parts = bl.map(function (x) { return { w: x[1], r: skillRefs(Object.assign({}, p, { group: x[0] })) }; });
+    ['l', 'c', 'w'].forEach(function (rk) {
+      var have = parts.filter(function (x) { return x.r[rk]; });
+      if (!have.length) return;
+      var vals = D.skills.map(function (sk, i) {
+        var sum = 0, w = 0;
+        have.forEach(function (x) { var y = x.r[rk].v[i]; if (fin(y)) { sum += y * x.w; w += x.w; } });
+        return w ? sum / w : null;
+      });
+      refs[rk] = { v: vals, n: have.reduce(function (a, x) { return a + x.r[rk].n; }, 0), same: have.every(function (x) { return x.r[rk].same; }) };
+    });
+    q._refs = refs;
+    return q;
+  }
+  function renderRoleSelector(p) {
+    var bl = roleBlocks(p), el = $('pRoleView');
+    el.hidden = !bl;
+    if (!bl) return;
+    var cur = ui.roleView || 'all';
+    if (cur !== 'all' && !bl.some(function (x) { return x[0] === cur; })) cur = ui.roleView = 'all';
+    el._p = p;
+    el.innerHTML = '<span class="lbl">Ver a temporada</span>' + [['all', 'Combinado', bl.reduce(function (a, x) { return a + x[1]; }, 0)]].concat(bl.map(function (x) { return [x[0], ROLE[x[0]] || x[0], x[1], x[2]]; }))
+      .map(function (o) {
+        return '<button type="button" data-rv="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '" title="' + (o[0] === 'all' ? 'Cada função contra os jogadores dela, pesada pelos minutos' : (o[3] + ' jogo' + (o[3] > 1 ? 's' : '') + ' nessa função')) + '">' +
+          esc(o[1]) + ' <small>' + fmt('mins', o[2]) + ' min</small></button>';
+      }).join('');
+  }
+  function renderRoleView(p0) {
+    renderRoleSelector(p0);
+    var p = roleViewPlayer(p0), c = compOf(p0), skills = skillList(p0);
+    var refs = p._refs || skillRefs(p), hasSk = skills.some(function (k) { return fin(playerSk(p, k)); });
+    var gname = p._view === 'all' ? 'jogadores de cada função que ele fez' : (GROUPS[p.group] || p.group).toLowerCase();
+    $('pRadar').innerHTML = hasSk ? profileRadar(p, skills, refs) : '<p class="hint">Com ' + fmt('mins', p.mins) + ' min o jogador fica abaixo de ' + D.settings.scoreMinMinutes + ' min, e as skills não são calculadas.</p>';
+    $('pRadar')._p = p; $('pRadar')._refs = refs;
+    $('pLegend').innerHTML = !hasSk ? '' : '<span><i style="background:var(--s1)"></i>' + esc(p.name) + '</span>' +
+      SK_REFS.map(function (r) {
+        var ref = refs[r.k]; if (!ref) return '';
+        var on = refOn(r), same = r.k === 'c' && ref.same;
+        return '<button type="button" class="toggle" data-ref="' + r.k + '" aria-pressed="' + on + '" title="' + (on ? 'Esconder' : 'Mostrar') + ' a média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga') + ' (' + ref.n + ' jogadores)">' +
+          '<i class="ln" style="border-top-color:' + r.color + (r.dash ? ';border-top-style:dashed' : '') + '"></i>Média ' + r.label.toLowerCase() + (same ? ' = liga' : '') + '</button>';
+      }).join('');
+    var others = D.competitions.filter(function (x) { return x.season === p.season; });
+    var rc = refs.l ? refs.l.n : 0, rn = refs.c ? refs.c.n : 0, rw = refs.w ? refs.w.n : 0;
+    $('pScaleNote').innerHTML = !hasSk ? '' :
+      'Tudo na mesma escala: percentil entre os ' + esc(gname) + ' de todas as ligas carregadas em ' + p.season + ', com a produção ajustada ao nível de cada liga (' +
+      esc(others.map(function (x) { return x.name + ' ' + NF[2].format(x.strength); }).join(', ')) + '). As linhas são a média dos ' + esc(gname) + ' com ' + D.settings.minMinutes +
+      '+ min nessa temporada: da liga (' + rc + '), do país (' + rn + ') e do mundo (' + rw + '). A do mundo fica perto de 50 por construção; a da liga mostra o patamar dela.' +
+      (small(p) ? ' <b>Amostra pequena:</b> ' + esc(relText(p.rel)) + '.' : '');
+
+    $('pBars').innerHTML = !hasSk ? '<p class="hint">Sem skills: minutos abaixo do mínimo.</p>' : skills.map(function (sk) {
+      var v = playerSk(p, sk), vis = refsShown(refs).filter(function (r) { return fin(refVal(refs[r.k], sk)); });
+      return '<div class="bar-row sk" data-sk="' + sk.key + '"><span>' + esc(sk.label) + '</span>' +
+        '<span class="track">' + (fin(v) ? '<i class="fill" style="width:' + v.toFixed(0) + '%"></i>' : '') +
+        vis.map(function (r) { return '<i class="ref" style="left:calc(' + refVal(refs[r.k], sk).toFixed(1) + '% - 1.5px);background:' + r.color + '"></i>'; }).join('') + '</span>' +
+        '<span class="num"><b>' + (fin(v) ? NF[0].format(v) : '—') + '</b><small>' +
+        vis.map(function (r) { return '<i class="sw" style="background:' + r.color + '"></i>' + NF[0].format(refVal(refs[r.k], sk)); }).join(' ') + '</small></span></div>';
+    }).join('') + (hasSk ? '<p class="hint">Barra: o jogador. Traços: ' + refsShown(refs).map(function (r) { return 'média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga'); }).join(', ') + '. Passe o mouse para ver a diferença.</p>' : '');
+    $('pBars')._p = p; $('pBars')._refs = refs;
+
+    var gkeys = (D.weights[p.group] || []).map(function (w) { return w[0]; });
+    // métricas na ordem das fases do jogo, agrupadas pela skill de que fazem parte (nota da skill no cabeçalho)
+    var phases = metricPhases(p), seen = {};
+    var mrow = function (k) {
+      seen[k] = 1;
+      return '<tr><td class="l">' + esc(label(k)) + (gkeys.indexOf(k) >= 0 ? ' <span class="tag">perfil</span>' : '') + (MET[k] && MET[k].dir < 0 ? ' <small>(menos é melhor)</small>' : '') + '</td>' +
+        '<td>' + fmt(k, val(p, k)) + '</td><td style="' + pctBg(pct(p, k)) + '">' + (fin(pct(p, k)) ? NF[0].format(pct(p, k)) : '—') + '</td>' +
+        '<td style="' + pctBg(pctCountry(p, k)) + '">' + (fin(pctCountry(p, k)) ? NF[0].format(pctCountry(p, k)) : '—') + '</td>' +
+        '<td style="' + pctBg(pctAdj(p, k)) + '">' + (fin(pctAdj(p, k)) ? NF[0].format(pctAdj(p, k)) : '—') + '</td></tr>';
+    };
+    var has = function (k) { return k in p.m || gkeys.indexOf(k) >= 0; };
+    var lastPhase = null, body = '';
+    phases.forEach(function (g) {
+      var ks = g.keys.filter(has);
+      if (!ks.length) return;
+      if (g.phase !== lastPhase) { body += '<tr class="mphase"><td class="l" colspan="5">' + esc(g.phase) + '</td></tr>'; lastPhase = g.phase; }
+      var sk = g.sk && D.skills.filter(function (x) { return x.key === g.sk; })[0], sv = sk ? playerSk(p, sk) : null;
+      body += '<tr class="mgrp"><td class="l" colspan="5"><b>' + esc(sk ? sk.label : g.title) + '</b>' + (sk && g.title !== sk.label ? ' <small>' + esc(g.title.toLowerCase()) + '</small>' : '') +
+        (fin(sv) ? '<span class="mskill" title="Nota da skill ' + esc(sk.label) + ' (0 a 100, contra os da mesma função em todas as ligas)">skill <b>' + NF[0].format(sv) + '</b></span>' : '') + '</td></tr>';
+      body += ks.map(mrow).join('');
+    });
+    var rest = Object.keys(p.m).concat(gkeys).filter(function (k, i, a) { return a.indexOf(k) === i && !seen[k]; });
+    if (rest.length) body += '<tr class="mphase"><td class="l" colspan="5">Outras</td></tr>' + rest.map(mrow).join('');
+    $('pMetrics').innerHTML = '<thead><tr><th class="l">Métrica</th><th>Valor</th><th title="Percentil entre os da mesma função na própria competição">Liga</th><th title="Percentil entre os da mesma função em todas as competições do país, com o nível de cada uma">País</th><th title="Percentil entre os da mesma função em todas as ligas carregadas, com o nível de cada uma">Mundo</th></tr></thead><tbody>' +
+      body + '</tbody>';
+    renderRead(p);
+  }
+
   function renderRead(p) {
     var el = $('pRead'), role = (GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
     if (!fin(p.scoreAdj)) {
@@ -1207,10 +1285,26 @@
       var v = pctAdj(p, w[0]);
       return { k: w[0], w: w[1] / tot, pc: v, c: fin(v) ? w[1] / tot * (v - 50) : null };
     }).filter(function (x) { return fin(x.c); }).sort(function (a, b) { return b.c - a.c; });
+    if (p._view === 'all') {
+      // combinado: em cada função, peso dela × (percentil contra os dela − 50), pesado pelos minutos
+      var totMin = p._blocks.reduce(function (a, x) { return a + x[1]; }, 0), acc = {};
+      p._blocks.forEach(function (x) {
+        var wr = D.weights[x[0]] || [], tr = wr.reduce(function (a, w) { return a + w[1]; }, 0);
+        wr.forEach(function (w) {
+          var m = x[6][w[0]], v = m && m[2];
+          if (!fin(v)) return;
+          var a = acc[w[0]] = acc[w[0]] || { k: w[0], w: 0, c: 0, ps: 0, pw: 0 };
+          var share = x[1] / totMin;
+          a.w += share * w[1] / tr; a.c += share * w[1] / tr * (v - 50); a.ps += v * share * w[1] / tr; a.pw += share * w[1] / tr;
+        });
+      });
+      parts = Object.keys(acc).map(function (k) { var a = acc[k]; return { k: k, w: a.w, pc: a.ps / a.pw, c: a.c }; })
+        .sort(function (a, b) { return b.c - a.c; });
+    }
     // posição entre os da mesma função na competição (quem tem o mínimo de minutos)
     var peers = D.players.filter(function (q) { return q.comp === p.comp && q.season === p.season && q.group === p.group && q.mins >= D.settings.minMinutes && fin(q.score); })
       .sort(function (a, b) { return b.score - a.score; });
-    var pos = peers.indexOf(p);
+    var pos = p._view && p._view !== 'all' ? -1 : peers.indexOf(p._orig || p);
     var lead = 'Score mundo <b>' + NF[0].format(p.scoreAdj) + '</b> (a média dos ' + esc(role) + ' de todas as ligas é 50)' +
       (fin(p.score) ? ' e <b>' + NF[0].format(p.score) + '</b> na liga' : '') +
       (pos >= 0 ? ', ' + ordinal(pos + 1) + ' de ' + peers.length + ' ' + esc(role) + ' com ' + D.settings.minMinutes + '+ min em ' + esc(c ? c.name : '') : '') + '. ';
@@ -1229,7 +1323,8 @@
     if (down.length) lead += 'O que mais puxou para baixo: ' + down.slice(0, 3).map(function (x) { return esc(label(x.k).toLowerCase()) + ' (' + sgn(x.c, 1) + ')'; }).join(', ') + '.';
     var max = Math.max.apply(null, parts.map(function (x) { return Math.abs(x.c); }).concat([1]));
     var h = '<p class="read-lead">' + lead + '</p>' + byRole;
-    h += '<h3 class="sub">' + (byRole && D.settings.roleBlend ? 'O que formou o score de ' + esc(ROLE[p.group] || p.group).toLowerCase() + ' (temporada inteira, sem separar as funções)' : 'O que formou o score') + '</h3><div class="contrib">' + parts.map(function (x) {
+    h += '<h3 class="sub">' + (p._view === 'all' ? 'O que formou o score combinado' : p._view ? 'O que formou o score como ' + esc(ROLE[p.group] || p.group).toLowerCase() + ' (' + p._matches + ' jogo' + (p._matches > 1 ? 's' : '') + ', ' + fmt('mins', p.mins) + ' min)'
+      : byRole && D.settings.roleBlend ? 'O que formou o score de ' + esc(ROLE[p.group] || p.group).toLowerCase() + ' (temporada inteira, sem separar as funções)' : 'O que formou o score') + '</h3><div class="contrib">' + parts.map(function (x) {
       var w = 50 * Math.abs(x.c) / max;
       return '<div class="crow" title="Percentil ' + NF[0].format(x.pc) + ' no mundo · peso ' + NF[0].format(100 * x.w) + '% do perfil · ' + sgn(x.c, 1) + ' ponto(s) no score">' +
         '<span class="cl">' + esc(label(x.k)) + ' <small>p' + NF[0].format(x.pc) + ' · ' + NF[0].format(100 * x.w) + '%</small></span>' +
@@ -1495,7 +1590,7 @@
       el.innerHTML = '<p class="hint">Carregando os jogos…</p>'; $('pGamesLegend').innerHTML = ''; $('pGamesNote').textContent = '';
       fetch(D.matchBase + p.id + '.json').then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
-        .then(function (d) { GAMES[p.id] = d; if (P.key === key(p)) { renderGames(p); renderTransfers(p); renderValue(p); } });
+        .then(function (d) { GAMES[p.id] = d; if (P.key === key(p)) { renderGames(p); renderTransfers(p); renderValue(p); if (roleBlocks(p)) renderRoleView(p); } });
       return;
     }
     if (GAMES[p.id] === 'loading') return;

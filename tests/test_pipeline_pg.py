@@ -1092,3 +1092,9 @@ def test_role_split_blends_by_match_role(conn):
     assert data["settings"]["roleBlend"] is True
     p = next(q for q in data["players"] if q["id"] == pid and q["season"] == season)
     assert p["scoreAdj"] == float(blend) and len(p["rs"]) >= 2 and p["base"][0] is not None
+    # métricas e skills por função vão no arquivo do jogador
+    from moneyball import matches
+    rv = matches.role_views(conn)[pid]
+    blk = next(x for x in rv if x["c"] == comp and x["s"] == season)["b"]
+    assert len(blk) >= 2 and all(b[6] and b[7] for b in blk)
+    assert all(0 <= v[1] <= 100 for b in blk for v in b[6].values() if v[1] is not None)

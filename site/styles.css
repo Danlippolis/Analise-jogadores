@@ -304,3 +304,11 @@ table.transfers td.l { max-width: 260px; white-space: normal; }
 .rank tr.mgrp .mskill { margin-left: 10px; font-size: 12px; color: var(--muted); }
 .rank tr.mgrp .mskill b { color: var(--text); }
 .rank tr.mphase:hover td, .rank tr.mgrp:hover td { background-image: none; }
+
+/* perfil: ver a temporada combinada ou por função de cada jogo */
+.role-view { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 4px; }
+.role-view .lbl { font-size: 12px; color: var(--muted); margin-right: 4px; }
+.role-view button { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 999px; padding: 5px 11px; font-size: 13px; cursor: pointer; }
+.role-view button small { color: var(--muted); }
+.role-view button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.role-view button[aria-pressed="true"] small { color: var(--accent-ink); opacity: .85; }

@@ -31,6 +31,7 @@ import psycopg
 log = logging.getLogger(__name__)
 
 FIELD_ROLES = ("cb", "fb", "dm", "b2b", "am", "w", "st")
+GK_ONLY = ("saves90", "conceded90", "save_pct")
 
 # métrica → (sucessos, tentativas) a partir das somas do bloco; tentativas None = por 90 minutos
 def _match_metrics(t: dict) -> dict[str, tuple[float, float | None]]:
@@ -123,18 +124,26 @@ def compute(conn: psycopg.Connection) -> dict:
         weights[prof][metric] = w
     strength = dict(conn.execute("SELECT competition_id, strength::float FROM mart.competition_level"))
     country = dict(conn.execute("SELECT competition_id, country FROM core.competition"))
+    skill_w: dict[str, dict[str, float]] = defaultdict(dict)
+    for sk, metric, w in conn.execute(
+            """SELECT m.skill, m.metric, m.weight::float FROM mart.skill_metric m JOIN mart.skill_def d USING (skill)
+               WHERE d.applies <> 'gk'"""):
+        skill_w[sk][metric] = w
     # temporadas com score de jogadores de campo e função conhecida
     groups = {(p, c, s): g for p, c, s, g in conn.execute(
         """SELECT g.player_id, g.competition_id, g.season, g.position_group FROM mart.player_group g
            JOIN mart.player_score sc USING (player_id, competition_id, season)
            WHERE sc.score IS NOT NULL AND g.position_group = ANY(%s)""", (list(FIELD_ROLES),))}
     seasons = sorted({s for _, _, s in groups})
-    chunks_out, blend_out = [], []
+    chunks_out, blend_out, metrics_out, skills_out = [], [], [], []
     for season in seasons:
-        _season(conn, season, cfg, kind, weights, strength, country, groups, chunks_out, blend_out)
+        _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups, chunks_out, blend_out,
+                metrics_out, skills_out)
     with conn.transaction():
         conn.execute("DELETE FROM mart.player_role_score")
         conn.execute("DELETE FROM mart.player_role_blend")
+        conn.execute("DELETE FROM mart.player_role_metric")
+        conn.execute("DELETE FROM mart.player_role_skill")
         with conn.cursor() as cur:
             cur.executemany("""INSERT INTO mart.player_role_score (player_id, competition_id, season, role, minutes, matches,
                                                                    score, score_adj, score_country, coverage)
@@ -142,12 +151,24 @@ def compute(conn: psycopg.Connection) -> dict:
             cur.executemany("""INSERT INTO mart.player_role_blend (player_id, competition_id, season, score, score_adj,
                                                                    score_country, minutes, roles)
                                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", blend_out)
+            cur.executemany("""INSERT INTO mart.player_role_metric (player_id, competition_id, season, role, metric, value,
+                                                                    percentile, percentile_adj, percentile_country)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", metrics_out)
+            cur.executemany("""INSERT INTO mart.player_role_skill (player_id, competition_id, season, role, skill,
+                                                                   own_level, adj_level, country_level)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", skills_out)
     res = {"blended": len(blend_out), "chunks": len(chunks_out)}
     log.info("score por função de cada jogo: %s temporadas separadas em %s blocos", res["blended"], res["chunks"])
     return res
 
 
-def _season(conn, season, cfg, kind, weights, strength, country, groups, chunks_out, blend_out):
+def _level(pcts: dict[str, float], ws: dict[str, float]) -> float | None:
+    avail = {m: w for m, w in ws.items() if pcts.get(m) is not None}
+    return round(sum(w * pcts[m] for m, w in avail.items()) / sum(avail.values()), 1) if avail else None
+
+
+def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups, chunks_out, blend_out,
+            metrics_out, skills_out):
     # jogo a jogo da temporada, com a casa na escalação (só titulares têm casa)
     rows = conn.execute(
         f"""SELECT ms.player_id, f.competition_id, ms.minutes, ms.rating, {', '.join('ms.' + c for c in STAT_COLS)},
@@ -229,17 +250,20 @@ def _season(conn, season, cfg, kind, weights, strength, country, groups, chunks_
                 total[c] += t[c]
         tot_vals = _match_metrics(total)
         s = strength.get(comp, 1.0)
-        res = {}
+        res, cand_chunks, cand_metrics, cand_skills = {}, [], [], []
         for role, t in parts.items():
             vals = _match_metrics(t)
             pct_l, pct_w, pct_c = {}, {}, {}
-            for metric in weights.get(role, {}):
+            for metric in kind:
+                if metric in GK_ONLY:
+                    continue
                 d, kd = kind[metric]
                 o = own.get((pid, comp, metric))
                 if o is None:
                     continue
                 v_season, vp_season, vm_season, att_season = o
                 key = (comp, role, metric)
+                shown = vals[metric][0] if metric in vals else v_season
                 if metric in vals:
                     val, att = vals[metric]
                     mt = tot_vals.get(metric, (None, None))[0]
@@ -264,14 +288,20 @@ def _season(conn, season, cfg, kind, weights, strength, country, groups, chunks_
                     va = 6 + (vm - 6) * s
                 pct_w[metric] = pct(ref_world, (role, metric), va * d, pid)
                 pct_c[metric] = pct(ref_country, (country.get(comp), role, metric), va * d, pid)
+                cand_metrics.append((pid, comp, season, role, metric, shown, pct_l[metric], pct_w[metric], pct_c[metric]))
+            for sk, ws in skill_w.items():
+                cand_skills.append((pid, comp, season, role, sk, _level(pct_l, ws), _level(pct_w, ws), _level(pct_c, ws)))
             sc, cov = _score(pct_l, weights[role])
             sa, _ = _score(pct_w, weights[role])
             sco, _ = _score(pct_c, weights[role])
             res[role] = (t["minutes"], t["matches"], sc, sa, sco, cov)
-            chunks_out.append((pid, comp, season, role, t["minutes"], t["matches"], sc, sa, sco, round(cov, 2)))
+            cand_chunks.append((pid, comp, season, role, t["minutes"], t["matches"], sc, sa, sco, round(cov, 2)))
         ok = {r: v for r, v in res.items() if v[2] is not None and v[3] is not None and v[4] is not None}
         if len(ok) < 2:
             continue
+        chunks_out.extend(cand_chunks)
+        metrics_out.extend(cand_metrics)
+        skills_out.extend(cand_skills)
         mins = sum(v[0] for v in ok.values())
         avg = lambda i: round(sum(v[0] * v[i] for v in ok.values()) / mins, 1)
         blend_out.append((pid, comp, season, avg(2), avg(3), avg(4), mins, len(ok)))
