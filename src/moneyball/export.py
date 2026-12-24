@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -70,8 +71,17 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             "m": {}, "sk": {},
         }
     num = lambda v: None if v is None else float(v)  # noqa: E731
-    # score pela função de cada jogo: blocos [função, minutos, jogos, mundo, liga, país] e o score de uma função só
+    # score pela função de cada jogo: blocos [função, minutos, jogos, mundo, liga, país, {métrica do perfil da
+    # função: [valor, pct liga, pct mundo, pct país]}]; o ranking por função usa o bloco no lugar da temporada
     blend_on = settings.get("role_blend") == "1"
+    role_m = defaultdict(dict)
+    for pid, comp, season, role, metric, v, pl, pw, pc in conn.execute(
+            """SELECT rm.player_id, rm.competition_id, rm.season, rm.role, rm.metric, rm.value, rm.percentile,
+                      rm.percentile_adj, rm.percentile_country
+               FROM mart.player_role_metric rm
+               JOIN mart.profile_weight w ON w.profile = rm.role AND w.metric = rm.metric AND w.weight > 0"""):
+        if v is not None:
+            role_m[(pid, comp, season, role)][metric] = [round(float(v), 3), num(pl), num(pw), num(pc)]
     for pid, comp, season, role, mins, matches, sc, sa, sco in conn.execute(
             """SELECT player_id, competition_id, season, role, minutes, matches, score, score_adj, score_country
                FROM mart.player_role_score rs
@@ -80,7 +90,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                ORDER BY minutes DESC"""):
         p = players.get((pid, comp, season))
         if p is not None and p["scoreAdj"] is not None:
-            p.setdefault("rs", []).append([role, mins, matches, num(sa), num(sc), num(sco)])
+            p.setdefault("rs", []).append([role, mins, matches, num(sa), num(sc), num(sco),
+                                           role_m.get((pid, comp, season, role), {})])
     if blend_on:
         for p in players.values():
             if p.get("rs"):
@@ -246,6 +257,12 @@ def pack(data: dict, local_photos: set[str] | None = None) -> dict:
         q["sk"] = [None if k not in p["sk"] else [_int(x) for x in p["sk"][k]] for k in sk]
         while q["m"] and q["m"][-1] is None:
             q["m"].pop()
+        if p.get("rs"):   # métricas de cada bloco por função também em lista, na ordem de "metrics"
+            q["rs"] = [[*b[:6], [None if k not in b[6] else [b[6][k][0], *(_int(x) for x in b[6][k][1:])] for k in mk]]
+                       if len(b) > 6 else b for b in p["rs"]]
+            for b in q["rs"]:
+                while len(b) > 6 and b[6] and b[6][-1] is None:
+                    b[6].pop()
         while q["sk"] and q["sk"][-1] is None:
             q["sk"].pop()
         if p.get("photo"):
@@ -269,6 +286,9 @@ def unpack(data: dict) -> dict:
         p = dict(q)
         p["m"] = {k: v for k, v in zip(mk, q.get("m") or []) if v is not None}
         p["sk"] = {k: v for k, v in zip(sk, q.get("sk") or []) if v is not None}
+        if q.get("rs"):
+            p["rs"] = [[*b[:6], {k: v for k, v in zip(mk, b[6] or []) if v is not None}] if len(b) > 6 else b
+                       for b in q["rs"]]
         if "ph" in p:
             base = data.get("photoBase")
             p["photo"] = f"{base}{p.pop('ph')}.webp" if base else f"https://media.api-sports.io/football/players/{p.pop('ph')}.png"

@@ -56,7 +56,8 @@
     var d = (pc - 50) / 50, a = Math.min(0.42, Math.abs(d) * 0.42);
     return 'background:rgba(var(' + (d >= 0 ? '--pos' : '--neg') + '),' + a.toFixed(3) + ')';
   }
-  function key(p) { return p.comp + '|' + p.season + '|' + p.id; }
+  // linha do ranking por função (roleRows) tem chave própria: o mesmo jogador aparece em mais de uma função
+  function key(p) { return p._rk || (p.comp + '|' + p.season + '|' + p.id); }
   // abaixo do mínimo de minutos o score existe, mas boa parte dele é a média da função
   function small(p) { return p.mins < D.settings.minMinutes && fin(p.score); }
   function relText(r) { return fin(r) ? NF[0].format(100 * r) + '% do número é do próprio jogador; o resto é a média da função' : ''; }
@@ -75,14 +76,40 @@
 
   // ---------- recorte atual ----------
 
-  var C = {};
+  var C = {}, ROLE_ROWS = {};
+  // Quem jogou em mais de uma função (score combinado) entra no ranking de cada uma, com os minutos, o score e as
+  // métricas só dos jogos naquela função (mart.player_role_score/metric) — a mesma conta da visão por função do
+  // perfil. A produção pelo preço dessas linhas sai da mesma conta do perfil (valueView).
+  function roleRows(comp, pool) {
+    if (ROLE_ROWS[comp]) return ROLE_ROWS[comp];
+    var out = [];
+    pool.forEach(function (p) {
+      var bl = D.settings.roleBlend && (p.rs || []).filter(function (b) { return fin(b[3]); });
+      if (!bl || bl.length < 2) { out.push(p); return; }
+      bl.forEach(function (b) {
+        var q = Object.assign({}, p, { group: b[0], mins: b[1], _matches: b[2], scoreAdj: b[3], score: b[4], scoreCountry: b[5],
+          m: b[6] || {}, _season: p, _view: b[0], _orig: p, _blocks: bl, _rk: key(p) + '|' + b[0], groupSrc: null });
+        var vv = valueView(q); q.vp = vv.vp; q.vfm = vv.vp ? vv.vp[0] : null;
+        out.push(q);
+      });
+    });
+    return (ROLE_ROWS[comp] = out);
+  }
+  function roleTag(p) {
+    if (!p._season) return '';
+    var other = p._blocks.filter(function (b) { return b[0] !== p.group; }).map(function (b) { return (ROLE[b[0]] || b[0]).toLowerCase() + ' ' + fmt('mins', b[1]) + ' min'; });
+    return ' <span class="tag role-split" title="Score, minutos e números só dos ' + p._matches + ' jogos como ' + esc((ROLE[p.group] || p.group).toLowerCase()) +
+      '. Na temporada também jogou de ' + esc(other.join(', ')) + '; o score combinado da temporada é ' + fmt('scoreAdj', p._season.scoreAdj) + ' no mundo.">+ ' +
+      esc(p._blocks.filter(function (b) { return b[0] !== p.group; }).map(function (b) { return (ROLE[b[0]] || b[0]).toLowerCase(); }).join(', ')) + '</span>';
+  }
   function slice() {
     var comp = ui.comp, pool = D.players.filter(function (p) { return p.comp + '|' + p.season === comp; });
+    var split = roleRows(comp, pool);
     var groups = {};
     // só funções com alguém no mínimo de minutos do score: as outras não teriam ranking
-    pool.forEach(function (p) { if (p.mins >= D.settings.minMinutes) groups[p.group] = (groups[p.group] || 0) + 1; });
+    split.forEach(function (p) { if (p.mins >= D.settings.minMinutes) groups[p.group] = (groups[p.group] || 0) + 1; });
     if (!groups[ui.group]) ui.group = groups.dm ? 'dm' : Object.keys(groups).sort(byOrder)[0];
-    var inGroup = pool.filter(function (p) { return p.group === ui.group; });
+    var inGroup = split.filter(function (p) { return p.group === ui.group; });
     var keys = (D.weights[ui.group] || []).map(function (w) { return w[0]; });
     var q = ui.search.trim().toLowerCase(), ageMax = +ui.ageMax || 0;
     var shown = inGroup.filter(function (p) {
@@ -93,10 +120,10 @@
     });
     var ranked = inGroup.filter(function (p) { return fin(p.score) && p.mins >= D.settings.minMinutes; }).sort(function (a, b) { return b.score - a.score; });
     var rank = {}; ranked.forEach(function (p, i) { rank[key(p)] = i + 1; });
-    var byKey = {}; pool.forEach(function (p) { byKey[key(p)] = p; });
+    var byKey = {}; pool.forEach(function (p) { byKey[key(p)] = p; }); split.forEach(function (p) { byKey[key(p)] = p; });
     ui.sel = ui.sel.filter(function (k) { return byKey[k]; });
     if (!ui.sel.length && ranked.length) ui.sel = [key(ranked[0])];
-    C = { pool: pool, groups: groups, inGroup: inGroup, keys: keys, shown: shown, ranked: ranked, rank: rank, byKey: byKey,
+    C = { pool: pool, split: split, groups: groups, inGroup: inGroup, keys: keys, shown: shown, ranked: ranked, rank: rank, byKey: byKey,
       hasWage: inGroup.some(function (p) { return fin(p.wage); }), hasValue: inGroup.some(function (p) { return fin(p.value); }) };
   }
 
@@ -267,7 +294,7 @@
     $('simName').textContent = base ? base.name : '—';
     if (!base) { $('similar').innerHTML = ''; return; }
     var keys = (D.weights[base.group] || []).map(function (w) { return w[0]; }).filter(function (k) { return fin(pct(base, k)); });
-    var cands = C.pool.filter(function (p) { return p !== base && p.group === base.group && p.mins >= D.settings.minMinutes; });
+    var cands = C.split.filter(function (p) { return p.id !== base.id && p.group === base.group && p.mins >= D.settings.minMinutes; });
     var res = cands.map(function (p) {
       var n = 0, s = 0;
       keys.forEach(function (k) { if (fin(pct(p, k))) { n++; s += Math.pow(pct(p, k) - pct(base, k), 2); } });
@@ -314,7 +341,8 @@
     rows.slice(0, 400).forEach(function (p) {
       var k = key(p), on = ui.sel.indexOf(k) >= 0;
       h += '<tr data-key="' + esc(k) + '" class="' + (on ? 'on' : '') + '"><td class="dim">' + (C.rank[k] || '—') + '</td>' +
-        '<td class="l"><div class="who">' + avatar(p) + '<div><a class="pn" href="#perfil-' + p.id + '" title="Abrir perfil">' + esc(p.name) + '</a>' + (p.teams > 1 ? ' <span class="tag" title="Jogou por mais de um time na temporada">' + p.teams + ' times</span>' : '') +
+        '<td class="l"><div class="who">' + avatar(p) + '<div><a class="pn" href="#perfil-' + p.id + '" title="Abrir perfil' + (p._season ? ' na visão ' + esc((ROLE[p.group] || p.group).toLowerCase()) : '') + '"' +
+          (p._season ? ' data-rv="' + p.group + '" data-pk="' + esc(key(p._season)) + '"' : '') + '>' + esc(p.name) + '</a>' + roleTag(p) + (p.teams > 1 ? ' <span class="tag" title="Jogou por mais de um time na temporada">' + p.teams + ' times</span>' : '') +
           (p.groupSrc === 'stats' ? ' <span class="tag" title="Poucos jogos como titular: função estimada pelas estatísticas">est.</span>' : '') + smallTag(p) + '<span class="pc">' + esc(p.team) + (p.nat ? ' · ' + esc(p.nat) : '') + '</span></div></div></td>' +
         '<td>' + (fin(p.age) ? p.age : '—') + '</td><td>' + fmt('mins', p.mins) + '</td>' +
         '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' : '<span class="dim">—</span>') + '</td>' +
@@ -378,7 +406,11 @@
     $('table').addEventListener('click', function (e) {
       var th = e.target.closest('th[data-sort]');
       if (th) { var k = th.getAttribute('data-sort'); if (ui.sortKey === k) ui.sortDir = -ui.sortDir; else { ui.sortKey = k; ui.sortDir = ['rank', 'name', 'age'].indexOf(k) >= 0 ? 1 : -1; } renderTable(); save(); return; }
-      if (e.target.closest('a')) return; // link do nome abre o perfil
+      var a = e.target.closest('a');
+      if (a) {   // link do nome abre o perfil; da linha de uma função, já na visão daquela função e temporada
+        if (a.hasAttribute('data-rv')) { ui.roleView = a.getAttribute('data-rv'); P.id = +a.getAttribute('href').replace('#perfil-', ''); P.key = a.getAttribute('data-pk'); }
+        return;
+      }
       var tr = e.target.closest('tr[data-key]'); if (tr) toggle(tr.getAttribute('data-key'));
     });
     $('selList').addEventListener('click', function (e) { var b = e.target.closest('[data-unsel]'); if (b) toggle(b.getAttribute('data-unsel')); });
@@ -1140,6 +1172,10 @@
       (p.m || []).forEach(function (v, i) { if (v) m[mk[i]] = v; });
       (p.sk || []).forEach(function (v, i) { if (v) s[sk[i]] = v; });
       p.m = m; p.sk = s;
+      (p.rs || []).forEach(function (b) {
+        if (!Array.isArray(b[6])) return;
+        var bm = {}; b[6].forEach(function (v, i) { if (v) bm[mk[i]] = v; }); b[6] = bm;
+      });
       if (p.ph != null) { p.photo = data.photoBase ? data.photoBase + p.ph + '.webp' : 'https://media.api-sports.io/football/players/' + p.ph + '.png'; delete p.ph; }
     });
     // valor de mercado em euro, como a Transfermarkt publica
