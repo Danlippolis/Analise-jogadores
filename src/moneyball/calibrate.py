@@ -102,10 +102,10 @@ def fit_level_scale(conn: psycopg.Connection, theta: dict[int, float]) -> dict:
              WHERE pa.eligible AND d.kind IN ('per90', 'rate') AND pa.value IS NOT NULL
                AND pa.position_group NOT IN ('gk', 'GK')),
            p AS (SELECT a.*, percent_rank() OVER (PARTITION BY l, season, g, metric ORDER BY o) AS pc FROM a),
-           sc AS (SELECT p.l, p.player_id, p.competition_id, p.season, p.g, sum(w.weight * p.pc) / sum(w.weight) AS s
-                  FROM p JOIN mart.profile_weight w ON w.profile = p.g AND w.metric = p.metric
+           sc AS (SELECT p.l, p.player_id, p.competition_id, p.season, p.g, sum(w.weight * p.pc) / nullif(sum(w.weight), 0) AS s
+                  FROM p JOIN mart.profile_weight w ON w.profile = p.g AND w.metric = p.metric AND w.weight > 0
                   GROUP BY 1, 2, 3, 4, 5),
-           s AS (SELECT sc.*, th.th FROM sc JOIN th USING (competition_id)),
+           s AS (SELECT sc.*, th.th FROM sc JOIN th USING (competition_id) WHERE sc.s IS NOT NULL),
            pr AS (SELECT a.l, b.th - a.th AS dth, b.s - a.s AS ds, a.competition_id = b.competition_id AS stay,
                          b.season = a.season AS same
                   FROM s a JOIN s b ON b.l = a.l AND b.player_id = a.player_id AND b.g = a.g

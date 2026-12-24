@@ -425,10 +425,12 @@ def fit_weights(conn: psycopg.Connection) -> dict:
             for m, w in v["final"].items():
                 if abs(current.get((role, m), 0) - w) > 0.01:
                     changed = True
-                if m in ADV_METRICS:   # linha nova na primeira vez; peso 0 = fora do score
-                    if w > 0 or (role, m) in current:
+                if m in ADV_METRICS:   # entrou: linha com o peso; não entrou: sem linha (fora do score)
+                    if w > 0:
                         conn.execute("""INSERT INTO mart.profile_weight (profile, metric, weight) VALUES (%s, %s, %s)
                                         ON CONFLICT (profile, metric) DO UPDATE SET weight = EXCLUDED.weight""", (role, m, w))
+                    else:
+                        conn.execute("DELETE FROM mart.profile_weight WHERE profile = %s AND metric = %s", (role, m))
                     continue
                 conn.execute("UPDATE mart.profile_weight SET weight = %s, weight_fit = %s WHERE profile = %s AND metric = %s",
                              (w, v["fit"].get(m), role, m))
