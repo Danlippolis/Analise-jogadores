@@ -671,9 +671,8 @@
       s += '<circle class="hit" data-h="' + i + '" cx="' + x.toFixed(1) + '" cy="' + (fin(v) ? sy(v) : sy(0)).toFixed(1) + '" r="13"/>';
     });
     if (pv && pv._view && pv._view !== 'all' && fin(pv.scoreAdj) && p.season >= y0 && p.season <= y1) {
-      var rx = sx(p.season), ry = sy(pv.scoreAdj), side = rx > W - 140 ? 'end' : 'start';
-      s += '<rect class="vrole" x="' + (rx - 6).toFixed(1) + '" y="' + (ry - 6).toFixed(1) + '" width="12" height="12" transform="rotate(45 ' + rx.toFixed(1) + ' ' + ry.toFixed(1) + ')"/>' +
-        '<text class="vrole-lbl" x="' + (rx + (side === 'end' ? -12 : 12)).toFixed(1) + '" y="' + (ry + 4).toFixed(1) + '" text-anchor="' + side + '">como ' + esc((ROLE[pv.group] || pv.group).toLowerCase()) + ' ' + NF[0].format(pv.scoreAdj) + '</text>';
+      var rx = sx(p.season), ry = sy(pv.scoreAdj);   // o rótulo vai na legenda, para não brigar com os do gráfico
+      s += '<rect class="vrole" x="' + (rx - 6).toFixed(1) + '" y="' + (ry - 6).toFixed(1) + '" width="12" height="12" transform="rotate(45 ' + rx.toFixed(1) + ' ' + ry.toFixed(1) + ')"/>';
     }
     el.innerHTML = s + '</svg>';
     el._hist = hist;
@@ -682,7 +681,8 @@
       return '<button type="button" class="toggle" data-series="' + sr.k + '" aria-pressed="' + on + '" title="' + (on ? 'Esconder ' : 'Mostrar ') + sr.label + '">' +
         (sr.k === 'own' ? '<i class="line"></i>' : '<i style="background:' + sr.color + '"></i>') + sr.label + '</button>';
     }).join('') + (D.settings.scoreMinMinutes < D.settings.minMinutes ? '<span><i style="background:var(--panel);border:1.5px solid var(--s1)"></i>Amostra pequena (' + D.settings.scoreMinMinutes + '–' + (D.settings.minMinutes - 1) + ' min)</span>' : '') +
-      '<span><i style="background:var(--panel);border:1.5px dashed var(--neutral)"></i>Sem score (&lt; ' + D.settings.scoreMinMinutes + ' min)</span>';
+      '<span><i style="background:var(--panel);border:1.5px dashed var(--neutral)"></i>Sem score (&lt; ' + D.settings.scoreMinMinutes + ' min)</span>' +
+      (pv && pv._view && pv._view !== 'all' && fin(pv.scoreAdj) ? '<span><i style="background:var(--panel);border:2px solid var(--accent);transform:rotate(45deg) scale(.8)"></i>' + p.season + ' só como ' + esc((ROLE[pv.group] || pv.group).toLowerCase()) + ': <b>' + NF[0].format(pv.scoreAdj) + '</b></span>' : '');
   }
 
   function renderCareer(p) {
