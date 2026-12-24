@@ -1273,7 +1273,7 @@
     // mesma régua da tabela de transferências: produção média da passagem (até esta temporada) ÷ valor pago,
     // e valor de mercado de hoje contra o valor pago e contra o valor de mercado na chegada
     var rows = D.players.filter(function (q) { return q.id === p.id && q.season <= p.season; });
-    var st = stintOf(p, [b[1]], rows), many = st.seasons.length > 1;
+    var st = stintOf(p, [b[1], b[2]], rows), many = st.seasons.length > 1;
     var span = st.seasons.length ? (many ? st.seasons[0] + '–' + st.seasons[st.seasons.length - 1] : String(st.seasons[0])) : '';
     var rp = fin(st.fair) ? st.fair / b[0] : null, rs = fin(fair) ? fair / b[0] : null, rv = fin(cur) && cur > 0 ? cur / b[0] : null;
     var tr = (GAMES[p.id] && GAMES[p.id].t || []).filter(function (t) { return dayDiff(t[0], b[1]) <= 90; })[0];
@@ -1390,9 +1390,17 @@
   // t = [data, de, para, valor pago em €, tipo, fonte, valor de mercado na chegada]
   var KIND_TXT = { compra: '', 'sem custo': 'sem custo', emprestimo: 'empréstimo', 'nao divulgado': 'não divulgado' };
   function dayDiff(a, b) { return Math.abs(new Date(a) - new Date(b)) / 864e5; }
+  // palavras do nome do clube sem acento nem siglas genéricas: "EC Bahia" e "Bahia" casam, "Botafogo" e "Bahia" não
+  var CLUB_STOP = { ec: 1, fc: 1, sc: 1, cf: 1, ac: 1, sd: 1, sl: 1, cd: 1, ca: 1, se: 1, rc: 1, as: 1, us: 1, ss: 1, afc: 1, club: 1, clube: 1, de: 1, do: 1, da: 1, the: 1, sport: 1, esporte: 1 };
+  function clubWords(n) {
+    return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w && !CLUB_STOP[w]; });
+  }
+  function sameClub(a, b) { var wb = clubWords(b); return clubWords(a).some(function (w) { return wb.indexOf(w) >= 0; }); }
   function stintOf(p, t, rows) {
-    // temporadas carregadas em que a chegada ao time é esta transferência (mesma regra do servidor, 45 dias)
-    var rs = rows.filter(function (q) { return q.buy && dayDiff(q.buy[1], t[0]) <= 90; });
+    // temporadas carregadas em que a chegada ao time é esta transferência: a data bate com a chegada que o servidor
+    // achou para a temporada e o clube de origem também (os dois vêm das mesmas fontes de transferências). Assim uma
+    // volta de empréstimo na véspera da compra não leva a passagem do clube que comprou.
+    var rs = rows.filter(function (q) { return q.buy && dayDiff(q.buy[1], t[0]) <= 90 && (!t[1] || !q.buy[2] || sameClub(t[1], q.buy[2])); });
     var mins = 0, sw = 0, ss = 0, fw = 0, fs = 0, seasons = {};
     rs.forEach(function (q) {
       mins += q.mins; seasons[q.season] = 1;
