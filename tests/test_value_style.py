@@ -1,0 +1,96 @@
+"""Produção pelo preço (value.price_peers/price_check) e teste de estilo (weights.style_test), sem banco."""
+import math
+import random
+
+from moneyball import value, weights
+
+
+def _rows(n=600, seed=1):
+    rnd = random.Random(seed)
+    rows, price = [], {}
+    for i in range(n):
+        lv = rnd.uniform(math.log(2e5), math.log(3e7))
+        age = rnd.uniform(19, 34)
+        # o preço explica pouco do score (como na Série A) e o ruído é grande
+        score = 50 + 2.0 * (lv - 15) + rnd.gauss(0, 12)
+        r = {"player_id": i, "comp": 1, "season": 2022 + i % 5, "group": "dm", "score": score,
+             "minutes": 1500, "age": age}
+        rows.append(r)
+        price[(i, 1, r["season"])] = math.exp(lv)
+    return rows, price
+
+
+def test_price_peers_do_not_lean_on_price():
+    rows, price = _rows()
+    peers = value.price_peers(rows, price, 900, {1})
+    ratio = {}
+    for r in rows:   # a razão antiga: valor típico (só idade e liga, quase) ÷ preço
+        k = (r["player_id"], r["comp"], r["season"])
+        ratio[k] = 3e6 / price[k]
+    chk = value.price_check(rows, price, peers, ratio, 900)
+    assert chk["extra"]["passou"], chk
+    assert abs(chk["value"]) < 0.1
+    assert chk["baseline"] < -0.9                       # a razão antiga cai com o preço por construção
+    assert all(40 <= m <= 60 for m in chk["extra"]["mediana_por_quinto_de_preco"])
+
+
+def test_price_peers_rank_against_same_price():
+    rows, price = _rows()
+    # dois jogadores caros: um produz bem acima do que o preço costuma comprar, outro bem abaixo
+    for pid, score in ((10_000, 85.0), (10_001, 25.0)):
+        r = {"player_id": pid, "comp": 1, "season": 2026, "group": "dm", "score": score, "minutes": 2000, "age": 28}
+        rows.append(r)
+        price[(pid, 1, 2026)] = 2.5e7
+    peers = value.price_peers(rows, price, 900, {1}, fee={(10_000, 1, 2026): 2e5})
+    hi, lo = peers[(10_000, 1, 2026)], peers[(10_001, 1, 2026)]
+    assert hi[0] >= 90 and lo[0] <= 10
+    assert 45 < hi[1] < 65                               # score esperado no preço: perto da linha, não do extremo
+    assert hi[3] >= hi[0] and hi[4] < hi[1]              # pelo valor pago (barato), esperava-se menos dele
+
+
+def test_price_peers_need_a_pool():
+    rows, price = _rows(n=20)
+    assert value.price_peers(rows, price, 900, {1}) == {}
+
+
+class _Data(weights.Data):
+    def __init__(self, seed=3):   # sem banco: times com volantes; 'passes90' acompanha o saldo, 'duel_pct' é ruído
+        rnd = random.Random(seed)
+        self.y, self.pct, self.roster = {}, {}, {}
+        talent = {}
+        for season in (2023, 2024, 2025):
+            for t in range(120):
+                key = (t, 1, season)
+                q = rnd.gauss(0, 1)
+                self.y[key] = q
+                self.roster[key] = []
+                for j in range(2):
+                    pid = t * 10 + j
+                    talent.setdefault(pid, rnd.gauss(0, 1))
+                    pk = (pid, 1, season)
+                    self.pct[pk] = {"role": "dm", "m": {
+                        "passes90": max(0, min(100, 50 + 12 * q + 12 * talent[pid] + rnd.gauss(0, 8))),
+                        "duel_pct": max(0, min(100, 50 + rnd.gauss(0, 25))),
+                    }}
+                    self.roster[key].append((pk, 1000))
+
+
+def test_style_test_drops_noise_and_keeps_signal():
+    d = _Data()
+    keys = [k for k in d.y if k[2] == 2025]
+    res = weights.style_test(d, {"dm": {"passes90": 1.0, "duel_pct": 0.6}}, keys)
+    assert res["dm"]["fora"] == ["duel_pct"]
+    assert res["dm"]["sem_as_que_sairam"]["time"] >= res["dm"]["com_todas"]["time"]
+
+
+def test_style_test_keeps_metric_that_tracks_results():
+    d = _Data()
+    for p in d.pct.values():          # agora o duelo também acompanha o time (e o próprio jogador)
+        p["m"]["duel_pct"] = p["m"]["passes90"]
+    keys = [k for k in d.y if k[2] == 2025]
+    res = weights.style_test(d, {"dm": {"passes90": 1.0, "duel_pct": 0.6}}, keys)
+    assert res["dm"]["fora"] in ([], ["duel_pct"])   # cópia exata: tirar não muda nada, pode sair
+    for p in d.pct.values():
+        p["m"]["passes90"] = 50.0 + (p["m"]["passes90"] - 50) * 0.1 + random.Random(id(p)).gauss(0, 20)
+    res = weights.style_test(d, {"dm": {"passes90": 1.0, "duel_pct": 0.6}}, keys)
+    assert "duel_pct" not in res["dm"]["fora"]

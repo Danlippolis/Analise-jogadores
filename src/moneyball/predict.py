@@ -284,6 +284,16 @@ def run(conn: psycopg.Connection) -> list[dict]:
     team = check_teams(conn)
     if team:
         checks.append(team)
+    style = conn.execute("SELECT value FROM etl.setting WHERE key = 'style_drop'").fetchone()
+    if style and style[0]:
+        import json
+        st = json.loads(style[0])
+        roles = st.get("roles") or {}
+        if roles:
+            checks.append({"check_key": "estilo", "label": "Métricas de estilo no score de volante e meia central",
+                           "n": sum(r.get("times", 0) for r in roles.values()),
+                           "value": float(sum(len(r.get("fora", [])) for r in roles.values())), "baseline": None,
+                           "baseline_label": "Com todas as métricas", "extra": st})
     conn.execute("DELETE FROM mart.predictive_check")
     for c in checks:
         conn.execute("""INSERT INTO mart.predictive_check (check_key, label, n, value, baseline, baseline_label, extra)

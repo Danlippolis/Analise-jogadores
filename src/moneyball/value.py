@@ -362,6 +362,110 @@ def nowcast(rows: list[dict], fair: dict, today: date, widen: float = 0.0) -> tu
         out[k] = tuple(round(base[i] * math.exp(v)) for v in (mid, lo, hi))
     return out, len(pairs)
 
+PEER_K = 60
+PEER_SCALE_LN = 0.5    # distância: meio ln de valor (≈ 1,65×) pesa como...
+PEER_SCALE_AGE = 3.0   # ...três anos de idade
+PEER_MIN_POOL = 40
+SHOW_MINUTES = 450
+
+
+def _local(pool, lnv0: float, age0: float, score0: float, pid0, k: int):
+    """Score esperado de quem custa lnv0 e tem age0 anos, e o percentil de score0 contra ele.
+    pool: (ln valor, idade, score, player_id) em arrays numpy. Os k vizinhos mais perto (sem o próprio jogador,
+    em nenhuma temporada) entram numa regressão local ponderada (tricúbica) score ~ ln(valor) + idade; o
+    percentil é o do resíduo dele entre os resíduos dos vizinhos. A regressão, e não a média dos vizinhos, evita
+    que o mais caro da liga seja comparado só com gente mais barata (e pareça bom por isso)."""
+    import numpy as np
+    lnv, age, score, pid = pool
+    keep = pid != pid0
+    if keep.sum() < PEER_MIN_POOL:
+        return None
+    lv, ag, sc = lnv[keep], age[keep], score[keep]
+    d = np.sqrt(((lv - lnv0) / PEER_SCALE_LN) ** 2 + ((ag - age0) / PEER_SCALE_AGE) ** 2)
+    idx = np.argsort(d)[:k]
+    dd = d[idx]
+    w = (1 - (dd / (dd.max() * 1.0001 + 1e-9)) ** 3) ** 3
+    x = np.column_stack([np.ones(len(idx)), lv[idx] - lnv0, ag[idx] - age0])
+    sw = np.sqrt(w)
+    beta, *_ = np.linalg.lstsq(x * sw[:, None], sc[idx] * sw, rcond=None)
+    resid = sc[idx] - x @ beta
+    mine = score0 - beta[0]
+    pct = 100.0 * (np.sum(resid < mine) + 0.5 * np.sum(resid == mine)) / len(idx)
+    return float(pct), float(beta[0]), int(len(idx))
+
+
+def price_peers(rows: list[dict], price: dict, min_minutes: int, ok: set, k: int = PEER_K,
+                fee: dict | None = None) -> dict:
+    """{chave: (percentil, score esperado, vizinhos, percentil pelo valor pago, esperado pelo valor pago)}.
+    price: {chave: valor de mercado da temporada (estimado de hoje na temporada em andamento)}.
+    Régua: quem tem min_minutes, na mesma competição e função (todas as temporadas). Ganha percentil quem tem
+    score visível (SHOW_MINUTES) e preço. fee: {chave: valor pago na contratação}."""
+    import numpy as np
+    fee = fee or {}
+    pools = defaultdict(list)
+    for r in rows:
+        key = (r["player_id"], r["comp"], r["season"])
+        v = price.get(key)
+        if r["comp"] in ok and v and v > 0 and r["age"] and r["minutes"] >= min_minutes and r["score"] is not None:
+            pools[(r["comp"], r["group"])].append((math.log(v), r["age"], r["score"], r["player_id"]))
+    arr = {g: tuple(np.array(c) for c in zip(*vs)) for g, vs in pools.items() if len(vs) >= PEER_MIN_POOL}
+    out = {}
+    for r in rows:
+        key = (r["player_id"], r["comp"], r["season"])
+        pool = arr.get((r["comp"], r["group"]))
+        if pool is None or not r["age"] or r["score"] is None or r["minutes"] < SHOW_MINUTES:
+            continue
+        v, f = price.get(key), fee.get(key)
+        a = _local(pool, math.log(v), r["age"], r["score"], r["player_id"], k) if v and v > 0 else None
+        b = _local(pool, math.log(f), r["age"], r["score"], r["player_id"], k) if f and f > 0 else None
+        if a or b:
+            out[key] = (*(a or (None, None, None)), *(b[:2] if b else (None, None)))
+    return out
+
+
+def price_check(rows: list[dict], price: dict, peers: dict, ratio: dict, min_minutes: int) -> dict | None:
+    """A régua nova não pode pender para o caro nem para o barato: dentro de cada competição, a mediana do
+    percentil em cada quinto de preço tem de ficar perto de 50, e a correlação com o ln(valor), perto de zero.
+    Mostra a razão antiga (valor pela produção ÷ valor de mercado) ao lado, para comparar."""
+    by = defaultdict(list)
+    for r in rows:
+        key = (r["player_id"], r["comp"], r["season"])
+        if r["minutes"] >= min_minutes and key in peers and peers[key][0] is not None and price.get(key):
+            by[r["comp"]].append((math.log(price[key]), peers[key][0], ratio.get(key)))
+    if sum(len(v) for v in by.values()) < MIN_ROWS:
+        return None
+    quint = [[] for _ in range(5)]
+    old = [[] for _ in range(5)]
+    xs, ys, zs = [], [], []
+    for vs in by.values():
+        vs.sort()
+        n = len(vs)
+        for i, (lv, pct, rt) in enumerate(vs):
+            q = min(4, i * 5 // n)
+            quint[q].append(pct)
+            if rt:
+                old[q].append(rt)
+                zs.append((lv, math.log(rt)))
+            xs.append(lv)
+            ys.append(pct)
+    med = lambda v: sorted(v)[len(v) // 2] if v else None
+
+    def corr(a, b):
+        ma, mb = sum(a) / len(a), sum(b) / len(b)
+        sab = sum((x - ma) * (y - mb) for x, y in zip(a, b))
+        return sab / math.sqrt(sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b))
+
+    new_q = [round(med(q), 1) for q in quint]
+    c_new = corr(xs, ys)
+    c_old = corr([z[0] for z in zs], [z[1] for z in zs]) if len(zs) > 2 else None
+    passed = abs(c_new) <= 0.1 and all(40 <= m <= 60 for m in new_q)
+    return {"check_key": "custo_beneficio", "label": "Produção pelo preço: não pende para o caro nem para o barato",
+            "n": len(xs), "value": round(c_new, 3), "baseline": None if c_old is None else round(c_old, 3),
+            "baseline_label": "Razão antiga (valor pela produção ÷ valor de mercado), correlação com ln(valor)",
+            "extra": {"mediana_por_quinto_de_preco": new_q,
+                      "razao_antiga_por_quinto": [None if not q else round(med(q), 2) for q in old],
+                      "passou": passed}}
+
 
 def run(conn: psycopg.Connection, today: date | None = None) -> dict:
     row = conn.execute("SELECT value FROM etl.setting WHERE key = 'value_min_minutes'").fetchone()
@@ -413,12 +517,23 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
         else:
             final.append((*t, None, None, None, None, None, None, *buys.get(k, (None,) * 5)))
     out = final
+    # produção pelo preço: contra quem custa parecido (o estimado de hoje, se houver, na temporada em andamento)
+    price = {(t[0], t[1], t[2]): (t[9] or t[3]) for t in out if (t[9] or t[3])}
+    fees = {k: b[0] for k, b in buys.items() if b[0]}
+    krow = conn.execute("SELECT value FROM etl.setting WHERE key = 'price_peer_k'").fetchone()
+    peers = price_peers(rows, price, min_minutes, ok, int(krow[0]) if krow else PEER_K, fees)
+    ratios = {(t[0], t[1], t[2]): t[7] for t in out if t[7]}
+    pcheck = price_check(rows, price, peers, ratios, min_minutes)
+    rnd = lambda v: None if v is None else round(v, 1)
+    out = [(*t, *(lambda p: (rnd(p[0]), rnd(p[1]), p[2], rnd(p[3]), rnd(p[4])))(peers.get((t[0], t[1], t[2]), (None,) * 5)))
+           for t in out]
     with conn.transaction():
         conn.execute("DELETE FROM mart.player_value")
         with conn.cursor() as cur, cur.copy("""COPY mart.player_value (player_id, competition_id, season, value_eur, value_date,
                                                   fair_eur, fair_world_eur, ratio, age, est_eur, est_date,
                                                   official_eur, official_date, est_lo_eur, est_hi_eur,
-                                                  buy_fee_eur, buy_date, buy_from, buy_kind, buy_source) FROM STDIN""") as cp:
+                                                  buy_fee_eur, buy_date, buy_from, buy_kind, buy_source,
+                                                  price_pct, price_expected, price_peers, buy_pct, buy_expected) FROM STDIN""") as cp:
             for t in out:
                 cp.write_row(t)
         conn.execute("DELETE FROM mart.value_model")
@@ -428,7 +543,11 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
                     "league": {str(c): b[3 + i] for i, c in enumerate(m["comps"][1:], start=1)} if m["comps"] else None}
             conn.execute("""INSERT INTO mart.value_model (position_group, kind, n, r2, coef) VALUES (%s, %s, %s, %s, %s)""",
                          (group, kind, m["n"], round(m["r2"], 3), Jsonb(coef)))
-        conn.execute("DELETE FROM mart.predictive_check WHERE check_key IN ('valor_mercado', 'valor_estimado')")
+        conn.execute("DELETE FROM mart.predictive_check WHERE check_key IN ('valor_mercado', 'valor_estimado', 'custo_beneficio')")
+        if pcheck:
+            conn.execute("""INSERT INTO mart.predictive_check (check_key, label, n, value, baseline, baseline_label, extra)
+                            VALUES (%(check_key)s, %(label)s, %(n)s, %(value)s, %(baseline)s, %(baseline_label)s, %(extra)s)""",
+                         {**pcheck, "extra": Jsonb(pcheck["extra"])})
         if bt:
             conn.execute("""INSERT INTO mart.predictive_check (check_key, label, n, value, baseline, baseline_label, extra)
                             VALUES ('valor_estimado', 'Erro mediano do valor estimado (teste fora do tempo)', %s, %s, %s,
@@ -440,7 +559,7 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
                             VALUES (%(check_key)s, %(label)s, %(n)s, %(value)s, %(baseline)s, %(baseline_label)s, %(extra)s)""",
                          {**check, "extra": Jsonb(check["extra"])})
     with_value = sum(1 for t in out if t[3])
-    log.info("valor pela produção: %s linhas (%s com valor de mercado), %s modelos; valor estimado: %s (%s)",
-             len(out), with_value, len(models), len(est), bt)
+    log.info("valor pela produção: %s linhas (%s com valor de mercado), %s modelos; valor estimado: %s (%s); "
+             "produção pelo preço: %s (%s)", len(out), with_value, len(models), len(est), bt, len(peers), pcheck)
     return {"rows": len(out), "with_value": with_value, "models": len(models), "check": check,
-            "backtest": bt, "estimated": len(est)}
+            "backtest": bt, "estimated": len(est), "price_check": pcheck}

@@ -17,6 +17,7 @@ fracos, que é o mínimo que se espera dele.
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 from collections import defaultdict
@@ -169,6 +170,93 @@ def fit(data: Data, comp_seasons: set, share: float) -> dict[str, dict[str, floa
     return out
 
 
+# Métricas que podem medir estilo, não rendimento: quem organiza e solta a bola rápido quase não entra em duelo,
+# não dribla e não sofre falta. Para volante e meia central, o teste abaixo decide se elas ficam no score.
+STYLE_CANDIDATES = {
+    "dm": ("duel_pct", "duels_won90", "dribbles90", "fouls_drawn90"),
+    "b2b": ("duel_pct", "duels_won90", "dribbles90", "fouls_drawn90"),
+}
+STYLE_TOL = 0.005
+STYLE_MIN = 30
+
+
+def _player_score(p: dict, w: dict) -> float | None:
+    den = sum(wm for m, wm in w.items() if m in p["m"])
+    return sum(wm * p["m"][m] for m, wm in w.items() if m in p["m"]) / den if den else None
+
+
+def role_team_corr(data: Data, role: str, w: dict, keys: list[tuple]) -> tuple[float | None, int]:
+    """Score médio (por minutos) só dos jogadores da função no time × saldo de gols do time (padronizado na liga)."""
+    xs, ys = [], []
+    for key in keys:
+        s = t = 0.0
+        for pk, mins in data.roster[key]:
+            p = data.pct[pk]
+            if p["role"] != role:
+                continue
+            v = _player_score(p, w)
+            if v is not None:
+                s += mins * v
+                t += mins
+        if t:
+            xs.append(s / t)
+            ys.append(data.y[key])
+    return pearson(xs, ys), len(xs)
+
+
+def role_stability(data: Data, role: str, w: dict) -> tuple[float | None, int]:
+    """Score em t × score em t+1, mesmo jogador na mesma função (percentis na própria liga)."""
+    by = {}
+    for (pid, comp, season), p in data.pct.items():
+        if p["role"] == role:
+            v = _player_score(p, w)
+            if v is not None:
+                by[(pid, season)] = v
+    xs, ys = [], []
+    for (pid, season), v in by.items():
+        if (pid, season + 1) in by:
+            xs.append(v)
+            ys.append(by[(pid, season + 1)])
+    return pearson(xs, ys), len(xs)
+
+
+def style_test(data: Data, trained: dict, test_keys: list[tuple]) -> dict:
+    """Para cada função de STYLE_CANDIDATES: tira as métricas candidatas uma a uma (começando pela que menos faz
+    falta) e mantém fora as que não pioram, fora da amostra, nem a correlação do score da função com o saldo de
+    gols do time (temporada de teste) nem a estabilidade de um ano para o outro, com folga de STYLE_TOL.
+    Fica a métrica que ajuda a separar times bons de ruins ou que é estável: essa mede rendimento."""
+    out = {}
+    for role, cands in STYLE_CANDIDATES.items():
+        w = dict(trained.get(role) or {})
+        cands = [m for m in cands if w.get(m)]
+        if not cands:
+            continue
+        base_c, n_teams = role_team_corr(data, role, w, test_keys)
+        base_s, n_pairs = role_stability(data, role, w)
+        if base_c is None or base_s is None or n_teams < STYLE_MIN or n_pairs < STYLE_MIN:
+            continue   # pouco time ou pouco par: não dá para decidir, fica tudo como está
+
+        def without(ms):
+            ww = {m: v for m, v in w.items() if m not in ms}
+            return role_team_corr(data, role, ww, test_keys)[0], role_stability(data, role, ww)[0]
+
+        single = {m: without({m}) for m in cands}
+        dropped: list[str] = []
+        cur = (base_c, base_s)
+        for m in sorted(cands, key=lambda m: -(single[m][0] or -9) - (single[m][1] or -9)):
+            c, st = without(set(dropped) | {m})
+            if c is not None and st is not None and c >= base_c - STYLE_TOL and st >= base_s - STYLE_TOL:
+                dropped.append(m)
+                cur = (c, st)
+        out[role] = {"times": n_teams, "pares": n_pairs,
+                     "com_todas": {"time": round(base_c, 3), "estabilidade": round(base_s, 3)},
+                     "sem_cada": {m: {"time": None if v[0] is None else round(v[0], 3),
+                                      "estabilidade": None if v[1] is None else round(v[1], 3)} for m, v in single.items()},
+                     "fora": dropped,
+                     "sem_as_que_sairam": {"time": round(cur[0], 3), "estabilidade": round(cur[1], 3)}}
+    return out
+
+
 def fit_weights(conn: psycopg.Connection) -> dict:
     data = Data(conn)
     share = _setting(conn, "weights_prior_share", 0.5)
@@ -211,6 +299,15 @@ def fit_weights(conn: psycopg.Connection) -> dict:
 
         # pesos de produção: ajustados com todas as competições-temporada completas
         prod = fit(data, complete, share)
+        # métricas de estilo: decididas fora da amostra com os pesos do treino; as que saem ficam com peso 0
+        style = style_test(data, {r: v["final"] for r, v in fit(data, train, share).items()}, test_keys)
+        for role, res in style.items():
+            for m in res["fora"]:
+                if m in prod.get(role, {}).get("final", {}):
+                    prod[role]["final"][m] = 0.0
+        conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES ('style_drop', %s, 'teste de estilo (weights.py)')
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
+                     (json.dumps({"test_season": test, "roles": style}),))
         current = {(r, m): float(w) for r, m, w in conn.execute(
             "SELECT profile, metric, weight FROM mart.profile_weight WHERE profile = ANY(%s)", (list(ROLES),))}
         changed = False
@@ -220,5 +317,6 @@ def fit_weights(conn: psycopg.Connection) -> dict:
                     changed = True
                 conn.execute("UPDATE mart.profile_weight SET weight = %s, weight_fit = %s WHERE profile = %s AND metric = %s",
                              (w, v["fit"].get(m), role, m))
-    log.info("pesos: validação em %s (%s times) %s; mudou=%s", test, len(test_keys), validation, changed)
-    return {"changed": changed, "validation": validation, "test_season": test, "teams": len(test_keys)}
+    log.info("pesos: validação em %s (%s times) %s; estilo %s; mudou=%s", test, len(test_keys), validation,
+             json.dumps(style), changed)
+    return {"changed": changed, "validation": validation, "test_season": test, "teams": len(test_keys), "style": style}

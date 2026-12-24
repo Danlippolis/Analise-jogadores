@@ -36,7 +36,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     metrics = conn.execute("SELECT metric, label_pt, direction, kind FROM mart.metric_def ORDER BY metric").fetchall()
     weights: dict[str, list] = {}
     for profile, metric, weight in conn.execute("SELECT profile, metric, weight FROM mart.profile_weight ORDER BY profile, weight DESC, metric"):
-        weights.setdefault(profile, []).append([metric, float(weight)])
+        if float(weight) > 0:   # peso 0: métrica tirada do score (teste de estilo, weights.py)
+            weights.setdefault(profile, []).append([metric, float(weight)])
     settings = dict(conn.execute("SELECT key, value FROM etl.setting").fetchall())
     # score só a partir da minutagem em que ele se mostrou confiável (predict.py); abaixo, só as estatísticas
     show_min = min(int(float(settings.get("score_show_minutes", 450))), int(settings.get("min_minutes", 450)))
@@ -97,10 +98,12 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
-    for pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi, bf, bd, bfrom, bk, bs in conn.execute(
+    for (pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi, bf, bd, bfrom, bk, bs,
+         ppct, pexp, pn, bpct, bexp) in conn.execute(
             """SELECT player_id, competition_id, season, value_eur, value_date, fair_eur, fair_world_eur, ratio,
                       est_eur, est_date, official_eur, official_date, est_lo_eur, est_hi_eur,
-                      buy_fee_eur, buy_date, buy_from, buy_kind, buy_source
+                      buy_fee_eur, buy_date, buy_from, buy_kind, buy_source,
+                      price_pct, price_expected, price_peers, buy_pct, buy_expected
                FROM mart.player_value"""):
         p = players.get((pid, comp, season))
         if p is not None:
@@ -109,6 +112,10 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                         round(float(ratio), 2) if shown and ratio is not None else None]
             if est:   # temporada em andamento com valor oficial antigo: estimativa de hoje (value.py)
                 p["val"] += [est, _plain(ed), off, _plain(od), lo, hi]
+            if shown and (ppct is not None or bpct is not None):
+                # produção pelo preço (value.py): [percentil, score esperado no preço, vizinhos,
+                #                                  percentil pelo valor pago, esperado pelo valor pago]
+                p["vp"] = [num(ppct), num(pexp), pn, num(bpct), num(bexp)]
             if bk:    # a contratação que trouxe o jogador ao time da temporada
                 p["buy"] = [bf, _plain(bd), bfrom, bk, bs]
     for pid, comp, season, gls, ast in conn.execute(

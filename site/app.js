@@ -33,16 +33,15 @@
     return eur2(lo) + ' a ' + eur2(hi);
   }
   function xCell(r) { return '<b class="' + (r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '') + '">' + NF[1].format(r) + '×</b>'; }
-  // leitura do custo-benefício (valor pela produção ÷ valor de mercado) em palavras, sem um segundo número
-  function vfmVerdict(r) {
-    return r >= 1.5 ? 'barato: produz bem mais do que custa' : r >= 1.1 ? 'produz mais do que custa' : r > 0.9 ? 'preço justo pela produção'
-      : r > 0.67 ? 'custa um pouco mais do que produz' : 'custa bem mais do que produz';
-  }
   function cap1(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
-  function vfmCell(r) {
-    if (!fin(r)) return '<span class="dim">—</span>';
-    var cls = r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '';
-    return '<b class="' + cls + '" title="Valor pela produção ÷ valor de mercado: ' + cap1(vfmVerdict(r)) + '">' + NF[1].format(r) + '×</b>';
+  // produção pelo preço (value.py): percentil do score entre quem custa parecido (mesma liga, função e idade)
+  function ppVerdict(x) {
+    return x >= 75 ? 'produz bem mais que quem custa o mesmo' : x >= 60 ? 'produz mais que quem custa o mesmo' : x > 40 ? 'produz o esperado pelo preço'
+      : x > 25 ? 'produz menos que quem custa o mesmo' : 'produz bem menos que quem custa o mesmo';
+  }
+  function ppCell(x) {
+    if (!fin(x)) return '<span class="dim">—</span>';
+    return '<b class="' + (x >= 70 ? 'vfm-good' : x <= 30 ? 'vfm-bad' : '') + '" title="Percentil da produção entre quem custa parecido: ' + ppVerdict(x) + '">' + NF[0].format(x) + '</b>';
   }
   function fmt(k, v) {
     if (!fin(v)) return '—';
@@ -298,7 +297,7 @@
     if (C.hasWage) cols.push({ k: 'wage', l: 'Salário/ano', get: function (p) { return p.wage; } });
     if (C.hasValue) {
       cols.push({ k: 'value', l: 'Valor', title: 'Valor de mercado no fim da temporada (Transfermarkt), em euros', get: function (p) { return p.value; } });
-      cols.push({ k: 'vfm', l: 'Custo-benef.', title: 'Valor pela produção ÷ valor de mercado: quanto o mercado da liga paga, em média, por um jogador da mesma função, idade e score mundo, dividido pelo valor dele. Acima de 1, custa menos do que produz', get: function (p) { return p.vfm; } });
+      cols.push({ k: 'vfm', l: 'Pelo preço', title: 'Produção pelo preço: percentil do score mundo entre jogadores da mesma liga e função com preço e idade parecidos (todas as temporadas carregadas). 50 = produz o esperado pelo que custa; acima de 50, mais', get: function (p) { return p.vfm; } });
     }
     C.keys.forEach(function (k) { cols.push({ k: 'm:' + k, l: short(k), title: label(k) + (MET[k] && MET[k].dir < 0 ? ' (menos é melhor)' : ''), get: function (p) { return fin(pct(p, k)) ? pct(p, k) : -1; } }); });
     var sc = cols.filter(function (c) { return c.k === ui.sortKey; })[0] || cols[4];
@@ -321,7 +320,7 @@
         '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreCountry) ? '<b>' + fmt('scoreCountry', p.scoreCountry) + '</b>' : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreAdj) ? '<b>' + fmt('scoreAdj', p.scoreAdj) + '</b>' : '<span class="dim">—</span>') + '</td>' +
-        (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + (p.valEst ? ' <span class="tag" title="Estimado (faixa provável ' + esc(eur2(p.val[9])) + ' a ' + esc(eur2(p.val[10])) + '): o último valor oficial da Transfermarkt é de ' + esc(fdate(p.val[8])) + '">est.</span>' : '') + '</td><td>' + vfmCell(p.vfm) + '</td>' : '') +
+        (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + (p.valEst ? ' <span class="tag" title="Estimado (faixa provável ' + esc(eur2(p.val[9])) + ' a ' + esc(eur2(p.val[10])) + '): o último valor oficial da Transfermarkt é de ' + esc(fdate(p.val[8])) + '">est.</span>' : '') + '</td><td>' + ppCell(p.vfm) + '</td>' : '') +
         C.keys.map(function (k) { return '<td style="' + pctBg(pct(p, k)) + '" title="' + (fin(pct(p, k)) ? 'Percentil ' + NF[0].format(pct(p, k)) : 'Fora do percentil') + '">' + fmt(k, val(p, k)) + '</td>'; }).join('') + '</tr>';
     });
     $('table').innerHTML = h + '</tbody>';
@@ -1135,7 +1134,7 @@
       p.valEst = fin(p.val[5]);
       p.value = fin(cur) ? cur : null;
       p.valueCur = 'EUR';
-      p.vfm = p.val[4];
+      p.vfm = p.vp ? p.vp[0] : null;
     });
     return data;
   }
@@ -1383,22 +1382,22 @@
     var rows = D.players.filter(function (q) { return q.id === p.id && q.season <= p.season; });
     var st = stintOf(p, [b[1], b[2]], rows), many = st.seasons.length > 1;
     var span = st.seasons.length ? (many ? st.seasons[0] + '–' + st.seasons[st.seasons.length - 1] : String(st.seasons[0])) : '';
-    var rp = fin(st.fair) ? st.fair / b[0] : null, rs = fin(fair) ? fair / b[0] : null, rv = fin(cur) && cur > 0 ? cur / b[0] : null;
+    var rp = st.paidPct, rs = p.vp ? p.vp[3] : null, rv = fin(cur) && cur > 0 ? cur / b[0] : null;
     var tr = (GAMES[p.id] && GAMES[p.id].t || []).filter(function (t) { return dayDiff(t[0], b[1]) <= 90; })[0];
     var arr = tr && fin(tr[6]) && tr[6] > 0 ? tr[6] : null, ra = fin(arr) && fin(cur) ? cur / arr : null;
     h += '<div class="kpis games-kpis">' +
       kpi('Valor pago', eur2(b[0]), origin, 'Valor da transferência que trouxe o jogador ao clube') +
-      kpi('Produção ÷ valor pago', fin(rp) ? xCell(rp) : '—', fin(rp) ? (many ? 'média da passagem, ' + span + ' · ' + fmt('mins', st.mins) + ' min' : 'temporada ' + span) : 'sem score na passagem',
-          'Valor pela produção (o que o mercado da liga paga, em média, por jogador da mesma função, idade e score mundo), na média das temporadas da passagem até esta (peso = minutos), ÷ valor pago na contratação') +
+      kpi('Produção pelo valor pago', fin(rp) ? ppCell(rp) : '—', fin(rp) ? (many ? 'média da passagem, ' + span + ' · ' + fmt('mins', st.mins) + ' min' : 'temporada ' + span) : 'sem score na passagem',
+          'Percentil do score mundo entre jogadores da mesma liga e função com valor de mercado parecido com o que foi pago (e idade parecida), na média das temporadas da passagem até esta (peso = minutos). 50 = produziu o esperado de quem vale o que foi pago') +
       kpi('Valor hoje ÷ valor pago', fin(rv) ? xCell(rv) : '—', fin(rv) ? (rv >= 1.05 ? 'vale mais hoje do que o clube pagou' : rv > 0.95 ? 'vale hoje o que o clube pagou' : 'vale menos hoje do que o clube pagou') : 'sem valor de mercado',
           'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor pago na contratação') +
       (fin(ra) ? kpi('Valor hoje ÷ valor na chegada', xCell(ra), eur2(arr) + ' na chegada → ' + eur2(cur) + ' hoje',
           'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor de mercado da Transfermarkt na data da contratação (a coluna "Valor saída ÷ chegada" da tabela de transferências)') : '') +
       '</div>';
-    if (fin(rp)) h += '<p class="read-lead">O ' + esc(p.team) + ' pagou <b>' + eur2(b[0]) + '</b>. ' +
-      (many ? 'Na passagem (' + span + '), a produção dele valeu em média <b>' + eur2(st.fair) + '</b> no mercado da liga: ' : 'Pela produção desta temporada, o mercado da liga pagaria <b>' + eur2(st.fair) + '</b>: ') +
-      (rp >= 1.5 ? 'a compra se pagou com folga.' : rp >= 1 ? 'a produção cobre o que foi pago.' : rp > 0.67 ? 'a produção ficou um pouco abaixo do que foi pago.' : 'a produção ficou bem abaixo do que foi pago (a compra pode ter apostado em potencial ou revenda).') +
-      (many && fin(rs) ? ' Só nesta temporada, ' + eur2(fair) + ' (' + NF[1].format(rs) + '× o valor pago).' : '') + '</p>';
+    if (fin(rp)) h += '<p class="read-lead">O ' + esc(p.team) + ' pagou <b>' + eur2(b[0]) + '</b>. Jogadores que valem isso, da mesma função e com idade parecida, costumam ter score mundo <b>' + NF[0].format(st.paidExp) + '</b>; ' +
+      (many ? 'na passagem (' + span + ') ele teve em média <b>' + NF[0].format(st.score) + '</b>' : 'nesta temporada ele teve <b>' + NF[0].format(p.scoreAdj) + '</b>') + ': percentil <b>' + NF[0].format(rp) + '</b>, ' +
+      (rp >= 60 ? 'a compra entregou mais produção do que o preço costuma comprar.' : rp > 40 ? 'a produção ficou no que o preço costuma comprar.' : 'a produção ficou abaixo do que o preço costuma comprar (a compra pode ter apostado em potencial, liderança ou revenda, que a temporada não mede).') +
+      (many && fin(rs) ? ' Só nesta temporada, percentil ' + NF[0].format(rs) + '.' : '') + '</p>';
     return h;
   }
   function renderValue(p) {
@@ -1414,7 +1413,7 @@
     var role = (GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
     var d = v[1] ? v[1].slice(8, 10) + '/' + v[1].slice(5, 7) + '/' + v[1].slice(0, 4) : '';
     function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
-    var est = fin(v[5]), cur = est ? v[5] : v[0];
+    var est = fin(v[5]), cur = est ? v[5] : v[0], vp = p.vp;
     var h = '<div class="kpis games-kpis">' +
       (est ? kpi('Valor estimado hoje', eur2(v[5]), (fin(v[9]) && fin(v[10]) ? 'faixa ' + eurRange(v[9], v[10]) + ' · ' : '') + 'oficial ' + eur2(v[7]) + ' em ' + fdate(v[8]),
                  'O último valor oficial da Transfermarkt é de ' + fdate(v[8]) + ' (a base aberta parou de atualizar). A estimativa parte dele e aplica o que o mercado costuma fazer depois com jogadores parecidos (produção, valor pela produção, idade, minutos, evolução sobre a temporada anterior). A faixa provável cobre 8 em cada 10 casos no teste com temporadas passadas: saltos grandes, como uma valorização de 5× em seis meses, ficam no topo dela ou acima') :
@@ -1423,15 +1422,16 @@
           'Quanto o mercado desta liga paga, em média, por um jogador da mesma função, com a mesma idade e o mesmo score mundo') +
       kpi('No mercado de todas as ligas', fin(v[3]) ? eur2(v[3]) : '—', 'mesma produção e idade',
           'Quanto valeria a mesma produção no mercado de todas as ligas carregadas; a diferença para o anterior é o desconto ou prêmio da liga') +
-      kpi('Custo-benefício', fin(v[4]) ? vfmCell(v[4]) : '—', fin(v[4]) ? vfmVerdict(v[4]) : (fin(p.scoreAdj) ? 'poucos jogadores desta liga têm valor na base: sem comparação justa' : 'sem score nesta temporada'),
-          'Valor pela produção (mercado da liga) ÷ valor de mercado' + (est ? ' (estimado)' : '')) +
+      kpi('Produção pelo preço', vp && fin(vp[0]) ? ppCell(vp[0]) : '—', vp && fin(vp[0]) ? ppVerdict(vp[0]) : (fin(p.scoreAdj) ? 'poucos jogadores desta liga têm valor na base: sem comparação justa' : 'sem score nesta temporada'),
+          'Percentil do score mundo dele entre os ' + (vp && vp[2] || 60) + ' jogadores da mesma liga e função com valor de mercado e idade mais parecidos (todas as temporadas carregadas), descontado o que o preço e a idade já explicam. 50 = produz o esperado pelo que custa') +
       '</div>';
     var lead = '';
-    if (fin(v[4])) {
-      lead = 'No mercado desta liga' + (c ? ' (' + esc(c.name) + ')' : '') + ', ' + esc(role) + ' com ' + (fin(p.age) ? p.age + ' anos e ' : '') + 'score mundo ' + NF[0].format(p.scoreAdj) +
-        ' valem em média <b>' + eur2(v[2]) + '</b>; ele está avaliado em <b>' + eur2(cur) + '</b>' + (est ? ' (estimado' + (fin(v[9]) && fin(v[10]) ? ', provavelmente entre ' + eur2(v[9]) + ' e ' + eur2(v[10]) : '') + '; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) + ')' : '') + '. ' +
-        'Custo-benefício <b>' + NF[1].format(v[4]) + '×</b> (valor pela produção ÷ valor de mercado): ' + vfmVerdict(v[4]) +
-        (v[4] <= 0.67 ? ' hoje; o mercado está pagando outra coisa (potencial, histórico, nome) além da produção da temporada.' : '.');
+    if (vp && fin(vp[0])) {
+      lead = 'Quem custa o mesmo que ele (' + eur2(cur) + (est ? ', estimado' + (fin(v[9]) && fin(v[10]) ? ', provavelmente entre ' + eur2(v[9]) + ' e ' + eur2(v[10]) : '') + '; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) : '') + ')' +
+        ', jogando de ' + esc(role) + (fin(p.age) ? ' com idade parecida' : '') + (c ? ' no ' + esc(c.name) : '') + ', costuma ter score mundo <b>' + NF[0].format(vp[1]) + '</b>; ele teve <b>' + NF[0].format(p.scoreAdj) + '</b>. ' +
+        'Produção pelo preço: percentil <b>' + NF[0].format(vp[0]) + '</b>, ' + ppVerdict(vp[0]) + '.' +
+        (fin(v[2]) ? ' Pelo outro lado da conta: um ' + esc(role) + ' com esse score e essa idade vale em média ' + eur2(v[2]) + ' nesta liga' +
+          (v[2] < cur * 0.67 ? '; o preço dele está acima do típico para a produção, o que é comum em clube grande e em quem tem histórico ou potencial que a temporada não mostra.' : v[2] > cur * 1.5 ? '; o preço dele está abaixo do típico para a produção.' : '.') : '');
       if (fin(v[3]) && fin(v[2]) && v[3] / v[2] >= 1.3) lead += ' No mercado de todas as ligas a mesma produção valeria ' + eur2(v[3]) + ': a liga dele paga menos pelo mesmo rendimento.';
     }
     h += lead ? '<p class="read-lead">' + lead + '</p>' : '';
@@ -1480,9 +1480,14 @@
     el.innerHTML = s + '</svg>';
     $('pValueLegend').innerHTML = '<span><i style="background:var(--s1)"></i>' + esc(p.name) + '</span><span><i style="background:var(--muted)"></i>' + esc((GROUPS[p.group] || '').toLowerCase()) + ' da competição</span>' +
       (model ? '<span><i class="ln" style="border-top-color:var(--s2)"></i>Valor pela produção (' + (fin(p.age) ? p.age + ' anos' : '') + ')</span>' : '');
-    $('pValueNote').textContent = 'Cada ponto é um jogador da mesma função na mesma competição e temporada. Acima e à esquerda da linha: produz mais do que o mercado da liga paga pela produção (na idade dele); abaixo e à direita: custa mais. ' +
+    var pc = (D.predictive || []).filter(function (x) { return x.key === 'custo_beneficio'; })[0], pe = pc && pc.extra;
+    $('pValueNote').textContent = 'Cada ponto é um jogador da mesma função na mesma competição e temporada; a linha é o valor pela produção na idade dele. ' +
+      'Produção pelo preço: os ' + (p.vp && p.vp[2] || 60) + ' jogadores da mesma liga e função (temporadas desde 2022, ' + 900 + '+ min) mais perto dele no valor de mercado e na idade; uma regressão local do score contra preço e idade dá o score esperado no preço dele, e o percentil é o da diferença dele entre as diferenças dos vizinhos. ' +
+      'Não é mais a razão entre valor pela produção e valor de mercado: dentro de uma liga o score explica pouco do preço, então a razão saía baixa para quase todo jogador caro e alta para quase todo barato' +
+      (pe && pe.razao_antiga_por_quinto ? ' (de ' + NF[1].format(pe.razao_antiga_por_quinto[0]) + '× nos 20% mais baratos a ' + NF[1].format(pe.razao_antiga_por_quinto[4]) + '× nos 20% mais caros)' : '') +
+      (pe && pe.mediana_por_quinto_de_preco ? '; o percentil novo fica perto de 50 em todas as faixas de preço (medianas de ' + NF[0].format(Math.min.apply(null, pe.mediana_por_quinto_de_preco)) + ' a ' + NF[0].format(Math.max.apply(null, pe.mediana_por_quinto_de_preco)) + ')' : '') + '. ' +
       'Valor pela produção: regressão por função, com todos os jogadores com valor de mercado e ' + 900 + '+ min, de ln(valor) contra score mundo, idade e liga' +
-      (model ? ' (explica ' + NF[0].format(100 * model.r2) + '% da variação do valor entre ' + model.n + ' temporadas de ' + esc((GROUPS[p.group] || '').toLowerCase()) + ')' : '') +
+      (model ? ' (explica ' + NF[0].format(100 * model.r2) + '% da variação do valor entre ' + model.n + ' temporadas de ' + esc((GROUPS[p.group] || '').toLowerCase()) + ', quase tudo pela diferença entre as ligas)' : '') +
       '. Valor de mercado: Transfermarkt, pela base aberta dcaribou/transfermarkt-datasets (CC0), com valores até ' + (D.market.lastValue ? D.market.lastValue.slice(8, 10) + '/' + D.market.lastValue.slice(5, 7) + '/' + D.market.lastValue.slice(0, 4) : '—') +
       (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (no teste com as temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ', erro típico de ' + NF[0].format(100 * D.market.estimate.err) + '% contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '% repetindo o valor antigo; a faixa provável é calibrada para cobrir 8 em cada 10 casos)' : '') +
       '.';
@@ -1490,7 +1495,7 @@
   function valueTip(q) {
     return '<b>' + esc(q.name) + '</b> · ' + esc(q.team) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') +
       '<br>Valor ' + eur2(fin(q.val[5]) ? q.val[5] : q.val[0]) + (fin(q.val[5]) ? ' (estimado)' : '') + ' · score mundo ' + NF[0].format(q.scoreAdj) +
-      (fin(q.val[2]) ? '<br>Valor pela produção ' + eur2(q.val[2]) + ' · ' + vfmCell(q.val[4]) : '');
+      (q.vp && fin(q.vp[0]) ? '<br>Produção pelo preço ' + ppCell(q.vp[0]) + ' · esperado no preço ' + NF[0].format(q.vp[1]) : '');
   }
 
 
@@ -1509,15 +1514,18 @@
     // achou para a temporada e o clube de origem também (os dois vêm das mesmas fontes de transferências). Assim uma
     // volta de empréstimo na véspera da compra não leva a passagem do clube que comprou.
     var rs = rows.filter(function (q) { return q.buy && dayDiff(q.buy[1], t[0]) <= 90 && (!t[1] || !q.buy[2] || sameClub(t[1], q.buy[2])); });
-    var mins = 0, sw = 0, ss = 0, fw = 0, fs = 0, seasons = {};
+    var mins = 0, sw = 0, ss = 0, fw = 0, fs = 0, bw = 0, bs = 0, be = 0, seasons = {};
     rs.forEach(function (q) {
       mins += q.mins; seasons[q.season] = 1;
       if (fin(q.scoreAdj)) { sw += q.mins; ss += q.scoreAdj * q.mins; }
       if (q.val && fin(q.val[2])) { fw += q.mins; fs += q.val[2] * q.mins; }
+      // produção pelo valor pago (value.py): percentil do score entre quem vale o que foi pago
+      if (q.vp && fin(q.vp[3])) { bw += q.mins; bs += q.vp[3] * q.mins; be += q.vp[4] * q.mins; }
     });
     var last = rs.slice().sort(function (a, b) { return b.season - a.season; })[0];
     var lastVal = last && last.val ? (fin(last.val[5]) ? last.val[5] : last.val[0]) : null;
     return { rows: rs, mins: mins, score: sw ? ss / sw : null, fair: fw ? fs / fw : null,
+             paidPct: bw ? bs / bw : null, paidExp: bw ? be / bw : null,
              seasons: Object.keys(seasons).map(Number).sort(), lastVal: lastVal, lastEst: last && last.val && fin(last.val[5]) };
   }
   function renderTransfers(p) {
@@ -1540,21 +1548,21 @@
       } else exitTxt = '<span class="dim">atual</span>';
       var stTxt = st.rows.length ? st.seasons.join('–').replace(/(\d{4})–.*–(\d{4})/, '$1–$2') + ' · ' + fmt('mins', st.mins) + ' min' + (fin(st.score) ? ' · score ' + NF[0].format(st.score) : '')
         : '<span class="dim">sem temporadas carregadas</span>';
-      var prodTxt = fee && fin(st.fair) ? xCell(st.fair / fee) : '<span class="dim">—</span>';
+      var prodTxt = fee && fin(st.paidPct) ? ppCell(st.paidPct) : '<span class="dim">—</span>';
       var gain = fin(exitVal) && fin(t[6]) && t[6] > 0 ? exitVal / t[6] : null;
       return '<tr><td>' + fdate(t[0]) + '</td><td class="l">' + (t[1] ? esc(t[1]) + ' → ' : '') + '<b>' + esc(t[2]) + '</b></td>' +
         '<td>' + (fee ? '<b>' + eur2(fee) + '</b>' : '<span class="dim">' + (KIND_TXT[t[4]] || '—') + '</span>') + '</td>' +
         '<td>' + (fin(t[6]) ? eur2(t[6]) : '<span class="dim">—</span>') + '</td>' +
-        '<td class="l">' + stTxt + '</td><td title="Valor pela produção na passagem (média das temporadas, peso = minutos) ÷ valor pago">' + prodTxt + '</td>' +
+        '<td class="l">' + stTxt + '</td><td title="Percentil da produção na passagem entre quem vale o que foi pago (média das temporadas, peso = minutos)">' + prodTxt + '</td>' +
         '<td title="Valor de mercado na saída' + (next ? '' : ' (hoje' + (st.lastEst ? ', estimado' : '') + ')') + ' ÷ valor de mercado na chegada">' + (fin(gain) ? xCell(gain) : '<span class="dim">—</span>') + '</td>' +
         '<td class="l">' + exitTxt + '</td></tr>';
     }).reverse().join('');
     var lead = nPaid ? '<p class="read-lead">' + nPaid + ' transferência' + (nPaid > 1 ? 's' : '') + ' com valor pago, somando <b>' + eur2(paid) + '</b>' +
       (nSold ? (nSold > 1 ? '; nas ' + nSold + ' em que ele também saiu vendido, as revendas somaram <b>' : '; na que terminou em venda, a revenda foi de <b>') + eur2(sold) + '</b>' : '') + '.</p>' : '';
     el.innerHTML = lead + '<div class="table-wrap"><table class="rank splits transfers"><thead><tr><th>Data</th><th class="l">Transferência</th><th>Pago</th><th title="Valor de mercado (Transfermarkt) na data da transferência">Valor na chegada</th>' +
-      '<th class="l">Passagem</th><th title="Valor pela produção na passagem ÷ valor pago">Produção ÷ pago</th><th title="Valor de mercado na saída (ou hoje, na passagem atual) ÷ valor de mercado na chegada">Valor saída ÷ chegada</th><th class="l">Saída</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      '<th class="l">Passagem</th><th title="Percentil da produção na passagem entre jogadores da mesma liga, função e idade que valem o que foi pago">Produção pelo pago</th><th title="Valor de mercado na saída (ou hoje, na passagem atual) ÷ valor de mercado na chegada">Valor saída ÷ chegada</th><th class="l">Saída</th></tr></thead><tbody>' + body + '</tbody></table></div>';
     $('pTransfersNote').textContent = 'Mais recente primeiro. Passagem: temporadas carregadas (Brasileirão, Série B e as ligas europeias, desde 2022) em que ele chegou ao clube por essa transferência; mudanças entre categorias de base ficam de fora. ' +
-      'Produção ÷ pago: o que o mercado da liga pagaria, em média, pela produção dele na passagem, dividido pelo valor pago (acima de 1×, a compra se pagou). Valor saída ÷ chegada: valor de mercado na saída, ou hoje na passagem atual, sobre o valor de mercado na chegada (não sobre o valor pago). ' +
+      'Produção pelo pago: percentil do score dele na passagem entre jogadores da mesma liga, função e idade que valem o que foi pago (50 = o que esse preço costuma comprar; acima, a compra entregou mais). Valor saída ÷ chegada: valor de mercado na saída, ou hoje na passagem atual, sobre o valor de mercado na chegada (não sobre o valor pago). ' +
       'Saída: a transferência seguinte, com o valor da revenda quando divulgado. Fontes: Transfermarkt (base aberta, até 07/2026) e API-Football (janelas seguintes); empréstimos e voltas de empréstimo aparecem como chegadas sem custo.';
   }
 
@@ -1737,6 +1745,32 @@
         '<tr><td class="l">Uma função só (a principal)</td><td>' + (fin(e.uma_funcao_alvo_uma) ? NF[2].format(e.uma_funcao_alvo_uma) : '—') + '</td><td>' + (fin(e.uma_funcao_alvo_combinado) ? NF[2].format(e.uma_funcao_alvo_combinado) : '—') + '</td></tr>' +
         '</tbody></table></div><p class="hint">' + NF[0].format(e.n_mista) + ' pares de temporadas de jogadores que fizeram ' + D.settings.minMinutes + '+ min nos dois anos e jogaram em mais de uma função no ano t. ' +
         (e.ligado ? 'O combinado previu o ano seguinte pelo menos tão bem nos dois alvos, então é o score que vale.' : 'O combinado não previu o ano seguinte tão bem, então o score que vale continua o de uma função só.') + '</p>';
+    }
+    var cb = by.custo_beneficio;
+    if (cb && cb.extra && cb.extra.mediana_por_quinto_de_preco) {
+      var Q = ['20% mais baratos', '2º quinto', '3º quinto', '4º quinto', '20% mais caros'];
+      h += '<h3 class="sub">Custo-benefício: a régua pende para o caro ou para o barato?</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Faixa de preço (dentro de cada liga)</th>' +
+        '<th title="Mediana do percentil de produção pelo preço">Produção pelo preço (mediana)</th><th title="Mediana da razão antiga, valor pela produção ÷ valor de mercado">Razão antiga (mediana)</th></tr></thead><tbody>' +
+        Q.map(function (q, i) { var o = cb.extra.razao_antiga_por_quinto && cb.extra.razao_antiga_por_quinto[i]; return '<tr><td class="l">' + q + '</td><td>' + NF[0].format(cb.extra.mediana_por_quinto_de_preco[i]) + '</td><td>' + (fin(o) ? NF[1].format(o) + '×' : '—') + '</td></tr>'; }).join('') +
+        '</tbody></table></div><p class="hint">' + NF[0].format(cb.n) + ' temporadas com ' + D.settings.minMinutes + '+ min e valor de mercado. Uma régua justa fica perto de 50 em todas as faixas; a razão antiga caía junto com o preço. ' +
+        'Correlação com o ln(valor): ' + NF[2].format(cb.value) + ' na régua nova, ' + (fin(cb.baseline) ? NF[2].format(cb.baseline) : '—') + ' na antiga.</p>';
+    }
+    var es = by.estilo;
+    if (es && es.extra && es.extra.roles) {
+      var R = es.extra.roles, rows = [];
+      Object.keys(R).forEach(function (role) {
+        var x = R[role];
+        rows.push('<tr><td class="l"><b>' + esc(GROUPS[role] || role) + '</b>: com todas</td><td>' + NF[2].format(x.com_todas.time) + '</td><td>' + NF[2].format(x.com_todas.estabilidade) + '</td><td></td></tr>');
+        Object.keys(x.sem_cada).forEach(function (m) {
+          var y = x.sem_cada[m], out = x.fora.indexOf(m) >= 0;
+          rows.push('<tr><td class="l">sem ' + esc(MET[m] ? MET[m].label : m) + '</td><td>' + (fin(y.time) ? NF[2].format(y.time) : '—') + '</td><td>' + (fin(y.estabilidade) ? NF[2].format(y.estabilidade) : '—') + '</td><td>' + (out ? 'saiu do score' : 'ficou') + '</td></tr>');
+        });
+      });
+      h += '<h3 class="sub">Métricas de estilo no score de volante e meia central</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Pesos</th>' +
+        '<th title="Correlação entre o score médio dos jogadores da função no time e o saldo de gols do time, na temporada de teste (fora do ajuste)">Acompanha o saldo do time</th>' +
+        '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro">Estável de um ano para o outro</th><th>Decisão</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>' +
+        '<p class="hint">Duelos, dribles e faltas sofridas podem medir estilo, não rendimento: quem organiza e solta a bola rápido quase não entra em duelo. Cada uma sai do score se, sem ela, o score da função continua acompanhando o saldo de gols do time em ' + es.extra.test_season +
+        ' (temporada fora do ajuste) e continua estável de um ano para o outro, com folga de 0,005. As que saem seguem visíveis nas métricas e nas skills; só deixam de pesar no score. O teste roda de novo a cada carga.</p>';
     }
     $('pred').innerHTML = h;
     $('predHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre uma temporada e a seguinte; entre parênteses, quantos pares entraram. Jogadores: só quem tem ' +
