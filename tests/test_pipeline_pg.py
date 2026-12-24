@@ -722,8 +722,9 @@ def test_match_files_on_pitch_goals(conn, tmp_path):
         d = json.loads(f.read_text())
         for s in d["s"]:
             for r in s["rows"]:
-                date, opp, home, tier, mins, start, rating, g, a, gf_on, ga_on, xgf, xga, gf, ga = r
+                date, opp, home, tier, mins, start, rating, g, a, gf_on, ga_on, xgf, xga, gf, ga, slot = r
                 assert tier in (1, 2, 3) and 0 < mins <= 90
+                assert (slot is None) == (not start) or slot is None   # casa na escalação só de titular
                 assert 0 <= gf_on <= gf and 0 <= ga_on <= ga
                 if start and mins == 90:          # jogou tudo: viu todos os gols
                     assert (gf_on, ga_on) == (gf, ga)

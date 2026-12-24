@@ -183,7 +183,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
                      "scoreMinMinutes": show_min,
-                     "roleBlend": settings.get("role_blend") == "1"},
+                     "roleBlend": settings.get("role_blend") == "1",
+                     "valueMinMinutes": int(settings.get("value_min_minutes") or 900)},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
                           "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv, "full": num(sf)}
                          for c, n, s, st, rt, nt, ext, country, sp, sm, mv, sf in comps],

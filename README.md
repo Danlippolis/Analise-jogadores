@@ -249,8 +249,13 @@ jogadores que jogaram em mais de uma função, contra os dois alvos no ano t+1, 
 temporada e os modelos de valor. O perfil mostra a nota de cada função e o card "O score prevê o ano seguinte?"
 mostra o teste.
 
-No perfil, quem tem score combinado ganha um seletor "Ver a temporada: Combinado · Volante · Meia central…". Ele
-muda a leitura da temporada (contribuições), o radar e as barras de skills e a tabela de métricas. Por função: os
+No perfil, quem tem score combinado ganha um seletor no topo, preso no alto da tela ao rolar ("Ver 2026 como:
+Combinado · Volante · Meia central…"). Ele vale para a página toda da temporada selecionada: o placar do topo (mundo,
+país e liga), um ponto a mais no gráfico de score por temporada, a leitura (contribuições), o radar e as barras de
+skills, a tabela de métricas, os parecidos (contra os jogadores daquela função), a produção × custo (valor pela
+produção pelo modelo da função e produção pelo preço calculada no navegador com a mesma conta de `value.price_peers`,
+contra os jogadores daquela função) e o jogo a jogo (só os jogos naquela função, pela casa na escalação; reserva e
+função com pouco jogo contam na principal, como no score). Por função: os
 números reais dos jogos naquela função e os percentis contra os jogadores dela (`mart.player_role_metric`,
 `mart.player_role_skill`). Combinado: os percentis e as skills de cada função pesados pelos minutos, e as médias de
 referência do radar também pesadas pelos minutos em cada função. Os dados vão no arquivo do jogador (`m/<id>.json`,

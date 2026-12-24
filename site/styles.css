@@ -312,3 +312,11 @@ table.transfers td.l { max-width: 260px; white-space: normal; }
 .role-view button small { color: var(--muted); }
 .role-view button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .role-view button[aria-pressed="true"] small { color: var(--accent-ink); opacity: .85; }
+
+/* seletor de função no topo do perfil: fica preso no alto da tela ao rolar */
+.role-bar { position: sticky; top: 0; z-index: 20; margin: 10px 0 0; padding: 8px 12px; background: color-mix(in srgb, var(--bg, var(--panel-2)) 92%, transparent);
+  backdrop-filter: blur(6px); border: 1px solid var(--border); border-radius: 12px; }
+.role-bar .lbl b { color: var(--text); }
+.scorebox .view { display: inline-block; margin-top: 2px; font-size: 11.5px; color: var(--accent); font-weight: 600; text-transform: none; letter-spacing: 0; }
+#pHist .vrole { fill: var(--panel); stroke: var(--accent); stroke-width: 2.5; }
+#pHist .vrole-lbl { fill: var(--accent); font-size: 11.5px; font-weight: 600; }

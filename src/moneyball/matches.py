@@ -6,7 +6,8 @@ Formato: {"v": 1, "s": [{"comp", "season", "team", "games", "gf", "ga", "xgd", "
   xgd: saldo médio de xG do time por partida (todas as partidas com xG);
   rows: [data, adversário, mandante 0/1, terço do adversário 1-3 (1 = parte de cima da tabela), minutos,
          titular 0/1, nota, gols, assistências, gols do time com ele em campo, gols sofridos com ele em campo,
-         xG a favor, xG contra, placar do time, placar do adversário].
+         xG a favor, xG contra, placar do time, placar do adversário, casa na escalação (só titular; o perfil
+         usa para separar os jogos por função)].
 
 Gols com ele em campo: a API dá os minutos jogados, não a hora da entrada. O intervalo é estimado:
 titular joga de 0 até os minutos jogados; reserva joga dos (90 − minutos) até o fim. Expulsão ou
@@ -96,9 +97,12 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
                 x[1] += xg[fid][team] - xg[fid][other]
 
     out: dict[int, dict] = {}
-    for pid, fid, team, minutes, rating, sub, g, a in conn.execute(
-            """SELECT player_id, fixture_id, team_id, minutes, rating, substitute, coalesce(goals, 0), coalesce(assists, 0)
-               FROM core.player_match_stats WHERE minutes > 0 ORDER BY player_id"""):
+    for pid, fid, team, minutes, rating, sub, g, a, slot in conn.execute(
+            """SELECT ms.player_id, ms.fixture_id, ms.team_id, ms.minutes, ms.rating, ms.substitute,
+                      coalesce(ms.goals, 0), coalesce(ms.assists, 0), CASE WHEN fl.starter THEN fl.slot_role END
+               FROM core.player_match_stats ms
+               LEFT JOIN core.fixture_lineup fl USING (fixture_id, player_id)
+               WHERE ms.minutes > 0 ORDER BY ms.player_id"""):
         f = fixtures.get(fid)
         if not f:
             continue
@@ -116,7 +120,7 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
         row = [kickoff.date().isoformat() if kickoff else None, team_name.get(opp), int(is_home),
                tier.get(((comp, season), opp)), minutes, int(not sub),
                None if rating is None else round(float(rating), 1), g, a, on_f, on_a,
-               fx.get(team), fx.get(opp), gf, ga]
+               fx.get(team), fx.get(opp), gf, ga, slot]
         key = (comp, season, team)
         seasons = out.setdefault(pid, {})
         if key not in seasons:
