@@ -108,6 +108,12 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             # [valor, percentil na liga, percentil no mundo (todas as ligas, ajustado), percentil no país (ajustado)]
             p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
+    # cobertura das métricas avançadas (PitchAPI): [minutos, jogos] dos jogos com análise
+    for pid, comp, season, amin, amatch in conn.execute(
+            "SELECT player_id, competition_id, season, adv_minutes, adv_matches FROM mart.player_advanced"):
+        p = players.get((pid, comp, season))
+        if p is not None and amin:
+            p["adv"] = [int(amin), int(amatch)]
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
     for (pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi, bf, bd, bfrom, bk, bs,
          ppct, pexp, pn, bpct, bexp) in conn.execute(

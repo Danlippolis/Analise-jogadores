@@ -90,6 +90,21 @@ jobs:
         id: pending
         if: steps.restore.outcome == 'success'
         run: echo "seasons=$(python -m moneyball pending-seasons)" >> "$GITHUB_OUTPUT"
+      # métricas avançadas da PitchAPI (passes e conduções progressivas, xA, xT, duelos aéreos...). Sem o secret
+      # PITCHAPI_KEY não faz nada; falhar aqui não impede o resto. Vem antes da carga, que recalcula o mart
+      - name: Métricas avançadas (PitchAPI)
+        if: steps.restore.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
+          PITCHAPI_MAX_REQUESTS: ${{ vars.PITCHAPI_MAX_REQUESTS || '5000' }}
+        run: |
+          if [ -z "$PITCHAPI_KEY" ]; then
+            echo "::notice::Sem PITCHAPI_KEY: métricas avançadas puladas (crie a chave grátis em pitchapi.dev e cadastre o secret)."
+          else
+            python -m moneyball pitch
+          fi
       # base nova ou incompleta: busca as temporadas encerradas que faltam (desde HISTORY_FROM) e a atual
       - name: Carga
         if: steps.restore.outcome == 'success' && inputs.ingest != false

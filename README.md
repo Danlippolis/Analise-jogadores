@@ -10,6 +10,7 @@ A carga é feita pelo próprio código (upserts em Python com psycopg), sem pass
 2. **APIFOOTBALL_KEY.** Crie a conta grátis em dashboard.api-football.com/register e confirme o e-mail. A chave fica em **Account → My Access**.
 3. **GitHub.** Em *Settings → Secrets and variables → Actions → New repository secret*, crie `DB_BACKUP_KEY` e `APIFOOTBALL_KEY` com os valores acima. Em *Settings → Pages → Build and deployment → Source*, escolha **GitHub Actions**.
 4. Em *Actions → ingest → Run workflow*, rode a primeira carga.
+5. **PITCHAPI_KEY** (opcional, métricas avançadas). Crie a chave grátis em pitchapi.dev/get-api-key e cadastre o secret `PITCHAPI_KEY`. Sem ele, o passo da PitchAPI só avisa e segue.
 
 **Ligas e ritmo:** o padrão é `71,72` (Série A e B), com 0,5 s entre chamadas e teto de 1.500 requisições, pensado para o plano Pro. No plano grátis crie as variáveis `REQUEST_INTERVAL` = `6.5` e `MAX_REQUESTS` = `90`, e use uma liga por vez em `LEAGUE_ID`.
 
@@ -116,6 +117,18 @@ Calculado a cada carga e mostrado no fim do ranking:
 A mesma chamada `/fixtures?ids=` das escalações traz as estatísticas de cada jogador na partida e os eventos de gol: vão para `core.player_match_stats` e `core.fixture_goal` (o raw continua sem esses blocos, para não ocupar espaço). Partidas antigas sem esses dados são completadas pela carga diária, `MATCH_CALLS` (600) chamadas de 20 partidas por rodada, da temporada mais nova para a mais velha; ou com `python -m moneyball matches`.
 
 O export grava `site/m/<id>.json` por jogador, e o perfil baixa só o do jogador aberto. O card "Jogo a jogo" mostra forma (últimos 5 × temporada), regularidade (desvio da nota e % de jogos com 7+), casa × fora, contra o terço de cima/meio/baixo da tabela, saldo de gols do time por 90 com ele em campo × sem ele, o xG do time nos jogos dele e a nota partida a partida. Limitações: a API dá os minutos jogados, não a hora da troca, então o intervalo em campo é estimado (titular de 0 até os minutos; reserva dos 90 − minutos até o fim); o lado de gol contra é conferido com o placar e, se não fechar, a partida fica sem números em campo; o xG só existe por partida inteira, então não há xG com ele em campo.
+
+### Métricas avançadas da PitchAPI (`029_pitchapi.sql`, `pitchapi.py`)
+
+A API-Football não tem passe progressivo, condução, xA nem ameaça esperada. A PitchAPI (pitchapi.dev) tem, jogo a jogo, em `/matches/{id}/advanced/players`. O passo "Métricas avançadas (PitchAPI)" da carga diária (`python -m moneyball pitch`), antes da carga, que recalcula o mart:
+
+1. casa cada competição nossa com uma liga da PitchAPI (país + nome, sem feminino, base ou copa). Se errar, o `etl.setting` `pitchapi_leagues` corrige: `{"71": "<id da liga na PitchAPI>"}`;
+2. baixa a lista de partidas jogadas de cada temporada que temos (a encerrada uma vez, a atual a cada rodada) e casa cada uma com a nossa: mesma competição e temporada, data com até 1 dia de diferença, placar e nome dos times. Depois, com os times já casados, até 3 dias (jogo adiado);
+3. baixa a análise de cada partida casada, da mais recente para a mais antiga, até `PITCHAPI_MAX_REQUESTS` (5.000) pedidos por rodada, e casa cada jogador pelo nome dentro do mesmo time e jogo. O vínculo fica em `core.external_id` (source `pitchapi`) e vale nos jogos seguintes. Se sobrar um só de cada lado com os mesmos minutos, também casa, só naquele jogo. Partida sem análise é pedida de novo até 7 dias depois do jogo.
+
+Em `mart.player_metric` entram: passes progressivos, passes para a área, conduções progressivas, conduções até o último terço, ações que geram finalização (SCA), xA, xG na construção, ameaça esperada (xT), cortes, duelos aéreos ganhos e % de aéreos ganhos. Mesma puxada para a média e mesmos percentis das outras, mas por 90 só dos minutos dos jogos com análise; para ter percentil, o jogador precisa do mínimo de minutos nesses jogos. No perfil elas têm a etiqueta "PitchAPI" e a nota diz quantos jogos foram cobertos. **Ficam fora do score e das skills** até passarem no mesmo teste dos pesos (resultado do time fora da amostra e estabilidade de um ano para o outro).
+
+Plano grátis: 15.000 pedidos por dia, temporada atual e a anterior de cada liga (as mais antigas respondem `PLAN_UPGRADE_REQUIRED` e ficam marcadas, sem novo pedido). Histórico desde 2021 pede o plano Pro (€ 4,99/mês). Os termos da PitchAPI permitem uso e redistribuição sem atribuição. Carries e xT/VAEP são modelados por ela, não medidos por rastreamento.
 
 ### Três escalas de score: liga, país e mundo
 

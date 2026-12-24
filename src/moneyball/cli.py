@@ -108,6 +108,10 @@ def main(argv: list[str] | None = None) -> None:
     pen.add_argument("--league", default=os.environ.get("LEAGUE_ID", "71"))
     pen.add_argument("--from-season", type=int, default=int(os.environ.get("HISTORY_FROM", 2022)))
 
+    pit = sub.add_parser("pitch", help="métricas avançadas da PitchAPI (passes progressivos, xA, xT...); precisa de PITCHAPI_KEY")
+    pit.add_argument("--max-requests", type=int, default=int(os.environ.get("PITCHAPI_MAX_REQUESTS", 5000)))
+    pit.add_argument("--refresh", action="store_true", help="recalcula o mart no fim (a carga diária já recalcula depois)")
+
     sub.add_parser("refresh", help="recalcula o mart (depois de mudar pesos, nível de liga ou perfis à mão)")
 
     mkt = sub.add_parser("market", help="valor de mercado (base aberta da Transfermarkt), câmbio do euro e o mart")
@@ -193,6 +197,17 @@ def main(argv: list[str] | None = None) -> None:
             for season in seasons:
                 print(json.dumps(roles.classify(conn, season)))
             print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
+        elif a.cmd == "pitch":
+            key = os.environ.get("PITCHAPI_KEY", "").strip()
+            if not key:
+                print(json.dumps({"pitchapi": "sem PITCHAPI_KEY: nada a fazer"}))
+            else:
+                from .pitchapi import PitchApi, sync as pitch_sync
+                db.migrate(conn)
+                with PitchApi(key, max_requests=a.max_requests) as api:
+                    print(json.dumps(pitch_sync(conn, api), ensure_ascii=False))
+                if a.refresh:
+                    print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
         elif a.cmd == "refresh":
             db.migrate(conn)
             print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
