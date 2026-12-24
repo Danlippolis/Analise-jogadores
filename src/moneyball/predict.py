@@ -294,6 +294,16 @@ def run(conn: psycopg.Connection) -> list[dict]:
                            "n": sum(r.get("times", 0) for r in roles.values()),
                            "value": float(sum(len(r.get("fora", [])) for r in roles.values())), "baseline": None,
                            "baseline_label": "Com todas as métricas", "extra": st})
+    adv = conn.execute("SELECT value FROM etl.setting WHERE key = 'adv_test'").fetchone()
+    if adv and adv[0]:
+        import json
+        at = json.loads(adv[0])
+        roles = at.get("roles") or {}
+        if roles:
+            checks.append({"check_key": "avancadas", "label": "Métricas da PitchAPI no score",
+                           "n": sum(r.get("times", 0) for r in roles.values()),
+                           "value": float(sum(len(r.get("entram", [])) for r in roles.values())), "baseline": None,
+                           "baseline_label": "Sem as métricas da PitchAPI", "extra": at})
     conn.execute("DELETE FROM mart.predictive_check")
     for c in checks:
         conn.execute("""INSERT INTO mart.predictive_check (check_key, label, n, value, baseline, baseline_label, extra)

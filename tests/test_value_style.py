@@ -94,3 +94,51 @@ def test_style_test_keeps_metric_that_tracks_results():
         p["m"]["passes90"] = 50.0 + (p["m"]["passes90"] - 50) * 0.1 + random.Random(id(p)).gauss(0, 20)
     res = weights.style_test(d, {"dm": {"passes90": 1.0, "duel_pct": 0.6}}, keys)
     assert "duel_pct" not in res["dm"]["fora"]
+
+
+def _adv_data(seed=5):
+    """Volantes com 'passes90' (já no score) parcial; 'prog_passes90' acompanha o saldo e é do jogador (estável);
+    'xt90' é ruído. As métricas da PitchAPI só existem em 2025 e 2026."""
+    d = _Data(seed)
+    rnd = random.Random(seed + 1)
+    talent2 = {}
+    for season in (2026,):
+        for t in range(120):
+            key = (t, 1, season)
+            d.y[key] = rnd.gauss(0, 1)
+            d.roster[key] = []
+            for j in range(2):
+                pk = (t * 10 + j, 1, season)
+                d.pct[pk] = {"role": "dm", "m": {"passes90": 50 + rnd.gauss(0, 15)}}
+                d.roster[key].append((pk, 1000))
+    for (pid, comp, season), p in d.pct.items():
+        if season < 2025:
+            continue
+        q = d.y[(pid // 10, comp, season)]
+        talent2.setdefault(pid, rnd.gauss(0, 1))
+        p["m"]["prog_passes90"] = max(0, min(100, 50 + 12 * q + 14 * talent2[pid] + rnd.gauss(0, 6)))
+        p["m"]["xt90"] = max(0, min(100, 50 + rnd.gauss(0, 25)))
+    return d
+
+
+def test_adv_test_adds_signal_and_skips_noise():
+    d = _adv_data()
+    test_keys = [k for k in d.y if k[2] == 2025]
+    next_keys = [k for k in d.y if k[2] == 2026]
+    res = weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)
+    r = res["dm"]
+    assert r["entram"] == ["prog_passes90"]
+    assert r["com_as_que_entraram"]["time"] >= r["sem"]["time"] + weights.ADV_GAIN
+    assert r["peso"] == 1.0 and r["times_seguinte"] == 120
+    assert "xt90" in r["com_cada"] and "xt90" not in r["entram"]
+
+
+def test_adv_test_needs_confirmation_next_season():
+    d = _adv_data()
+    for (pid, comp, season), p in d.pct.items():   # em 2026 a métrica vira ruído: não confirma
+        if season == 2026:
+            p["m"]["prog_passes90"] = 50 + random.Random(pid).gauss(0, 25)
+    test_keys = [k for k in d.y if k[2] == 2025]
+    next_keys = [k for k in d.y if k[2] == 2026]
+    res = weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)
+    assert res["dm"]["entram"] == []

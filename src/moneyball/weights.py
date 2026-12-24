@@ -27,6 +27,11 @@ import psycopg
 log = logging.getLogger(__name__)
 
 ROLES = ("gk", "cb", "fb", "dm", "b2b", "am", "w", "st")
+# métricas da PitchAPI (029_pitchapi.sql): não entram no ajuste comum (as temporadas antigas não têm); cada uma só
+# ganha peso numa função se passar em adv_test
+ADV_METRICS = ("prog_passes90", "passes_box90", "prog_carries90", "carries_final3_90", "sca90", "xag90",
+               "xg_buildup90", "xt90", "clearances90", "aerials_won90", "aerial_pct")
+ADV_GAIN = 0.01      # ganho mínimo na correlação com o saldo do time na temporada de teste
 
 
 def _setting(conn: psycopg.Connection, key: str, default: float) -> float:
@@ -104,7 +109,8 @@ class Data:
         for role, metric, w in conn.execute(
                 "SELECT profile, metric, coalesce(weight_prior, weight)::float FROM mart.profile_weight WHERE profile = ANY(%s)",
                 (list(ROLES),)):
-            self.prior[role][metric] = w
+            if metric not in ADV_METRICS:
+                self.prior[role][metric] = w
 
     def teams(self, comp_seasons: set) -> list[tuple]:
         return [k for k in self.y if (k[1], k[2]) in comp_seasons and self.roster.get(k)]
@@ -204,11 +210,12 @@ def role_team_corr(data: Data, role: str, w: dict, keys: list[tuple]) -> tuple[f
     return pearson(xs, ys), len(xs)
 
 
-def role_stability(data: Data, role: str, w: dict) -> tuple[float | None, int]:
-    """Score em t × score em t+1, mesmo jogador na mesma função (percentis na própria liga)."""
+def role_stability(data: Data, role: str, w: dict, need: str | None = None) -> tuple[float | None, int]:
+    """Score em t × score em t+1, mesmo jogador na mesma função (percentis na própria liga). need: só temporadas
+    em que o jogador tem essa métrica (para comparar com e sem ela nos mesmos pares)."""
     by = {}
     for (pid, comp, season), p in data.pct.items():
-        if p["role"] == role:
+        if p["role"] == role and (need is None or need in p["m"]):
             v = _player_score(p, w)
             if v is not None:
                 by[(pid, season)] = v
@@ -257,6 +264,66 @@ def style_test(data: Data, trained: dict, test_keys: list[tuple]) -> dict:
     return out
 
 
+def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[tuple]) -> dict:
+    """Métricas da PitchAPI, uma função por vez (sem goleiro). Cada candidata entra com o peso médio das métricas da
+    função (nada ajustado nos dados de teste) e fica se, com ela:
+    - o score da função acompanha melhor o saldo de gols do time na temporada de teste (+ADV_GAIN);
+    - não acompanha pior na temporada seguinte, a confirmação (se tiver STYLE_MIN times);
+    - não fica menos estável de um ano para o outro (folga STYLE_TOL, nos pares que têm a métrica).
+    Escolha gulosa: entra a de maior ganho, e as outras são testadas de novo em cima dela."""
+    out = {}
+    for role in ROLES:
+        if role == "gk":
+            continue
+        w = {m: v for m, v in (trained.get(role) or {}).items() if v > 0}
+        if not w:
+            continue
+        unit = sum(w.values()) / len(w)
+        cands = [m for m in ADV_METRICS if any(m in p["m"] for p in data.pct.values() if p["role"] == role)]
+        base_c, n_teams = role_team_corr(data, role, w, test_keys)
+        if not cands or base_c is None or n_teams < STYLE_MIN:
+            continue
+        base_n, n_next = role_team_corr(data, role, w, next_keys)
+        use_next = base_n is not None and n_next >= STYLE_MIN
+
+        def evaluate(ws: dict, m: str) -> dict:
+            c = role_team_corr(data, role, ws, test_keys)[0]
+            n = role_team_corr(data, role, ws, next_keys)[0] if use_next else None
+            s_with, pairs = role_stability(data, role, ws, need=m)
+            s_without = role_stability(data, role, {k: v for k, v in ws.items() if k != m}, need=m)[0]
+            return {"time": c, "seguinte": n, "estab": s_with, "estab_sem": s_without, "pares": pairs}
+
+        cur, cur_c, cur_n = dict(w), base_c, base_n
+        added, tried = [], {}
+        while True:
+            best = None
+            for m in cands:
+                if m in added:
+                    continue
+                r = evaluate({**cur, m: unit}, m)
+                tried.setdefault(m, r)
+                ok = (r["time"] is not None and r["time"] >= cur_c + ADV_GAIN
+                      and (not use_next or (r["seguinte"] is not None and r["seguinte"] >= cur_n))
+                      and r["estab"] is not None and r["estab_sem"] is not None and r["pares"] >= STYLE_MIN
+                      and r["estab"] >= r["estab_sem"] - STYLE_TOL)
+                if ok and (best is None or r["time"] > best[1]["time"]):
+                    best = (m, r)
+            if not best:
+                break
+            m, r = best
+            added.append(m)
+            cur[m] = unit
+            cur_c, cur_n = r["time"], r["seguinte"] if use_next else cur_n
+        rnd = lambda v: None if v is None else round(v, 3)
+        out[role] = {"times": n_teams, "times_seguinte": n_next if use_next else 0, "peso": round(unit, 3),
+                     "sem": {"time": rnd(base_c), "seguinte": rnd(base_n) if use_next else None},
+                     "com_cada": {m: {"time": rnd(r["time"]), "seguinte": rnd(r["seguinte"]), "estab": rnd(r["estab"]),
+                                      "estab_sem": rnd(r["estab_sem"]), "pares": r["pares"]} for m, r in tried.items()},
+                     "entram": added,
+                     "com_as_que_entraram": {"time": rnd(cur_c), "seguinte": rnd(cur_n) if use_next else None}}
+    return out
+
+
 def fit_weights(conn: psycopg.Connection) -> dict:
     data = Data(conn)
     share = _setting(conn, "weights_prior_share", 0.5)
@@ -300,11 +367,25 @@ def fit_weights(conn: psycopg.Connection) -> dict:
         # pesos de produção: ajustados com todas as competições-temporada completas
         prod = fit(data, complete, share)
         # métricas de estilo: decididas fora da amostra com os pesos do treino; as que saem ficam com peso 0
-        style = style_test(data, {r: v["final"] for r, v in fit(data, train, share).items()}, test_keys)
+        trained = {r: v["final"] for r, v in fit(data, train, share).items()}
+        style = style_test(data, trained, test_keys)
         for role, res in style.items():
             for m in res["fora"]:
                 if m in prod.get(role, {}).get("final", {}):
                     prod[role]["final"][m] = 0.0
+                if m in trained.get(role, {}):
+                    trained[role][m] = 0.0
+        # métricas da PitchAPI: as que passam entram com o peso médio da função; as outras ficam com peso 0
+        next_keys = [k for k in data.y if k[2] > test and data.roster.get(k)]
+        adv = adv_test(data, trained, test_keys, next_keys)
+        for role, v in prod.items():
+            fin = v["final"]
+            unit = sum(x for x in fin.values() if x > 0) / max(1, sum(1 for x in fin.values() if x > 0))
+            for m in ADV_METRICS:
+                fin[m] = round(unit, 3) if m in (adv.get(role) or {}).get("entram", []) else 0.0
+        conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES ('adv_test', %s, 'teste das métricas da PitchAPI (weights.py)')
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
+                     (json.dumps({"test_season": test, "roles": adv}),))
         conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES ('style_drop', %s, 'teste de estilo (weights.py)')
                         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
                      (json.dumps({"test_season": test, "roles": style}),))
@@ -315,8 +396,14 @@ def fit_weights(conn: psycopg.Connection) -> dict:
             for m, w in v["final"].items():
                 if abs(current.get((role, m), 0) - w) > 0.01:
                     changed = True
+                if m in ADV_METRICS:   # linha nova na primeira vez; peso 0 = fora do score
+                    if w > 0 or (role, m) in current:
+                        conn.execute("""INSERT INTO mart.profile_weight (profile, metric, weight) VALUES (%s, %s, %s)
+                                        ON CONFLICT (profile, metric) DO UPDATE SET weight = EXCLUDED.weight""", (role, m, w))
+                    continue
                 conn.execute("UPDATE mart.profile_weight SET weight = %s, weight_fit = %s WHERE profile = %s AND metric = %s",
                              (w, v["fit"].get(m), role, m))
-    log.info("pesos: validação em %s (%s times) %s; estilo %s; mudou=%s", test, len(test_keys), validation,
-             json.dumps(style), changed)
-    return {"changed": changed, "validation": validation, "test_season": test, "teams": len(test_keys), "style": style}
+    log.info("pesos: validação em %s (%s times) %s; estilo %s; avançadas %s; mudou=%s", test, len(test_keys), validation,
+             json.dumps(style), json.dumps({r: v["entram"] for r, v in adv.items()}), changed)
+    return {"changed": changed, "validation": validation, "test_season": test, "teams": len(test_keys), "style": style,
+            "adv": adv}

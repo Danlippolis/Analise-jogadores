@@ -1896,6 +1896,27 @@
         '<p class="hint">Duelos, dribles e faltas sofridas podem medir estilo, não rendimento: quem organiza e solta a bola rápido quase não entra em duelo. Cada uma sai do score se, sem ela, o score da função continua acompanhando o saldo de gols do time em ' + es.extra.test_season +
         ' (temporada fora do ajuste) e continua estável de um ano para o outro, com folga de 0,005. As que saem seguem visíveis nas métricas e nas skills; só deixam de pesar no score. O teste roda de novo a cada carga.</p>';
     }
+    var av = by.avancadas;
+    if (av && av.extra && av.extra.roles) {
+      var A = av.extra.roles, arows = [], f2 = function (v) { return fin(v) ? NF[2].format(v) : '—'; }, hasNext = false;
+      Object.keys(A).forEach(function (role) { if (A[role].times_seguinte) hasNext = true; });
+      Object.keys(A).forEach(function (role) {
+        var x = A[role];
+        arows.push('<tr><td class="l"><b>' + esc(GROUPS[role] || role) + '</b>: sem as novas</td><td>' + f2(x.sem.time) + '</td>' + (hasNext ? '<td>' + f2(x.sem.seguinte) + '</td>' : '') + '<td></td><td></td></tr>');
+        Object.keys(x.com_cada).sort(function (a, b) { return (x.com_cada[b].time || -9) - (x.com_cada[a].time || -9); }).forEach(function (m) {
+          var y = x.com_cada[m], inn = x.entram.indexOf(m) >= 0;
+          arows.push('<tr><td class="l">+ ' + esc(MET[m] ? MET[m].label : m) + '</td><td>' + f2(y.time) + '</td>' + (hasNext ? '<td>' + f2(y.seguinte) + '</td>' : '') +
+            '<td>' + f2(y.estab) + ' <small class="dim">sem: ' + f2(y.estab_sem) + '</small></td><td>' + (inn ? '<b>entrou</b>' : 'ficou fora') + '</td></tr>');
+        });
+        if (x.entram.length > 1) arows.push('<tr><td class="l">com as ' + x.entram.length + ' que entraram</td><td>' + f2(x.com_as_que_entraram.time) + '</td>' + (hasNext ? '<td>' + f2(x.com_as_que_entraram.seguinte) + '</td>' : '') + '<td></td><td></td></tr>');
+      });
+      h += '<h3 class="sub">Métricas da PitchAPI no score</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Pesos</th>' +
+        '<th title="Correlação entre o score médio dos jogadores da função no time e o saldo de gols do time, na temporada de teste">Acompanha o saldo (' + av.extra.test_season + ')</th>' +
+        (hasNext ? '<th title="O mesmo, na temporada seguinte (confirmação)">Confirmação (' + (av.extra.test_season + 1) + ')</th>' : '') +
+        '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro, com a métrica e sem ela (mesmos pares)">Estável de um ano para o outro</th><th>Decisão</th></tr></thead><tbody>' + arows.join('') + '</tbody></table></div>' +
+        '<p class="hint">Cada métrica da PitchAPI entra no score de uma função com o peso médio das métricas dela, sem ajuste nenhum nos dados de teste. Fica se o score da função passa a acompanhar melhor o saldo de gols do time em ' + av.extra.test_season +
+        ' (+0,01 ou mais), não piora na temporada seguinte e não fica menos estável. A melhor entra primeiro e as outras são testadas de novo em cima dela. O plano grátis da PitchAPI cobre só duas temporadas, então o teste tem pouca história; ele roda de novo a cada carga.</p>';
+    }
     $('pred').innerHTML = h;
     $('predHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre uma temporada e a seguinte; entre parênteses, quantos pares entraram. Jogadores: só quem tem ' +
       D.settings.minMinutes + '+ min nos dois anos, sem goleiros. Se o score mede habilidade, ele se repete de um ano para o outro mais que a nota da API, que carrega sorte e resultado. ' +

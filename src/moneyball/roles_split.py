@@ -16,7 +16,8 @@ Cada bloco passa pelo mesmo tratamento da temporada:
   mundo, com o nível da liga igual ao da temporada;
 - score do bloco com os pesos da função (cobertura mínima de 50% dos pesos, como na temporada).
 
-Métricas sem jogo a jogo (ex.: vezes driblado) entram no bloco com o valor tratado da temporada. O score
+Métricas sem jogo a jogo (ex.: vezes driblado) entram no bloco com o valor tratado da temporada; as da PitchAPI vão
+por bloco, por 90 dos minutos dos jogos com análise. O score
 combinado é a média dos blocos pesada pelos minutos; só é gravado para quem ficou com dois blocos ou mais.
 """
 from __future__ import annotations
@@ -56,7 +57,23 @@ def _match_metrics(t: dict) -> dict[str, tuple[float, float | None]]:
             out[key] = (t[s] / t[a], float(t[a]))
     if t["rating_min"] > 0:
         out["rating"] = (t["rating_sum"] / t["rating_min"], None)
+    # PitchAPI: por 90 só dos minutos dos jogos com análise
+    a90 = t["adv_minutes"] / 90.0
+    if a90 > 0:
+        for key, col in ADV_PER90.items():
+            out[key] = (t[col] / a90, None)
+        if t["a_aerials"] > 0 and t["a_aerials_won"] <= t["a_aerials"]:
+            out["aerial_pct"] = (t["a_aerials_won"] / t["a_aerials"], float(t["a_aerials"]))
     return out
+
+
+ADV_PER90 = {"prog_passes90": "a_prog_passes", "passes_box90": "a_passes_box", "prog_carries90": "a_prog_carries",
+             "carries_final3_90": "a_carries_final3", "sca90": "a_sca", "xag90": "a_xag", "xg_buildup90": "a_xg_buildup",
+             "xt90": "a_xt", "clearances90": "a_clearances", "aerials_won90": "a_aerials_won"}
+ADV_SRC = ("prog_passes", "passes_box", "prog_carries", "carries_final3", "sca", "xag", "xg_buildup", "xt",
+           "clearances", "aerials", "aerials_won")
+ADV_STAT = tuple("a_" + c for c in ADV_SRC) + ("adv_minutes",)
+ADV_KEYS = set(ADV_PER90) | {"aerial_pct"}
 
 
 STAT_COLS = ("goals", "pen_scored", "assists", "shots", "shots_on", "key_passes", "passes", "tackles",
@@ -65,7 +82,8 @@ STAT_COLS = ("goals", "pen_scored", "assists", "shots", "shots_on", "key_passes"
 
 
 def _empty() -> dict:
-    return {**{c: 0 for c in STAT_COLS}, "minutes": 0, "matches": 0, "rating_sum": 0.0, "rating_min": 0}
+    return {**{c: 0 for c in STAT_COLS}, **{c: 0 for c in ADV_STAT}, "minutes": 0, "matches": 0, "rating_sum": 0.0,
+            "rating_min": 0}
 
 
 def _add(t: dict, row: dict) -> None:
@@ -74,6 +92,9 @@ def _add(t: dict, row: dict) -> None:
     t["matches"] += 1
     for c in STAT_COLS:
         t[c] += row[c] or 0
+    if row.get("adv_minutes"):
+        for c in ADV_STAT:
+            t[c] += float(row[c] or 0)
     if row["rating"] is not None and m > 0:
         t["rating_sum"] += float(row["rating"]) * m
         t["rating_min"] += m
@@ -172,12 +193,14 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
     # jogo a jogo da temporada, com a casa na escalação (só titulares têm casa)
     rows = conn.execute(
         f"""SELECT ms.player_id, f.competition_id, ms.minutes, ms.rating, {', '.join('ms.' + c for c in STAT_COLS)},
-                   CASE WHEN fl.starter THEN fl.slot_role END AS role
+                   CASE WHEN fl.starter THEN fl.slot_role END AS role,
+                   {', '.join('a.' + c for c in ADV_SRC)}, CASE WHEN a.minutes > 0 THEN a.minutes END
             FROM core.player_match_stats ms
             JOIN core.fixture f USING (fixture_id)
             LEFT JOIN core.fixture_lineup fl USING (fixture_id, player_id)
+            LEFT JOIN core.player_match_advanced a USING (fixture_id, player_id)
             WHERE f.season = %s AND ms.minutes > 0""", (season,))
-    cols = ["player_id", "competition_id", "minutes", "rating", *STAT_COLS, "role"]
+    cols = ["player_id", "competition_id", "minutes", "rating", *STAT_COLS, "role", *ADV_STAT]
     by_player: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
         r = dict(zip(cols, r))
@@ -240,13 +263,13 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
         for role in [r for r in parts if r != main and parts[r]["minutes"] < cfg["chunk_min"]]:
             small = parts.pop(role)
             t = parts[main]
-            for c in [*STAT_COLS, "minutes", "matches", "rating_sum", "rating_min"]:
+            for c in [*STAT_COLS, *ADV_STAT, "minutes", "matches", "rating_sum", "rating_min"]:
                 t[c] += small[c]
         if len(parts) < 2:
             continue
         total = _empty()
         for t in parts.values():
-            for c in [*STAT_COLS, "minutes", "matches", "rating_sum", "rating_min"]:
+            for c in [*STAT_COLS, *ADV_STAT, "minutes", "matches", "rating_sum", "rating_min"]:
                 total[c] += t[c]
         tot_vals = _match_metrics(total)
         s = strength.get(comp, 1.0)
@@ -273,7 +296,7 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
                     val = val * f * pad
                     mu = mean.get(key)
                     k = k_of.get(key) or (cfg["k_att"] if att is not None else cfg["k_min"])
-                    n = att if att is not None else t["minutes"]
+                    n = att if att is not None else t["adv_minutes"] if metric in ADV_KEYS else t["minutes"]
                     vm = (val * n + mu * k) / (n + k) if mu is not None else val
                 else:
                     vm = vm_season          # sem jogo a jogo: valor tratado da temporada
