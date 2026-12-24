@@ -260,3 +260,8 @@ números reais dos jogos naquela função e os percentis contra os jogadores del
 `mart.player_role_skill`). Combinado: os percentis e as skills de cada função pesados pelos minutos, e as médias de
 referência do radar também pesadas pelos minutos em cada função. Os dados vão no arquivo do jogador (`m/<id>.json`,
 campo `r`).
+
+No ranking, quem tem score combinado aparece no ranking de cada função que fez, com os minutos, o score (liga, país
+e mundo), as métricas do perfil e a produção pelo preço só dos jogos naquela função (blocos `rs` de `data.json`, com
+as métricas do perfil de cada função). A etiqueta "+ volante" diz em que outra função ele jogou; o link do nome abre
+o perfil já naquela função e temporada.
