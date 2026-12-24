@@ -1270,16 +1270,27 @@
       var what = b[3] === 'emprestimo' ? 'Chegou emprestado' : b[3] === 'sem custo' ? 'Chegou sem custo de transferência (livre, empréstimo ou volta de empréstimo)' : 'Chegou com valor não divulgado';
       return h + '<p class="read-lead">' + what + ' (' + origin + ').' + (b[3] === 'sem custo' && fin(fair) ? ' Toda a produção, que vale ' + eur2(fair) + ' no mercado da liga, veio sem custo de compra.' : '') + '</p>';
     }
-    var rp = fin(fair) ? fair / b[0] : null, rv = fin(cur) && cur > 0 ? cur / b[0] : null;
+    // mesma régua da tabela de transferências: produção média da passagem (até esta temporada) ÷ valor pago,
+    // e valor de mercado de hoje contra o valor pago e contra o valor de mercado na chegada
+    var rows = D.players.filter(function (q) { return q.id === p.id && q.season <= p.season; });
+    var st = stintOf(p, [b[1]], rows), many = st.seasons.length > 1;
+    var span = st.seasons.length ? (many ? st.seasons[0] + '–' + st.seasons[st.seasons.length - 1] : String(st.seasons[0])) : '';
+    var rp = fin(st.fair) ? st.fair / b[0] : null, rs = fin(fair) ? fair / b[0] : null, rv = fin(cur) && cur > 0 ? cur / b[0] : null;
+    var tr = (GAMES[p.id] && GAMES[p.id].t || []).filter(function (t) { return dayDiff(t[0], b[1]) <= 90; })[0];
+    var arr = tr && fin(tr[6]) && tr[6] > 0 ? tr[6] : null, ra = fin(arr) && fin(cur) ? cur / arr : null;
     h += '<div class="kpis games-kpis">' +
       kpi('Valor pago', eur2(b[0]), origin, 'Valor da transferência que trouxe o jogador ao clube') +
-      kpi('Produção ÷ valor pago', fin(rp) ? xCell(rp) : '—', fin(rp) ? 'a produção vale ' + NF[1].format(rp) + '× o que o clube pagou' : 'sem score nesta temporada',
-          'Valor pela produção (o que o mercado desta liga paga, em média, por jogador da mesma função, idade e score mundo) ÷ valor pago na contratação') +
+      kpi('Produção ÷ valor pago', fin(rp) ? xCell(rp) : '—', fin(rp) ? (many ? 'média da passagem, ' + span + ' · ' + fmt('mins', st.mins) + ' min' : 'temporada ' + span) : 'sem score na passagem',
+          'Valor pela produção (o que o mercado da liga paga, em média, por jogador da mesma função, idade e score mundo), na média das temporadas da passagem até esta (peso = minutos), ÷ valor pago na contratação') +
       kpi('Valor hoje ÷ valor pago', fin(rv) ? xCell(rv) : '—', fin(rv) ? (rv >= 1.05 ? 'vale mais hoje do que o clube pagou' : rv > 0.95 ? 'vale hoje o que o clube pagou' : 'vale menos hoje do que o clube pagou') : 'sem valor de mercado',
           'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor pago na contratação') +
+      (fin(ra) ? kpi('Valor hoje ÷ valor na chegada', xCell(ra), eur2(arr) + ' na chegada → ' + eur2(cur) + ' hoje',
+          'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor de mercado da Transfermarkt na data da contratação (a coluna "Valor saída ÷ chegada" da tabela de transferências)') : '') +
       '</div>';
-    if (fin(rp)) h += '<p class="read-lead">O ' + esc(p.team) + ' pagou <b>' + eur2(b[0]) + '</b>; pelo que ele produziu nesta temporada, o mercado da liga pagaria <b>' + eur2(fair) + '</b>. ' +
-      (rp >= 1.5 ? 'A compra se pagou com folga.' : rp >= 1 ? 'A produção cobre o que foi pago.' : rp > 0.67 ? 'A produção ficou um pouco abaixo do que foi pago.' : 'A produção ficou bem abaixo do que foi pago (a compra pode ter apostado em potencial ou revenda).') + '</p>';
+    if (fin(rp)) h += '<p class="read-lead">O ' + esc(p.team) + ' pagou <b>' + eur2(b[0]) + '</b>. ' +
+      (many ? 'Na passagem (' + span + '), a produção dele valeu em média <b>' + eur2(st.fair) + '</b> no mercado da liga: ' : 'Pela produção desta temporada, o mercado da liga pagaria <b>' + eur2(st.fair) + '</b>: ') +
+      (rp >= 1.5 ? 'a compra se pagou com folga.' : rp >= 1 ? 'a produção cobre o que foi pago.' : rp > 0.67 ? 'a produção ficou um pouco abaixo do que foi pago.' : 'a produção ficou bem abaixo do que foi pago (a compra pode ter apostado em potencial ou revenda).') +
+      (many && fin(rs) ? ' Só nesta temporada, ' + eur2(fair) + ' (' + NF[1].format(rs) + '× o valor pago).' : '') + '</p>';
     return h;
   }
   function renderValue(p) {
@@ -1425,9 +1436,9 @@
     var lead = nPaid ? '<p class="read-lead">' + nPaid + ' transferência' + (nPaid > 1 ? 's' : '') + ' com valor pago, somando <b>' + eur2(paid) + '</b>' +
       (nSold ? (nSold > 1 ? '; nas ' + nSold + ' em que ele também saiu vendido, as revendas somaram <b>' : '; na que terminou em venda, a revenda foi de <b>') + eur2(sold) + '</b>' : '') + '.</p>' : '';
     el.innerHTML = lead + '<div class="table-wrap"><table class="rank splits transfers"><thead><tr><th>Data</th><th class="l">Transferência</th><th>Pago</th><th title="Valor de mercado (Transfermarkt) na data da transferência">Valor na chegada</th>' +
-      '<th class="l">Passagem</th><th title="Valor pela produção na passagem ÷ valor pago">Produção ÷ pago</th><th title="Valor de mercado na saída (ou hoje) ÷ na chegada">Valorização</th><th class="l">Saída</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      '<th class="l">Passagem</th><th title="Valor pela produção na passagem ÷ valor pago">Produção ÷ pago</th><th title="Valor de mercado na saída (ou hoje, na passagem atual) ÷ valor de mercado na chegada">Valor saída ÷ chegada</th><th class="l">Saída</th></tr></thead><tbody>' + body + '</tbody></table></div>';
     $('pTransfersNote').textContent = 'Mais recente primeiro. Passagem: temporadas carregadas (Brasileirão, Série B e as ligas europeias, desde 2022) em que ele chegou ao clube por essa transferência; mudanças entre categorias de base ficam de fora. ' +
-      'Produção ÷ pago: o que o mercado da liga pagaria, em média, pela produção dele na passagem, dividido pelo valor pago (acima de 1×, a compra se pagou). Valorização: valor de mercado na saída, ou hoje na passagem atual, sobre o valor na chegada. ' +
+      'Produção ÷ pago: o que o mercado da liga pagaria, em média, pela produção dele na passagem, dividido pelo valor pago (acima de 1×, a compra se pagou). Valor saída ÷ chegada: valor de mercado na saída, ou hoje na passagem atual, sobre o valor de mercado na chegada (não sobre o valor pago). ' +
       'Saída: a transferência seguinte, com o valor da revenda quando divulgado. Fontes: Transfermarkt (base aberta, até 07/2026) e API-Football (janelas seguintes); empréstimos e voltas de empréstimo aparecem como chegadas sem custo.';
   }
 
@@ -1466,7 +1477,7 @@
       el.innerHTML = '<p class="hint">Carregando os jogos…</p>'; $('pGamesLegend').innerHTML = ''; $('pGamesNote').textContent = '';
       fetch(D.matchBase + p.id + '.json').then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
-        .then(function (d) { GAMES[p.id] = d; if (P.key === key(p)) { renderGames(p); renderTransfers(p); } });
+        .then(function (d) { GAMES[p.id] = d; if (P.key === key(p)) { renderGames(p); renderTransfers(p); renderValue(p); } });
       return;
     }
     if (GAMES[p.id] === 'loading') return;
