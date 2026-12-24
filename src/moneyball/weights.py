@@ -32,6 +32,12 @@ ROLES = ("gk", "cb", "fb", "dm", "b2b", "am", "w", "st")
 ADV_METRICS = ("prog_passes90", "passes_box90", "prog_carries90", "carries_final3_90", "sca90", "xag90",
                "xg_buildup90", "xt90", "clearances90", "aerials_won90", "aerial_pct")
 ADV_GAIN = 0.01      # ganho mínimo na correlação com o saldo do time na temporada de teste
+ADV_CONFIRM = 0.005  # ganho mínimo na temporada seguinte (confirmação)
+ADV_MOVED_MIN = 20   # pares de quem trocou de time para usar o critério de estabilidade fora do time
+ADV_MOVED_TOL = 0.01
+# xG na construção soma o xG das jogadas do time em que o jogador tocou: mede o ataque do time tanto quanto o
+# jogador, então acompanharia o saldo de gols por construção. Fica visível, mas não concorre a peso
+ADV_TEAM_DRIVEN = ("xg_buildup90",)
 
 
 def _setting(conn: psycopg.Connection, key: str, default: float) -> float:
@@ -100,11 +106,15 @@ class Data:
             self.pct.setdefault((pid, comp, season), {"role": role, "m": {}})["m"][metric] = pct
         # minutos de cada jogador em cada time
         self.roster = defaultdict(list)  # (team, comp, season) -> [(player_key, minutes)]
+        main: dict[tuple, tuple] = {}
         for pid, comp, season, team, mins in conn.execute(
                 """SELECT player_id, competition_id, season, team_id, minutes FROM core.player_season_stats
                    WHERE source = 'api_football' AND minutes > 0"""):
             if (pid, comp, season) in self.pct:
                 self.roster[(team, comp, season)].append(((pid, comp, season), mins))
+                if mins > main.get((pid, season), (0, None))[0]:
+                    main[(pid, season)] = (mins, team)
+        self.team_of = {k: v[1] for k, v in main.items()}   # (jogador, temporada) -> time em que mais jogou
         self.prior = defaultdict(dict)
         for role, metric, w in conn.execute(
                 "SELECT profile, metric, coalesce(weight_prior, weight)::float FROM mart.profile_weight WHERE profile = ANY(%s)",
@@ -210,9 +220,12 @@ def role_team_corr(data: Data, role: str, w: dict, keys: list[tuple]) -> tuple[f
     return pearson(xs, ys), len(xs)
 
 
-def role_stability(data: Data, role: str, w: dict, need: str | None = None) -> tuple[float | None, int]:
+def role_stability(data: Data, role: str, w: dict, need: str | None = None,
+                   moved: bool = False) -> tuple[float | None, int]:
     """Score em t × score em t+1, mesmo jogador na mesma função (percentis na própria liga). need: só temporadas
-    em que o jogador tem essa métrica (para comparar com e sem ela nos mesmos pares)."""
+    em que o jogador tem essa métrica (para comparar com e sem ela nos mesmos pares). moved: só quem trocou de
+    time entre os dois anos (o que se repete aí é do jogador, não do time)."""
+    team_of = getattr(data, "team_of", {})
     by = {}
     for (pid, comp, season), p in data.pct.items():
         if p["role"] == role and (need is None or need in p["m"]):
@@ -222,6 +235,10 @@ def role_stability(data: Data, role: str, w: dict, need: str | None = None) -> t
     xs, ys = [], []
     for (pid, season), v in by.items():
         if (pid, season + 1) in by:
+            if moved:
+                a, b = team_of.get((pid, season)), team_of.get((pid, season + 1))
+                if a is None or b is None or a == b:
+                    continue
             xs.append(v)
             ys.append(by[(pid, season + 1)])
     return pearson(xs, ys), len(xs)
@@ -268,9 +285,12 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
     """Métricas da PitchAPI, uma função por vez (sem goleiro). Cada candidata entra com o peso médio das métricas da
     função (nada ajustado nos dados de teste) e fica se, com ela:
     - o score da função acompanha melhor o saldo de gols do time na temporada de teste (+ADV_GAIN);
-    - não acompanha pior na temporada seguinte, a confirmação (se tiver STYLE_MIN times);
-    - não fica menos estável de um ano para o outro (folga STYLE_TOL, nos pares que têm a métrica).
-    Escolha gulosa: entra a de maior ganho, e as outras são testadas de novo em cima dela."""
+    - acompanha melhor também na temporada seguinte, a confirmação (+ADV_CONFIRM, se tiver STYLE_MIN times);
+    - não fica menos estável de um ano para o outro (folga STYLE_TOL, nos pares que têm a métrica);
+    - não fica menos estável entre quem trocou de time (folga ADV_MOVED_TOL, se tiver ADV_MOVED_MIN pares): métrica
+      que é do time some quando o jogador muda de time.
+    Métricas de ADV_TEAM_DRIVEN não concorrem. Escolha gulosa: entra a de maior ganho, e as outras são testadas de
+    novo em cima dela."""
     out = {}
     for role in ROLES:
         if role == "gk":
@@ -279,7 +299,8 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
         if not w:
             continue
         unit = sum(w.values()) / len(w)
-        cands = [m for m in ADV_METRICS if any(m in p["m"] for p in data.pct.values() if p["role"] == role)]
+        cands = [m for m in ADV_METRICS if m not in ADV_TEAM_DRIVEN
+                 and any(m in p["m"] for p in data.pct.values() if p["role"] == role)]
         base_c, n_teams = role_team_corr(data, role, w, test_keys)
         if not cands or base_c is None or n_teams < STYLE_MIN:
             continue
@@ -291,7 +312,10 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
             n = role_team_corr(data, role, ws, next_keys)[0] if use_next else None
             s_with, pairs = role_stability(data, role, ws, need=m)
             s_without = role_stability(data, role, {k: v for k, v in ws.items() if k != m}, need=m)[0]
-            return {"time": c, "seguinte": n, "estab": s_with, "estab_sem": s_without, "pares": pairs}
+            mv_with, mv_pairs = role_stability(data, role, ws, need=m, moved=True)
+            mv_without = role_stability(data, role, {k: v for k, v in ws.items() if k != m}, need=m, moved=True)[0]
+            return {"time": c, "seguinte": n, "estab": s_with, "estab_sem": s_without, "pares": pairs,
+                    "estab_mudou": mv_with, "estab_mudou_sem": mv_without, "pares_mudou": mv_pairs}
 
         cur, cur_c, cur_n = dict(w), base_c, base_n
         added, tried = [], {}
@@ -303,9 +327,11 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
                 r = evaluate({**cur, m: unit}, m)
                 tried.setdefault(m, r)
                 ok = (r["time"] is not None and r["time"] >= cur_c + ADV_GAIN
-                      and (not use_next or (r["seguinte"] is not None and r["seguinte"] >= cur_n))
+                      and (not use_next or (r["seguinte"] is not None and r["seguinte"] >= cur_n + ADV_CONFIRM))
                       and r["estab"] is not None and r["estab_sem"] is not None and r["pares"] >= STYLE_MIN
-                      and r["estab"] >= r["estab_sem"] - STYLE_TOL)
+                      and r["estab"] >= r["estab_sem"] - STYLE_TOL
+                      and (r["pares_mudou"] < ADV_MOVED_MIN or r["estab_mudou"] is None or r["estab_mudou_sem"] is None
+                           or r["estab_mudou"] >= r["estab_mudou_sem"] - ADV_MOVED_TOL))
                 if ok and (best is None or r["time"] > best[1]["time"]):
                     best = (m, r)
             if not best:
@@ -318,7 +344,10 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
         out[role] = {"times": n_teams, "times_seguinte": n_next if use_next else 0, "peso": round(unit, 3),
                      "sem": {"time": rnd(base_c), "seguinte": rnd(base_n) if use_next else None},
                      "com_cada": {m: {"time": rnd(r["time"]), "seguinte": rnd(r["seguinte"]), "estab": rnd(r["estab"]),
-                                      "estab_sem": rnd(r["estab_sem"]), "pares": r["pares"]} for m, r in tried.items()},
+                                      "estab_sem": rnd(r["estab_sem"]), "pares": r["pares"],
+                                      "estab_mudou": rnd(r["estab_mudou"]), "estab_mudou_sem": rnd(r["estab_mudou_sem"]),
+                                      "pares_mudou": r["pares_mudou"]} for m, r in tried.items()},
+                     "fora_do_teste": list(ADV_TEAM_DRIVEN),
                      "entram": added,
                      "com_as_que_entraram": {"time": rnd(cur_c), "seguinte": rnd(cur_n) if use_next else None}}
     return out

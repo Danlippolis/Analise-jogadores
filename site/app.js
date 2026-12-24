@@ -1902,20 +1902,24 @@
       Object.keys(A).forEach(function (role) { if (A[role].times_seguinte) hasNext = true; });
       Object.keys(A).forEach(function (role) {
         var x = A[role];
-        arows.push('<tr><td class="l"><b>' + esc(GROUPS[role] || role) + '</b>: sem as novas</td><td>' + f2(x.sem.time) + '</td>' + (hasNext ? '<td>' + f2(x.sem.seguinte) + '</td>' : '') + '<td></td><td></td></tr>');
+        arows.push('<tr><td class="l"><b>' + esc(GROUPS[role] || role) + '</b>: sem as novas</td><td>' + f2(x.sem.time) + '</td>' + (hasNext ? '<td>' + f2(x.sem.seguinte) + '</td>' : '') + '<td></td><td></td><td></td></tr>');
         Object.keys(x.com_cada).sort(function (a, b) { return (x.com_cada[b].time || -9) - (x.com_cada[a].time || -9); }).forEach(function (m) {
           var y = x.com_cada[m], inn = x.entram.indexOf(m) >= 0;
           arows.push('<tr><td class="l">+ ' + esc(MET[m] ? MET[m].label : m) + '</td><td>' + f2(y.time) + '</td>' + (hasNext ? '<td>' + f2(y.seguinte) + '</td>' : '') +
-            '<td>' + f2(y.estab) + ' <small class="dim">sem: ' + f2(y.estab_sem) + '</small></td><td>' + (inn ? '<b>entrou</b>' : 'ficou fora') + '</td></tr>');
+            '<td>' + f2(y.estab) + ' <small class="dim">sem: ' + f2(y.estab_sem) + '</small></td>' +
+            '<td>' + (y.pares_mudou >= 20 ? f2(y.estab_mudou) + ' <small class="dim">sem: ' + f2(y.estab_mudou_sem) + ' · ' + y.pares_mudou + '</small>' : '<span class="dim">poucos</span>') + '</td>' +
+            '<td>' + (inn ? '<b>entrou</b>' : 'ficou fora') + '</td></tr>');
         });
-        if (x.entram.length > 1) arows.push('<tr><td class="l">com as ' + x.entram.length + ' que entraram</td><td>' + f2(x.com_as_que_entraram.time) + '</td>' + (hasNext ? '<td>' + f2(x.com_as_que_entraram.seguinte) + '</td>' : '') + '<td></td><td></td></tr>');
+        if (x.entram.length > 1) arows.push('<tr><td class="l">com as ' + x.entram.length + ' que entraram</td><td>' + f2(x.com_as_que_entraram.time) + '</td>' + (hasNext ? '<td>' + f2(x.com_as_que_entraram.seguinte) + '</td>' : '') + '<td></td><td></td><td></td></tr>');
       });
       h += '<h3 class="sub">Métricas da PitchAPI no score</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Pesos</th>' +
         '<th title="Correlação entre o score médio dos jogadores da função no time e o saldo de gols do time, na temporada de teste">Acompanha o saldo (' + av.extra.test_season + ')</th>' +
         (hasNext ? '<th title="O mesmo, na temporada seguinte (confirmação)">Confirmação (' + (av.extra.test_season + 1) + ')</th>' : '') +
-        '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro, com a métrica e sem ela (mesmos pares)">Estável de um ano para o outro</th><th>Decisão</th></tr></thead><tbody>' + arows.join('') + '</tbody></table></div>' +
+        '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro, com a métrica e sem ela (mesmos pares)">Estável de um ano para o outro</th>' +
+        '<th title="O mesmo, só entre quem trocou de time: o que se repete aí é do jogador, não do time (depois do · quantos pares)">Estável trocando de time</th><th>Decisão</th></tr></thead><tbody>' + arows.join('') + '</tbody></table></div>' +
         '<p class="hint">Cada métrica da PitchAPI entra no score de uma função com o peso médio das métricas dela, sem ajuste nenhum nos dados de teste. Fica se o score da função passa a acompanhar melhor o saldo de gols do time em ' + av.extra.test_season +
-        ' (+0,01 ou mais), não piora na temporada seguinte e não fica menos estável. A melhor entra primeiro e as outras são testadas de novo em cima dela. O plano grátis da PitchAPI cobre só duas temporadas, então o teste tem pouca história; ele roda de novo a cada carga.</p>';
+        ' (+0,01 ou mais), também na temporada seguinte (+0,005 ou mais), não fica menos estável e não fica menos estável entre quem trocou de time (se forem 20+ pares). ' +
+        'O xG na construção não concorre: ele soma o xG das jogadas do time em que o jogador tocou, então mede o ataque do time tanto quanto o jogador e acompanharia o saldo de gols por construção. A melhor entra primeiro e as outras são testadas de novo em cima dela. O plano grátis da PitchAPI cobre só duas temporadas, então o teste tem pouca história; ele roda de novo a cada carga.</p>';
     }
     $('pred').innerHTML = h;
     $('predHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre uma temporada e a seguinte; entre parênteses, quantos pares entraram. Jogadores: só quem tem ' +

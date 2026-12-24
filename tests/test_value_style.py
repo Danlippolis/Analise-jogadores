@@ -142,3 +142,37 @@ def test_adv_test_needs_confirmation_next_season():
     next_keys = [k for k in d.y if k[2] == 2026]
     res = weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)
     assert res["dm"]["entram"] == []
+
+
+def test_adv_test_rejects_team_driven_metric(monkeypatch):
+    """'sca90' aqui é do time (segue o saldo do time em que o jogador está): melhora a correlação com o saldo e é
+    estável para quem fica, mas some para quem troca de time, e por isso fica fora."""
+    rnd = random.Random(11)
+    d = _Data(11)
+    for key in [k for k in d.y if k[2] == 2025]:
+        d.y[(key[0], 1, 2026)] = 0.8 * d.y[key] + 0.6 * rnd.gauss(0, 1)
+    d.team_of = {}
+    for t in range(120):
+        for j in range(2):
+            pid = t * 10 + j
+            d.team_of[(pid, 2025)] = t
+            d.team_of[(pid, 2026)] = (t + 37) % 120 if j == 1 and t % 3 == 0 else t   # 40 trocam de time
+    for t in range(120):
+        d.roster[(t, 1, 2026)] = []
+    talent = {pid: rnd.gauss(0, 1) for pid in range(1200)}
+    for (pid, season), t in d.team_of.items():
+        pk = (pid, 1, season)
+        q = d.y[(t, 1, season)]
+        d.pct[pk] = {"role": "dm", "m": {
+            "passes90": max(0, min(100, 50 + 6 * q + 10 * talent[pid] + rnd.gauss(0, 10))),
+            "sca90": max(0, min(100, 50 + 20 * q + rnd.gauss(0, 4)))}}
+        if season == 2026:
+            d.roster[(t, 1, 2026)].append((pk, 1000))
+    test_keys = [k for k in d.y if k[2] == 2025]
+    next_keys = [k for k in d.y if k[2] == 2026]
+    res = weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)
+    r = res["dm"]["com_cada"]["sca90"]
+    assert res["dm"]["entram"] == [] and r["pares_mudou"] >= weights.ADV_MOVED_MIN
+    assert r["estab_mudou"] < r["estab_mudou_sem"] - weights.ADV_MOVED_TOL
+    monkeypatch.setattr(weights, "ADV_MOVED_MIN", 10_000)   # sem o critério de quem trocou de time, ela entraria
+    assert weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]["entram"] == ["sca90"]
