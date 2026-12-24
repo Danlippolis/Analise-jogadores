@@ -1410,7 +1410,7 @@
       $('pValueLegend').innerHTML = ''; $('pValueNote').textContent = '';
       return;
     }
-    var role = (GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
+    var role = (GROUPS[p.group] || p.group).toLowerCase(), role1 = (ROLE[p.group] || GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
     var d = v[1] ? v[1].slice(8, 10) + '/' + v[1].slice(5, 7) + '/' + v[1].slice(0, 4) : '';
     function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
     var est = fin(v[5]), cur = est ? v[5] : v[0], vp = p.vp;
@@ -1428,9 +1428,9 @@
     var lead = '';
     if (vp && fin(vp[0])) {
       lead = 'Quem custa o mesmo que ele (' + eur2(cur) + (est ? ', estimado' + (fin(v[9]) && fin(v[10]) ? ', provavelmente entre ' + eur2(v[9]) + ' e ' + eur2(v[10]) : '') + '; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) : '') + ')' +
-        ', jogando de ' + esc(role) + (fin(p.age) ? ' com idade parecida' : '') + (c ? ' no ' + esc(c.name) : '') + ', costuma ter score mundo <b>' + NF[0].format(vp[1]) + '</b>; ele teve <b>' + NF[0].format(p.scoreAdj) + '</b>. ' +
+        ', jogando de ' + esc(role1) + (fin(p.age) ? ' com idade parecida' : '') + (c ? ' no ' + esc(c.name) : '') + ', costuma ter score mundo <b>' + NF[0].format(vp[1]) + '</b>; ele teve <b>' + NF[0].format(p.scoreAdj) + '</b>. ' +
         'Produção pelo preço: percentil <b>' + NF[0].format(vp[0]) + '</b>, ' + ppVerdict(vp[0]) + '.' +
-        (fin(v[2]) ? ' Pelo outro lado da conta: um ' + esc(role) + ' com esse score e essa idade vale em média ' + eur2(v[2]) + ' nesta liga' +
+        (fin(v[2]) ? ' Pelo outro lado da conta: um ' + esc(role1) + ' com esse score e essa idade vale em média ' + eur2(v[2]) + ' nesta liga' +
           (v[2] < cur * 0.67 ? '; o preço dele está acima do típico para a produção, o que é comum em clube grande e em quem tem histórico ou potencial que a temporada não mostra.' : v[2] > cur * 1.5 ? '; o preço dele está abaixo do típico para a produção.' : '.') : '');
       if (fin(v[3]) && fin(v[2]) && v[3] / v[2] >= 1.3) lead += ' No mercado de todas as ligas a mesma produção valeria ' + eur2(v[3]) + ': a liga dele paga menos pelo mesmo rendimento.';
     }
