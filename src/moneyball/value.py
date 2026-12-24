@@ -76,7 +76,7 @@ def _rows(conn) -> list[dict]:
                   prev.score_adj::float AS prev_score,
                   prev.minutes::float / nullif(90 * ptr.games, 0) AS prev_share,
                   ps.main_team_id, tm.name AS team_name
-           FROM mart.player_score_adj sa
+           FROM mart.player_score_final sa   -- o score que vale (combinado por função, se ligado)
            JOIN mart.player_season ps USING (player_id, competition_id, season)
            LEFT JOIN mart.team_season_result tr ON tr.team_id = ps.main_team_id AND tr.competition_id = ps.competition_id
                                                AND tr.season = ps.season

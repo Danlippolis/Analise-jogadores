@@ -1214,12 +1214,22 @@
     var lead = 'Score mundo <b>' + NF[0].format(p.scoreAdj) + '</b> (a média dos ' + esc(role) + ' de todas as ligas é 50)' +
       (fin(p.score) ? ' e <b>' + NF[0].format(p.score) + '</b> na liga' : '') +
       (pos >= 0 ? ', ' + ordinal(pos + 1) + ' de ' + peers.length + ' ' + esc(role) + ' com ' + D.settings.minMinutes + '+ min em ' + esc(c ? c.name : '') : '') + '. ';
+    // score pela função de cada jogo: blocos [função, minutos, jogos, mundo, liga, país]
+    var rs = (p.rs || []).filter(function (b) { return fin(b[3]); }), byRole = '';
+    if (rs.length > 1) {
+      var list = rs.map(function (b) { return (ROLE[b[0]] || b[0]).toLowerCase() + ' <b>' + NF[0].format(b[3]) + '</b> (' + b[2] + ' jogo' + (b[2] > 1 ? 's' : '') + ', ' + fmt('mins', b[1]) + ' min)'; }).join(', ');
+      byRole = D.settings.roleBlend
+        ? '<p class="read-lead">Ele jogou em mais de uma função, então o score junta a nota de cada uma, pesada pelos minutos: ' + list + '. ' +
+          (p.base && fin(p.base[0]) ? 'Julgado só como ' + esc(ROLE[p.group] || p.group).toLowerCase() + ' na temporada inteira, ficaria em ' + NF[0].format(p.base[0]) + '. ' : '') +
+          'Cada função é comparada com os jogadores dela e usa os pesos dela. Nos jogos em que entrou do banco a escalação não diz a casa, então eles contam na função principal.</p>'
+        : '<p class="hint">Por função de cada jogo: ' + list + '. É só informativo: o score combinado ainda não entra na conta porque não previu o ano seguinte tão bem quanto o de uma função só (card "O score prevê o ano seguinte?").</p>';
+    }
     var up = parts.filter(function (x) { return x.c > 0.5; }), down = parts.filter(function (x) { return x.c < -0.5; }).reverse();
     if (up.length) lead += 'O que mais puxou para cima: ' + up.slice(0, 3).map(function (x) { return esc(label(x.k).toLowerCase()) + ' (' + sgn(x.c, 1) + ')'; }).join(', ') + '. ';
     if (down.length) lead += 'O que mais puxou para baixo: ' + down.slice(0, 3).map(function (x) { return esc(label(x.k).toLowerCase()) + ' (' + sgn(x.c, 1) + ')'; }).join(', ') + '.';
     var max = Math.max.apply(null, parts.map(function (x) { return Math.abs(x.c); }).concat([1]));
-    var h = '<p class="read-lead">' + lead + '</p>';
-    h += '<h3 class="sub">O que formou o score</h3><div class="contrib">' + parts.map(function (x) {
+    var h = '<p class="read-lead">' + lead + '</p>' + byRole;
+    h += '<h3 class="sub">' + (byRole && D.settings.roleBlend ? 'O que formou o score de ' + esc(ROLE[p.group] || p.group).toLowerCase() + ' (temporada inteira, sem separar as funções)' : 'O que formou o score') + '</h3><div class="contrib">' + parts.map(function (x) {
       var w = 50 * Math.abs(x.c) / max;
       return '<div class="crow" title="Percentil ' + NF[0].format(x.pc) + ' no mundo · peso ' + NF[0].format(100 * x.w) + '% do perfil · ' + sgn(x.c, 1) + ' ponto(s) no score">' +
         '<span class="cl">' + esc(label(x.k)) + ' <small>p' + NF[0].format(x.pc) + ' · ' + NF[0].format(100 * x.w) + '%</small></span>' +
@@ -1619,6 +1629,16 @@
         .filter(function (f) { return pm.extra[f[0]]; });
       h += '<h3 class="sub">Score de quem jogou pouco está inflado?</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Minutos no ano t</th><th>Jogadores</th><th>Score médio em t</th><th title="Média de (score em t+1 − score em t), na mesma competição, para quem jogou 900+ min em t+1">Variação em t+1</th></tr></thead><tbody>' +
         F.map(function (f) { var x = pm.extra[f[0]]; return '<tr><td class="l">' + f[1] + '</td><td>' + x.n + '</td><td>' + NF[1].format(x.media) + '</td><td>' + sgn(x.queda, 1) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    }
+    var fm = by.funcao_mista;
+    if (fm && fm.extra) {
+      var e = fm.extra;
+      h += '<h3 class="sub">Quem jogou em mais de uma função: score combinado × score de uma função só</h3>' +
+        '<div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Score no ano t</th><th title="Correlação com o score de uma função só no ano t+1">Prevê o de uma função</th><th title="Correlação com o score combinado no ano t+1">Prevê o combinado</th></tr></thead><tbody>' +
+        '<tr><td class="l">Combinado pela função de cada jogo</td><td>' + (fin(e.combinado_alvo_uma) ? NF[2].format(e.combinado_alvo_uma) : '—') + '</td><td>' + (fin(e.combinado_alvo_combinado) ? NF[2].format(e.combinado_alvo_combinado) : '—') + '</td></tr>' +
+        '<tr><td class="l">Uma função só (a principal)</td><td>' + (fin(e.uma_funcao_alvo_uma) ? NF[2].format(e.uma_funcao_alvo_uma) : '—') + '</td><td>' + (fin(e.uma_funcao_alvo_combinado) ? NF[2].format(e.uma_funcao_alvo_combinado) : '—') + '</td></tr>' +
+        '</tbody></table></div><p class="hint">' + NF[0].format(e.n_mista) + ' pares de temporadas de jogadores que fizeram ' + D.settings.minMinutes + '+ min nos dois anos e jogaram em mais de uma função no ano t. ' +
+        (e.ligado ? 'O combinado previu o ano seguinte pelo menos tão bem nos dois alvos, então é o score que vale.' : 'O combinado não previu o ano seguinte tão bem, então o score que vale continua o de uma função só.') + '</p>';
     }
     $('pred').innerHTML = h;
     $('predHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre uma temporada e a seguinte; entre parênteses, quantos pares entraram. Jogadores: só quem tem ' +

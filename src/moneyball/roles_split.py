@@ -1,0 +1,277 @@
+"""Score pela função de cada jogo (ver db/migrations/026_role_blend.sql).
+
+Para cada jogador × competição × temporada que jogou pelo menos role_split_min_other minutos fora da função
+principal, a produção jogo a jogo (core.player_match_stats) é separada pela casa de cada partida na escalação
+(core.fixture_lineup.slot_role). Quem entrou do banco conta na função principal da temporada, e uma função com
+menos de role_chunk_min_minutes minutos volta para a principal.
+
+Cada bloco passa pelo mesmo tratamento da temporada:
+
+- reconciliação: o jogo a jogo da API não soma exatamente o total da temporada, então cada métrica do bloco é
+  multiplicada por (valor da temporada ÷ valor do jogo a jogo inteiro), entre 0,5 e 2;
+- posse de bola e minutos saindo do banco: o mesmo fator da temporada (value_padj ÷ value);
+- puxada para a média da função do bloco, com o K dela (mart.player_metric.k), pelos minutos (ou tentativas) do
+  bloco;
+- percentil contra os jogadores daquela função (régua = elegíveis, sem o próprio jogador): na liga, no país e no
+  mundo, com o nível da liga igual ao da temporada;
+- score do bloco com os pesos da função (cobertura mínima de 50% dos pesos, como na temporada).
+
+Métricas sem jogo a jogo (ex.: vezes driblado) entram no bloco com o valor tratado da temporada. O score
+combinado é a média dos blocos pesada pelos minutos; só é gravado para quem ficou com dois blocos ou mais.
+"""
+from __future__ import annotations
+
+import bisect
+import logging
+import math
+from collections import defaultdict
+
+import psycopg
+
+log = logging.getLogger(__name__)
+
+FIELD_ROLES = ("cb", "fb", "dm", "b2b", "am", "w", "st")
+
+# métrica → (sucessos, tentativas) a partir das somas do bloco; tentativas None = por 90 minutos
+def _match_metrics(t: dict) -> dict[str, tuple[float, float | None]]:
+    n90 = t["minutes"] / 90.0
+    if n90 <= 0:
+        return {}
+    per = lambda x: (x / n90, None)
+    out = {
+        "goals90": per(t["goals"]), "np_goals90": per(t["goals"] - t["pen_scored"]),
+        "assists90": per(t["assists"]), "ga90": per(t["goals"] + t["assists"]),
+        "shots90": per(t["shots"]), "shots_on90": per(t["shots_on"]),
+        "key_passes90": per(t["key_passes"]), "passes90": per(t["passes"]),
+        "tackles90": per(t["tackles"]), "interceptions90": per(t["interceptions"]),
+        "blocks90": per(t["blocks"]), "recoveries90": per(t["tackles"] + t["interceptions"]),
+        "duels_won90": per(t["duels_won"]), "dribbles90": per(t["dribbles_won"]),
+        "fouls_drawn90": per(t["fouls_drawn"]), "fouls_committed90": per(t["fouls_committed"]),
+        "cards90": per(t["yellow"] + 2 * t["red"]),
+    }
+    for key, s, a in (("duel_pct", "duels_won", "duels"), ("dribble_pct", "dribbles_won", "dribbles"),
+                      ("shot_on_pct", "shots_on", "shots"), ("conversion", "goals", "shots")):
+        if t[a] > 0 and t[s] <= t[a]:
+            out[key] = (t[s] / t[a], float(t[a]))
+    if t["rating_min"] > 0:
+        out["rating"] = (t["rating_sum"] / t["rating_min"], None)
+    return out
+
+
+STAT_COLS = ("goals", "pen_scored", "assists", "shots", "shots_on", "key_passes", "passes", "tackles",
+             "interceptions", "blocks", "duels", "duels_won", "dribbles", "dribbles_won", "fouls_drawn",
+             "fouls_committed", "yellow", "red")
+
+
+def _empty() -> dict:
+    return {**{c: 0 for c in STAT_COLS}, "minutes": 0, "matches": 0, "rating_sum": 0.0, "rating_min": 0}
+
+
+def _add(t: dict, row: dict) -> None:
+    m = row["minutes"] or 0
+    t["minutes"] += m
+    t["matches"] += 1
+    for c in STAT_COLS:
+        t[c] += row[c] or 0
+    if row["rating"] is not None and m > 0:
+        t["rating_sum"] += float(row["rating"]) * m
+        t["rating_min"] += m
+
+
+def _settings(conn) -> dict:
+    s = dict(conn.execute("SELECT key, value FROM etl.setting").fetchall())
+    return {"chunk_min": float(s.get("role_chunk_min_minutes", 90)), "min_other": float(s.get("role_split_min_other", 180)),
+            "k_min": float(s.get("shrink_minutes", 600)), "k_att": float(s.get("shrink_attempts", 50))}
+
+
+class Ref:
+    """Régua de uma função × métrica: valores ordenados, com o do próprio jogador tirado na hora da conta."""
+    __slots__ = ("vals", "own")
+
+    def __init__(self, pairs: list[tuple[float, int]]):
+        self.vals = sorted(o for o, _ in pairs)
+        self.own = {p: o for o, p in pairs}
+
+    def pct(self, x: float, pid: int) -> float | None:
+        """Percentil como em mart.player_metric: parte dos outros jogadores que ficou abaixo."""
+        below = bisect.bisect_left(self.vals, x)
+        n = len(self.vals)
+        o = self.own.get(pid)
+        if o is not None:
+            n -= 1
+            if o < x:
+                below -= 1
+        if n <= 0:
+            return None
+        return round(100 * min(1.0, max(0, below) / n), 1)
+
+
+def _score(pcts: dict[str, float], weights: dict[str, float]) -> tuple[float | None, float]:
+    tot = sum(weights.values())
+    avail = {m: w for m, w in weights.items() if pcts.get(m) is not None}
+    cov = sum(avail.values()) / tot if tot else 0
+    if cov < 0.5:
+        return None, cov
+    return round(sum(w * pcts[m] for m, w in avail.items()) / sum(avail.values()), 1), cov
+
+
+def compute(conn: psycopg.Connection) -> dict:
+    cfg = _settings(conn)
+    kind = {m: (d, k) for m, d, k in conn.execute("SELECT metric, direction, kind FROM mart.metric_def")}
+    weights: dict[str, dict[str, float]] = defaultdict(dict)
+    for prof, metric, w in conn.execute("SELECT profile, metric, weight::float FROM mart.profile_weight"):
+        weights[prof][metric] = w
+    strength = dict(conn.execute("SELECT competition_id, strength::float FROM mart.competition_level"))
+    country = dict(conn.execute("SELECT competition_id, country FROM core.competition"))
+    # temporadas com score de jogadores de campo e função conhecida
+    groups = {(p, c, s): g for p, c, s, g in conn.execute(
+        """SELECT g.player_id, g.competition_id, g.season, g.position_group FROM mart.player_group g
+           JOIN mart.player_score sc USING (player_id, competition_id, season)
+           WHERE sc.score IS NOT NULL AND g.position_group = ANY(%s)""", (list(FIELD_ROLES),))}
+    seasons = sorted({s for _, _, s in groups})
+    chunks_out, blend_out = [], []
+    for season in seasons:
+        _season(conn, season, cfg, kind, weights, strength, country, groups, chunks_out, blend_out)
+    with conn.transaction():
+        conn.execute("DELETE FROM mart.player_role_score")
+        conn.execute("DELETE FROM mart.player_role_blend")
+        with conn.cursor() as cur:
+            cur.executemany("""INSERT INTO mart.player_role_score (player_id, competition_id, season, role, minutes, matches,
+                                                                   score, score_adj, score_country, coverage)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""", chunks_out)
+            cur.executemany("""INSERT INTO mart.player_role_blend (player_id, competition_id, season, score, score_adj,
+                                                                   score_country, minutes, roles)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", blend_out)
+    res = {"blended": len(blend_out), "chunks": len(chunks_out)}
+    log.info("score por função de cada jogo: %s temporadas separadas em %s blocos", res["blended"], res["chunks"])
+    return res
+
+
+def _season(conn, season, cfg, kind, weights, strength, country, groups, chunks_out, blend_out):
+    # jogo a jogo da temporada, com a casa na escalação (só titulares têm casa)
+    rows = conn.execute(
+        f"""SELECT ms.player_id, f.competition_id, ms.minutes, ms.rating, {', '.join('ms.' + c for c in STAT_COLS)},
+                   CASE WHEN fl.starter THEN fl.slot_role END AS role
+            FROM core.player_match_stats ms
+            JOIN core.fixture f USING (fixture_id)
+            LEFT JOIN core.fixture_lineup fl USING (fixture_id, player_id)
+            WHERE f.season = %s AND ms.minutes > 0""", (season,))
+    cols = ["player_id", "competition_id", "minutes", "rating", *STAT_COLS, "role"]
+    by_player: dict[tuple, list[dict]] = defaultdict(list)
+    for r in rows:
+        r = dict(zip(cols, r))
+        key = (r["player_id"], r["competition_id"], season)
+        if key in groups:
+            by_player[key].append(r)
+    # quem tem minutos suficientes fora da função principal
+    cand = {}
+    for key, ms in by_player.items():
+        main = groups[key]
+        other = sum(r["minutes"] for r in ms if r["role"] and r["role"] != main and r["role"] in FIELD_ROLES)
+        if other >= cfg["min_other"]:
+            cand[key] = ms
+    if not cand:
+        return
+    # números tratados da temporada (liga) e no nível do mundo, para régua, média da função, K e fatores
+    pm = conn.execute(
+        """SELECT player_id, competition_id, position_group, metric, minutes, eligible, value, value_padj, value_model,
+                  succ, att, k
+           FROM mart.player_metric WHERE season = %s AND position_group = ANY(%s)""", (season, list(FIELD_ROLES))).fetchall()
+    ref_league = defaultdict(list)       # (comp, role, metric) → [(ord, player_id)]
+    mean_acc = defaultdict(lambda: [0.0, 0.0])
+    k_of = {}
+    own = {}                             # (player, comp, metric) → (value, value_padj, value_model)
+    for pid, comp, role, metric, mins, elig, v, vp, vm, succ, att, k in pm:
+        d = kind[metric][0]
+        if elig and vm is not None:
+            ref_league[(comp, role, metric)].append((vm * d, pid))
+        acc = mean_acc[(comp, role, metric)]
+        if att is not None:
+            acc[0] += succ or 0
+            acc[1] += att or 0
+        elif vp is not None and mins:
+            acc[0] += vp * mins
+            acc[1] += mins
+        k_of[(comp, role, metric)] = k
+        own[(pid, comp, metric)] = (v, vp, vm, att)
+    mean = {key: (a[0] / a[1] if a[1] else None) for key, a in mean_acc.items()}
+    adj = conn.execute(
+        """SELECT player_id, competition_id, position_group, metric, country, value_adj FROM mart.player_metric_adj
+           WHERE season = %s AND eligible AND position_group = ANY(%s)""", (season, list(FIELD_ROLES))).fetchall()
+    ref_world, ref_country = defaultdict(list), defaultdict(list)
+    for pid, comp, role, metric, ctry, va in adj:
+        if va is None:
+            continue
+        o = va * kind[metric][0]
+        ref_world[(role, metric)].append((o, pid))
+        ref_country[(ctry, role, metric)].append((o, pid))
+    ref_league = {k: Ref(v) for k, v in ref_league.items()}
+    ref_world = {k: Ref(v) for k, v in ref_world.items()}
+    ref_country = {k: Ref(v) for k, v in ref_country.items()}
+    pct = lambda refs, key, x, pid: refs[key].pct(x, pid) if key in refs else None
+
+    for (pid, comp, _), ms in cand.items():
+        main = groups[(pid, comp, season)]
+        parts: dict[str, dict] = defaultdict(_empty)
+        for r in ms:
+            role = r["role"] if r["role"] in FIELD_ROLES else main
+            _add(parts[role], r)
+        for role in [r for r in parts if r != main and parts[r]["minutes"] < cfg["chunk_min"]]:
+            small = parts.pop(role)
+            t = parts[main]
+            for c in [*STAT_COLS, "minutes", "matches", "rating_sum", "rating_min"]:
+                t[c] += small[c]
+        if len(parts) < 2:
+            continue
+        total = _empty()
+        for t in parts.values():
+            for c in [*STAT_COLS, "minutes", "matches", "rating_sum", "rating_min"]:
+                total[c] += t[c]
+        tot_vals = _match_metrics(total)
+        s = strength.get(comp, 1.0)
+        res = {}
+        for role, t in parts.items():
+            vals = _match_metrics(t)
+            pct_l, pct_w, pct_c = {}, {}, {}
+            for metric in weights.get(role, {}):
+                d, kd = kind[metric]
+                o = own.get((pid, comp, metric))
+                if o is None:
+                    continue
+                v_season, vp_season, vm_season, att_season = o
+                key = (comp, role, metric)
+                if metric in vals:
+                    val, att = vals[metric]
+                    mt = tot_vals.get(metric, (None, None))[0]
+                    f = (v_season / mt) if v_season is not None and mt else 1.0
+                    f = min(2.0, max(0.5, f)) if math.isfinite(f) else 1.0
+                    pad = (vp_season / v_season) if v_season and vp_season is not None else 1.0
+                    val = val * f * pad
+                    mu = mean.get(key)
+                    k = k_of.get(key) or (cfg["k_att"] if att is not None else cfg["k_min"])
+                    n = att if att is not None else t["minutes"]
+                    vm = (val * n + mu * k) / (n + k) if mu is not None else val
+                else:
+                    vm = vm_season          # sem jogo a jogo: valor tratado da temporada
+                if vm is None:
+                    continue
+                pct_l[metric] = pct(ref_league, key, vm * d, pid)
+                if kd == "per90":
+                    va = vm * s if d == 1 else vm / s
+                elif kd == "rate":
+                    va = vm * math.sqrt(s) if d == 1 else vm / math.sqrt(s)
+                else:
+                    va = 6 + (vm - 6) * s
+                pct_w[metric] = pct(ref_world, (role, metric), va * d, pid)
+                pct_c[metric] = pct(ref_country, (country.get(comp), role, metric), va * d, pid)
+            sc, cov = _score(pct_l, weights[role])
+            sa, _ = _score(pct_w, weights[role])
+            sco, _ = _score(pct_c, weights[role])
+            res[role] = (t["minutes"], t["matches"], sc, sa, sco, cov)
+            chunks_out.append((pid, comp, season, role, t["minutes"], t["matches"], sc, sa, sco, round(cov, 2)))
+        ok = {r: v for r, v in res.items() if v[2] is not None and v[3] is not None and v[4] is not None}
+        if len(ok) < 2:
+            continue
+        mins = sum(v[0] for v in ok.values())
+        avg = lambda i: round(sum(v[0] * v[i] for v in ok.values()) / mins, 1)
+        blend_out.append((pid, comp, season, avg(2), avg(3), avg(4), mins, len(ok)))

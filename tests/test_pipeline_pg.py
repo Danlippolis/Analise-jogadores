@@ -1044,3 +1044,51 @@ def test_api_retries_on_timeout(monkeypatch):
     with api_football.ApiFootball("k", min_interval=0, transport=httpx.MockTransport(handler)) as api:
         assert api.get("status")["response"] == [1]
     assert calls["n"] == 2
+
+
+def test_role_split_blends_by_match_role(conn):
+    """Um meio-campista que fez metade dos jogos numa casa de outra função ganha blocos por função, e o score
+    combinado só vale quando role_blend = 1."""
+    from moneyball import roles, roles_split
+    _roles_setup(conn)
+    roles.classify(conn, SEASON)
+    db.refresh_mart(conn)
+    pid, comp, season, main = conn.execute(
+        """SELECT g.player_id, g.competition_id, g.season, g.position_group FROM mart.player_group g
+           JOIN mart.player_score sc USING (player_id, competition_id, season)
+           WHERE sc.score IS NOT NULL AND g.position_group IN ('dm', 'b2b', 'am', 'w', 'st', 'cb', 'fb')
+           ORDER BY g.player_id LIMIT 1""").fetchone()
+    other = "am" if main != "am" else "dm"
+    # metade dos jogos como titular dele vira a outra função
+    conn.execute(
+        """UPDATE core.fixture_lineup fl SET slot_role = %s
+           WHERE fl.player_id = %s AND fl.starter AND fl.fixture_id IN (
+             SELECT fixture_id FROM core.fixture_lineup x JOIN core.fixture f USING (fixture_id)
+             WHERE x.player_id = %s AND x.starter AND f.season = %s ORDER BY fixture_id
+             LIMIT (SELECT count(*) / 2 FROM core.fixture_lineup y JOIN core.fixture f2 USING (fixture_id)
+                    WHERE y.player_id = %s AND y.starter AND f2.season = %s))""",
+        (other, pid, pid, season, pid, season))
+    conn.execute("UPDATE etl.setting SET value = '0' WHERE key IN ('role_split_min_other', 'role_chunk_min_minutes')")
+    out = roles_split.compute(conn)
+    assert out["blended"] >= 1
+    roles = {r for (r,) in conn.execute("SELECT role FROM mart.player_role_score WHERE player_id = %s AND season = %s",
+                                         (pid, season))}
+    assert {main, other} <= roles
+    for sc, sa, sco in conn.execute("SELECT score, score_adj, score_country FROM mart.player_role_score WHERE score IS NOT NULL"):
+        assert 0 <= sc <= 100 and 0 <= sa <= 100 and 0 <= sco <= 100
+    blend = conn.execute("SELECT score_adj FROM mart.player_role_blend WHERE player_id = %s AND competition_id = %s AND season = %s",
+                         (pid, comp, season)).fetchone()[0]
+    final = lambda: conn.execute("""SELECT score_adj, score_adj_base, blended FROM mart.player_score_final
+                                    WHERE player_id = %s AND competition_id = %s AND season = %s""", (pid, comp, season)).fetchone()
+    conn.execute("UPDATE etl.setting SET value = '0' WHERE key = 'role_blend'")
+    a, base, on = final()
+    assert a == base and not on
+    conn.execute("UPDATE etl.setting SET value = '1' WHERE key = 'role_blend'")
+    a, base, on = final()
+    assert a == blend and on
+    from moneyball import export
+    conn.execute("REFRESH MATERIALIZED VIEW mart.player_season_score")
+    data = export.build(conn, refresh=False)
+    assert data["settings"]["roleBlend"] is True
+    p = next(q for q in data["players"] if q["id"] == pid and q["season"] == season)
+    assert p["scoreAdj"] == float(blend) and len(p["rs"]) >= 2 and p["base"][0] is not None

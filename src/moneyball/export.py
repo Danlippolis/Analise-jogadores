@@ -47,8 +47,12 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     cur = conn.execute("SELECT * FROM mart.player_card WHERE minutes > 0 ORDER BY competition_id, season, player_id")
     cols = [d.name for d in cur.description]
     players = {}
+    base_scores = {}
     for row in cur:
         r = dict(zip(cols, map(_plain, row)))
+        if r.get("blended"):
+            base_scores[(r["player_id"], r["competition_id"], r["season"])] = [r["score_adj_base"], r["score_base"],
+                                                                               r["score_country_base"]]
         players[(r["player_id"], r["competition_id"], r["season"])] = {
             "id": r["player_id"], "comp": r["competition_id"], "season": r["season"],
             "name": r["name"], "team": r["team"], "teams": r["teams"], "nat": r["nationality"], "age": r["age"],
@@ -65,6 +69,22 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             "m": {}, "sk": {},
         }
     num = lambda v: None if v is None else float(v)  # noqa: E731
+    # score pela função de cada jogo: blocos [função, minutos, jogos, mundo, liga, país] e o score de uma função só
+    blend_on = settings.get("role_blend") == "1"
+    for pid, comp, season, role, mins, matches, sc, sa, sco in conn.execute(
+            """SELECT player_id, competition_id, season, role, minutes, matches, score, score_adj, score_country
+               FROM mart.player_role_score rs
+               WHERE EXISTS (SELECT 1 FROM mart.player_role_blend b WHERE b.player_id = rs.player_id
+                             AND b.competition_id = rs.competition_id AND b.season = rs.season)
+               ORDER BY minutes DESC"""):
+        p = players.get((pid, comp, season))
+        if p is not None and p["scoreAdj"] is not None:
+            p.setdefault("rs", []).append([role, mins, matches, num(sa), num(sc), num(sco)])
+    if blend_on:
+        for p in players.values():
+            if p.get("rs"):
+                key = (p["id"], p["comp"], p["season"])
+                p["base"] = base_scores.get(key)
     for pid, comp, season, metric, value, pct, pct_adj, pct_country in conn.execute(
             """SELECT pp.player_id, pp.competition_id, pp.season, pp.metric, pp.value, pp.percentile, pa.percentile_adj,
                       pc.percentile_country
@@ -155,7 +175,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "market": _market_info(conn),
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
-                     "scoreMinMinutes": show_min},
+                     "scoreMinMinutes": show_min,
+                     "roleBlend": settings.get("role_blend") == "1"},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
                           "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv, "full": num(sf)}
                          for c, n, s, st, rt, nt, ext, country, sp, sm, mv, sf in comps],

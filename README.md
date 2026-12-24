@@ -230,3 +230,19 @@ valor pago, valor de mercado na chegada, a passagem (temporadas carregadas, minu
 (média do valor pela produção nas temporadas da passagem, peso = minutos), valorização (valor na saída, ou hoje,
 ÷ valor na chegada) e a saída, com o valor da revenda quando divulgado. Os dados vão no arquivo `m/<id>.json`
 (campo `t`), carregado só ao abrir o perfil, e são gerados a cada exportação sem intervenção.
+
+## Score pela função de cada jogo
+
+Quem joga em mais de uma função (ex.: volante que fez parte dos jogos como meia central) não é mais julgado só
+pela função principal. `roles_split.py` separa a produção jogo a jogo pela casa de cada partida na escalação
+(quem entrou do banco conta na função principal; função com menos de `role_chunk_min_minutes` minutos volta para a
+principal) e só para quem jogou pelo menos `role_split_min_other` minutos fora dela. Cada bloco recebe o mesmo
+tratamento da temporada (reconciliação com o total da temporada, posse, banco, puxada para a média da função com o
+K medido), é comparado com os jogadores daquela função (liga, país e mundo) e usa os pesos dela. O score da
+temporada é a média dos blocos pesada pelos minutos (`mart.player_role_score`, `mart.player_role_blend`).
+
+O combinado só vale se prever o ano seguinte pelo menos tão bem quanto o de uma função só: `predict.py` testa nos
+jogadores que jogaram em mais de uma função, contra os dois alvos no ano t+1, e grava `role_blend` (1 ou 0;
+`role_blend_fixed` força). `mart.player_score_final` entrega o score que vale, e é dele que leem o card, a
+temporada e os modelos de valor. O perfil mostra a nota de cada função e o card "O score prevê o ano seguinte?"
+mostra o teste.

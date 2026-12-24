@@ -214,13 +214,70 @@ def check_small_samples(conn) -> dict | None:
             "baseline_label": "Quem jogou 900+ min", "extra": {**groups, "mostra_a_partir_de": show, "tolerancia": tol}}
 
 
+def check_role_blend(conn, min_minutes: int) -> dict | None:
+    """O score pela função de cada jogo (roles_split.py) prevê o ano seguinte pelo menos tão bem quanto o de uma
+    função só? Só muda para quem jogou em mais de uma função, então o teste é nesses jogadores (no ano t), contra os
+    dois alvos no ano t+1 (o score combinado e o de uma função só), para não favorecer nenhum dos dois. Passa se o
+    combinado não perde mais que role_blend_tolerance de correlação em nenhum dos alvos. Grava role_blend."""
+    rows = conn.execute(
+        """WITH s AS (
+             SELECT f.player_id, f.season, sum(ps.minutes) AS minutes,
+                    sum(f.score_adj_base * ps.minutes) / nullif(sum(ps.minutes) FILTER (WHERE f.score_adj_base IS NOT NULL), 0) AS base,
+                    sum(coalesce(rb.score_adj, f.score_adj_base) * ps.minutes)
+                      / nullif(sum(ps.minutes) FILTER (WHERE f.score_adj_base IS NOT NULL), 0) AS blend,
+                    bool_or(rb.player_id IS NOT NULL) AS mixed
+             FROM mart.player_score_final f
+             JOIN mart.player_season ps USING (player_id, competition_id, season)
+             LEFT JOIN mart.player_role_blend rb USING (player_id, competition_id, season)
+             WHERE f.position_group NOT IN ('gk', 'GK')
+             GROUP BY 1, 2)
+           SELECT a.base::float, a.blend::float, b.base::float, b.blend::float, a.mixed
+           FROM s a JOIN s b ON b.player_id = a.player_id AND b.season = a.season + 1
+           WHERE a.minutes >= %s AND b.minutes >= %s AND a.base IS NOT NULL AND b.base IS NOT NULL""",
+        (min_minutes, min_minutes)).fetchall()
+    mixed = [r for r in rows if r[4]]
+    tol = _setting(conn, "role_blend_tolerance", 0.005)
+    fixed = int(_setting(conn, "role_blend_fixed", -1))
+    corr = lambda rs, i, j: pearson([r[i] for r in rs], [r[j] for r in rs])
+    res = {"n_mista": len(mixed), "n_todos": len(rows), "tolerancia": tol}
+    if len(mixed) >= MIN_PAIRS:
+        res.update({
+            "uma_funcao_alvo_uma": _r(corr(mixed, 0, 2)), "combinado_alvo_uma": _r(corr(mixed, 1, 2)),
+            "uma_funcao_alvo_combinado": _r(corr(mixed, 0, 3)), "combinado_alvo_combinado": _r(corr(mixed, 1, 3)),
+            "uma_funcao_todos": _r(corr(rows, 0, 2)), "combinado_todos": _r(corr(rows, 1, 3)),
+            "mudanca_media": round(sum(r[1] - r[0] for r in mixed) / len(mixed), 1),
+        })
+        ok = all(v is not None for v in (res["combinado_alvo_uma"], res["uma_funcao_alvo_uma"],
+                                         res["combinado_alvo_combinado"], res["uma_funcao_alvo_combinado"]))
+        passed = ok and res["combinado_alvo_uma"] >= res["uma_funcao_alvo_uma"] - tol \
+            and res["combinado_alvo_combinado"] >= res["uma_funcao_alvo_combinado"] - tol
+    else:
+        passed = False
+    res["passou"] = passed
+    on = passed if fixed < 0 else fixed == 1
+    res["ligado"] = on
+    conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES ('role_blend', %s,
+                    'usa o score combinado pela função de cada jogo (1) ou o de uma função só (0); escolhido em predict.py')
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", ("1" if on else "0",))
+    conn.execute("REFRESH MATERIALIZED VIEW mart.player_season_score")
+    log.info("score por função de cada jogo: %s", res)
+    if len(mixed) < MIN_PAIRS:
+        return None
+    return {"check_key": "funcao_mista", "label": "Quem jogou em mais de uma função: score no ano t × score no ano t+1",
+            "n": len(mixed), "value": res["combinado_alvo_uma"], "baseline": res["uma_funcao_alvo_uma"],
+            "baseline_label": "Score de uma função só", "extra": res}
+
+
 def _setting(conn, key: str, default: float) -> float:
     row = conn.execute("SELECT value FROM etl.setting WHERE key = %s", (key,)).fetchone()
     return float(row[0]) if row else default
 
 
 def run(conn: psycopg.Connection) -> list[dict]:
+    role = check_role_blend(conn, _min_minutes(conn))   # primeiro: decide qual score vale para as outras
     checks = check_players(conn, _min_minutes(conn))
+    if role:
+        checks.append(role)
     small = check_small_samples(conn)
     if small:
         checks.append(small)

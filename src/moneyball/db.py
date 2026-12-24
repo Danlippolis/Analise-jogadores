@@ -140,6 +140,9 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     if fit_weights(conn)["changed"]:
         with conn.transaction():
             conn.execute("SELECT mart.refresh()")
+    # score pela função de cada jogo: usa os números tratados e os pesos já ajustados; predict decide se vale
+    from .roles_split import compute as role_split
+    role_split(conn)
     from .predict import run as predictive_checks
     with conn.transaction():
         predictive_checks(conn)
