@@ -197,3 +197,19 @@ def test_adv_test_skips_near_copy_of_weighted_metric():
     next_keys = [k for k in d.y if k[2] == 2026]
     r = weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]
     assert r["quase_iguais"].get("sca_open90") == "passes90" and "sca_open90" not in r["entram"]
+
+
+def test_age_trend_by_band_and_fallback():
+    from moneyball import calibrate as cal
+    st = {}
+    for i in range(40):   # jovens (19-20) que melhoram 20% de um ano para o outro, na mesma liga
+        st[i] = {("71", 2024): {"minutes": 2000, "age": 19, "m": {"goals90": 0.30}},
+                 ("71", 2025): {"minutes": 2000, "age": 20, "m": {"goals90": 0.36}}}
+    for i in range(40, 80):   # veteranos (31+) que caem 10%
+        st[i] = {("71", 2024): {"minutes": 2000, "age": 32, "m": {"goals90": 0.30}},
+                 ("71", 2025): {"minutes": 2000, "age": 33, "m": {"goals90": 0.27}}}
+    tr = cal.age_trend(st)
+    assert abs(tr[("goals90", cal.age_band(19))] - math.log(1.2)) < 1e-9
+    assert abs(tr[("goals90", cal.age_band(32))] - math.log(0.9)) < 1e-9
+    mid = tr[("goals90", cal.age_band(25))]   # faixa sem pares: média da métrica
+    assert abs(mid - (math.log(1.2) + math.log(0.9)) / 2) < 1e-9

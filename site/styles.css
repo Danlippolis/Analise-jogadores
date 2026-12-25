@@ -321,3 +321,7 @@ table.transfers td.l { max-width: 260px; white-space: normal; }
 #pHist .vrole { fill: var(--panel); stroke: var(--accent); stroke-width: 2.5; }
 #pHist .vrole-lbl { fill: var(--accent); font-size: 11.5px; font-weight: 600; }
 .tag.role-split { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* desvios-padrão ao lado do score */
+small.sig { color: var(--muted, #888); font-size: .72em; margin-left: .25em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scorebox .sigline { font-size: .8em; color: var(--muted, #888); margin-top: -.2em; font-variant-numeric: tabular-nums; }

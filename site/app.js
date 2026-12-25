@@ -72,6 +72,15 @@
   function smallTag(p) {
     return small(p) ? ' <span class="tag small" title="Menos de ' + D.settings.minMinutes + ' min: fora da régua do ranking. ' + esc(relText(p.rel)) + '">amostra pequena</span>' : '';
   }
+  // desvios-padrão acima da média da régua, de volta do score (score = 100/(1+e^(-1,7017x))): separa o topo,
+  // onde o score fica todo acima de 95
+  function sig(s) {
+    if (!fin(s) || (D.settings && D.settings.scoreMethod === 'pct')) return null;
+    var x = Math.min(99.95, Math.max(0.05, s));
+    return Math.log(x / (100 - x)) / 1.7017;
+  }
+  function sigTxt(s) { var z = sig(s); return z == null ? '' : (z >= 0 ? '+' : '−') + NF[1].format(Math.abs(z)) + 'σ'; }
+  function sigCell(s) { var t = sigTxt(s); return t ? ' <small class="sig" title="Desvios-padrão acima da média dos da mesma função nesta régua">' + t + '</small>' : ''; }
   function label(k) { return k === 'scoreAdj' ? 'Score mundo (todas as ligas)' : k === 'scoreCountry' ? 'Score país' : k === 'score' ? 'Score liga' : k === 'wage' ? 'Salário anual' : k === 'value' ? 'Valor de mercado' : k === 'mins' ? 'Minutos' : (MET[k] ? MET[k].label : k); }
   function val(p, k) { return k === 'scoreAdj' ? p.scoreAdj : k === 'scoreCountry' ? p.scoreCountry : k === 'score' ? p.score : k === 'wage' ? p.wage : k === 'value' ? p.value : k === 'mins' ? p.mins : (p.m[k] ? p.m[k][0] : null); }
   function pct(p, k) { return p.m[k] ? p.m[k][1] : null; }
@@ -321,7 +330,7 @@
       { k: 'mins', l: 'Min', get: function (p) { return p.mins; } },
       { k: 'score', l: 'Liga', title: 'Score liga: só contra os da mesma função nesta competição', get: function (p) { return p.score; } },
       { k: 'scoreCountry', l: 'País', title: 'Score país: contra os da mesma função em todas as competições do país, com o nível de cada uma', get: function (p) { return p.scoreCountry; } },
-      { k: 'scoreAdj', l: 'Mundo', title: 'Score mundo: contra os da mesma função em todas as ligas carregadas, com o nível de cada uma', get: function (p) { return p.scoreAdj; } }
+      { k: 'scoreAdj', l: 'Mundo', title: 'Score mundo: contra os da mesma função em todas as ligas carregadas, com o nível de cada uma. O número pequeno (σ) é quantos desvios-padrão acima da média ele está', get: function (p) { return p.scoreAdj; } }
     ];
     if (C.hasWage) cols.push({ k: 'wage', l: 'Salário/ano', get: function (p) { return p.wage; } });
     if (C.hasValue) {
@@ -347,9 +356,9 @@
           (p._season ? ' data-rv="' + p.group + '" data-pk="' + esc(key(p._season)) + '"' : '') + '>' + esc(p.name) + '</a>' + roleTag(p) + (p.teams > 1 ? ' <span class="tag" title="Jogou por mais de um time na temporada">' + p.teams + ' times</span>' : '') +
           (p.groupSrc === 'stats' ? ' <span class="tag" title="Poucos jogos como titular: função estimada pelas estatísticas">est.</span>' : '') + smallTag(p) + '<span class="pc">' + esc(p.team) + (p.nat ? ' · ' + esc(p.nat) : '') + '</span></div></div></td>' +
         '<td>' + (fin(p.age) ? p.age : '—') + '</td><td>' + fmt('mins', p.mins) + '</td>' +
-        '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' : '<span class="dim">—</span>') + '</td>' +
-        '<td>' + (fin(p.scoreCountry) ? '<b>' + fmt('scoreCountry', p.scoreCountry) + '</b>' : '<span class="dim">—</span>') + '</td>' +
-        '<td>' + (fin(p.scoreAdj) ? '<b>' + fmt('scoreAdj', p.scoreAdj) + '</b>' : '<span class="dim">—</span>') + '</td>' +
+        '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' + sigCell(p.score) : '<span class="dim">—</span>') + '</td>' +
+        '<td>' + (fin(p.scoreCountry) ? '<b>' + fmt('scoreCountry', p.scoreCountry) + '</b>' + sigCell(p.scoreCountry) : '<span class="dim">—</span>') + '</td>' +
+        '<td>' + (fin(p.scoreAdj) ? '<b>' + fmt('scoreAdj', p.scoreAdj) + '</b>' + sigCell(p.scoreAdj) : '<span class="dim">—</span>') + '</td>' +
         (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + (p.valEst ? ' <span class="tag" title="Estimado (faixa provável ' + esc(eur2(p.val[9])) + ' a ' + esc(eur2(p.val[10])) + '): o último valor oficial da Transfermarkt é de ' + esc(fdate(p.val[8])) + '">est.</span>' : '') + '</td><td>' + ppCell(p.vfm) + '</td>' : '') +
         C.keys.map(function (k) { return '<td style="' + pctBg(pct(p, k)) + '" title="' + (fin(pct(p, k)) ? 'Percentil ' + NF[0].format(pct(p, k)) : 'Fora do percentil') + '">' + fmt(k, val(p, k)) + '</td>'; }).join('') + '</tr>';
     });
@@ -662,6 +671,7 @@
         (!roleOn && small(p) ? ' <span class="tag small" title="' + esc(fmt('mins', p.mins) + ' min. ' + relText(p.rel)) + '">amostra pequena</span>' : '') +
         (roleOn ? '<br><span class="view">só como ' + esc((ROLE[pv.group] || pv.group).toLowerCase()) + ' · ' + pv._matches + ' jogos</span>' : pv._view === 'all' ? '<br><span class="view">combinado</span>' : '') + '</div>' +
       '<div class="big">' + (fin(sc) ? NF[0].format(sc) : '—') + '</div>' +
+      (sig(sc) != null ? '<div class="sigline" title="O score diz que parte dos da mesma função ficou abaixo; os desvios-padrão dizem quanto acima da média ele está, e separam o topo, onde os scores se juntam perto de 100">' + sigTxt(sc) + ' da média</div>' : '') +
       '<div class="d">' + (fin(sc) ? (fin(pv.scoreCountry) ? 'País <b>' + NF[0].format(pv.scoreCountry) + '</b> · ' : '') + (fin(pv.score) ? 'Liga <b>' + NF[0].format(pv.score) + '</b>' : '') + '<br>' +
         (roleOn ? 'combinado ' + NF[0].format(p.scoreAdj) : esc(ROLE[p.group] || p.group)) +
         (delta != null ? ' · ' + (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0] : '')

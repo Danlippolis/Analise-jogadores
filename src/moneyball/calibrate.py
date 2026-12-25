@@ -11,6 +11,11 @@ pesada pelos minutos das duas. As equações viram um problema de mínimos quadr
 
     θ = (n × θ_medido + n0 × θ_Opta) / (n + n0)        n0 = etl.setting movers_prior
 
+Idade: entre uma temporada e a seguinte, o jogador também envelhece. Quem sai do Brasil costuma ser jovem e ainda
+melhorar, e essa melhora esconderia parte da queda pela liga mais difícil. Por isso, em cada par de temporadas
+vizinhas, tiramos a variação esperada para a idade: a média, por métrica e faixa de idade de 2 anos, de quem ficou
+na mesma liga (age_trend). Pares da mesma temporada (troca no meio do ano) não mudam.
+
 Limitações: quem troca de liga também troca de time e de papel; quem sobe costuma ter feito uma temporada
 acima do normal (volta à média). Com muitos jogadores esses efeitos se diluem, mas não somem.
 
@@ -37,6 +42,43 @@ REFERENCE = "71"  # Brasileirão Série A
 # o que mexe nesses números por causa do time e esconde a diferença de nível.
 BASKET = ("goals90", "assists90", "shots90", "shots_on90", "key_passes90", "dribbles90", "fouls_drawn90")
 CLIP = 1.5  # |log da razão| acima disso é erro de dado ou papel muito diferente
+
+
+AGE_MIN_PAIRS = 30   # pares de quem ficou na mesma liga para usar a faixa de idade; abaixo, a média da métrica
+
+
+def age_band(age: int | None) -> int | None:
+    """Faixa de 2 anos: ≤18, 19–20, ..., ≥31 (0 a 7)."""
+    return None if age is None else min(max((age - 17) // 2, 0), 7)
+
+
+def age_trend(stints: dict) -> dict:
+    """{(métrica, faixa): log da variação média de uma temporada para a seguinte de quem ficou na mesma liga},
+    pesada pelos minutos. stints[jogador][(liga, temporada)] = {"minutes", "age", "m": {métrica: valor}}."""
+    acc = defaultdict(lambda: [0.0, 0.0, 0])
+    for s in stints.values():
+        for (lg, season), a in s.items():
+            b = s.get((lg, season + 1))
+            if not b or age_band(a.get("age")) is None:
+                continue
+            w = 1 / (1 / a["minutes"] + 1 / b["minutes"])
+            for m in set(a["m"]) & set(b["m"]):
+                d = math.log(b["m"][m]) - math.log(a["m"][m])
+                if abs(d) <= CLIP:
+                    for key in ((m, age_band(a["age"])), (m, None)):
+                        x = acc[key]
+                        x[0] += w * d
+                        x[1] += w
+                        x[2] += 1
+    out = {}
+    for (m, band), (sd, sw, n) in acc.items():
+        if band is not None and n >= AGE_MIN_PAIRS:
+            out[(m, band)] = sd / sw
+    for (m, band), (sd, sw, n) in acc.items():   # faixa com poucos pares: a média da métrica
+        if band is None and n >= AGE_MIN_PAIRS:
+            for b in range(8):
+                out.setdefault((m, b), sd / sw)
+    return out
 
 
 def _setting(conn: psycopg.Connection, key: str, default: float) -> float:
@@ -111,17 +153,22 @@ def fit_level_scale(conn: psycopg.Connection, theta: dict[int, float]) -> dict:
            sc AS (SELECT p.l, p.player_id, p.competition_id, p.season, p.g, sum(w.weight * p.pc) / nullif(sum(w.weight), 0) AS s
                   FROM p JOIN mart.profile_weight w ON w.profile = p.g AND w.metric = p.metric AND w.weight > 0
                   GROUP BY 1, 2, 3, 4, 5),
-           s AS (SELECT sc.*, th.th FROM sc JOIN th USING (competition_id) WHERE sc.s IS NOT NULL),
+           s AS (SELECT sc.*, th.th,
+                        LEAST(GREATEST((sc.season - extract(year FROM pl.birth_date)::int - 17) / 2, 0), 7) AS band
+                 FROM sc JOIN th USING (competition_id) JOIN core.player pl USING (player_id) WHERE sc.s IS NOT NULL),
            pr AS (SELECT a.l, b.th - a.th AS dth, b.s - a.s AS ds, a.competition_id = b.competition_id AS stay,
-                         b.season = a.season AS same
+                         b.season = a.season AS same, a.band
                   FROM s a JOIN s b ON b.l = a.l AND b.player_id = a.player_id AND b.g = a.g
                    AND (b.season = a.season + 1 OR (b.season = a.season AND b.th > a.th AND b.competition_id <> a.competition_id))),
-           tr AS (SELECT l, avg(ds) AS t FROM pr WHERE stay AND NOT same GROUP BY l)
-           SELECT pr.l, sum(dth * (ds - CASE WHEN same THEN 0 ELSE coalesce(tr.t, 0) END)) FILTER (WHERE NOT stay)
+           -- variação de quem ficou na mesma liga, por faixa de idade (a da idade de quem trocou)
+           tr AS (SELECT l, avg(ds) AS t FROM pr WHERE stay AND NOT same GROUP BY l),
+           trb AS (SELECT l, band, avg(ds) AS t FROM pr WHERE stay AND NOT same GROUP BY l, band HAVING count(*) >= %s)
+           SELECT pr.l, sum(dth * (ds - CASE WHEN same THEN 0 ELSE coalesce(trb.t, tr.t, 0) END)) FILTER (WHERE NOT stay)
                         / nullif(sum(dth ^ 2) FILTER (WHERE NOT stay), 0),
                   count(*) FILTER (WHERE NOT stay)
-           FROM pr LEFT JOIN tr USING (l) GROUP BY pr.l ORDER BY pr.l""",
-        (list(LAMBDAS), ids, ths)).fetchall()
+           FROM pr LEFT JOIN tr USING (l) LEFT JOIN trb ON trb.l = pr.l AND trb.band IS NOT DISTINCT FROM pr.band
+           GROUP BY pr.l ORDER BY pr.l""",
+        (list(LAMBDAS), ids, ths, AGE_MIN_PAIRS)).fetchall()
     points = [(float(l), float(sl)) for l, sl, _ in rows if sl is not None]
     movers = max((int(n) for _, _, n in rows), default=0)
     # sem nenhuma liga dividindo temporada com outra, o score não muda com λ (inclinação ~0 em toda a grade):
@@ -136,21 +183,24 @@ def calibrate(conn: psycopg.Connection) -> dict:
     n0 = _setting(conn, "movers_prior", 40)
 
     stints: dict[int, dict[tuple[str, int], dict]] = defaultdict(dict)
-    for pid, league, season, metric, value, minutes in conn.execute(
-            """SELECT pm.player_id, x.external_id, pm.season, pm.metric, pm.value_padj::float, ps.minutes
+    for pid, league, season, metric, value, minutes, age in conn.execute(
+            """SELECT pm.player_id, x.external_id, pm.season, pm.metric, pm.value_padj::float, ps.minutes,
+                      pm.season - extract(year FROM p.birth_date)::int
                FROM mart.player_metric pm
                JOIN mart.player_season ps USING (player_id, competition_id, season)
+               JOIN core.player p USING (player_id)
                JOIN mart.player_group g USING (player_id, competition_id, season)
                JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
                                       AND x.internal_id = pm.competition_id
                WHERE pm.metric = ANY(%s) AND ps.minutes >= %s AND pm.value_padj > 0
                  AND g.position_group NOT IN ('gk', 'GK')""", (list(BASKET), min_minutes)):
-        st = stints[pid].setdefault((league, season), {"minutes": minutes, "m": {}})
+        st = stints[pid].setdefault((league, season), {"minutes": minutes, "age": age, "m": {}})
         st["m"][metric] = value
 
     leagues = sorted({lg for s in stints.values() for lg, _ in s} - {REFERENCE})
     idx = {lg: i for i, lg in enumerate(leagues)}
     idx[REFERENCE] = -1
+    trend = age_trend(stints)
     eqs, movers = [], defaultdict(set)
     for pid, s in stints.items():
         keys = sorted(s)
@@ -161,8 +211,13 @@ def calibrate(conn: psycopg.Connection) -> dict:
                 a, b = s[ka], s[kb]
                 w = 1 / (1 / a["minutes"] + 1 / b["minutes"]) / 900
                 common = set(a["m"]) & set(b["m"])
+                # o mais velho dos dois tem um ano a mais: tira a variação esperada para a idade
+                early, sign = (a, 1) if kb[1] > ka[1] else (b, -1) if ka[1] > kb[1] else (None, 0)
+                band = age_band(early.get("age")) if early else None
                 for m in common:
                     d = math.log(b["m"][m]) - math.log(a["m"][m])  # = θ(liga a) − θ(liga b)
+                    if band is not None:
+                        d -= sign * trend.get((m, band), 0.0)
                     if abs(d) <= CLIP:
                         eqs.append((idx[ka[0]], idx[kb[0]], d, w / len(common)))
                 if common:
