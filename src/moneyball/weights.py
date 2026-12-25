@@ -30,7 +30,10 @@ ROLES = ("gk", "cb", "fb", "dm", "b2b", "am", "w", "st")
 # métricas da PitchAPI (029_pitchapi.sql): não entram no ajuste comum (as temporadas antigas não têm); cada uma só
 # ganha peso numa função se passar em adv_test
 ADV_METRICS = ("prog_passes90", "passes_box90", "prog_carries90", "carries_final3_90", "sca90", "xag90",
-               "xg_buildup90", "xt90", "clearances90", "aerials_won90", "aerial_pct")
+               "xg_buildup90", "xt90", "clearances90", "aerials_won90", "aerial_pct",
+               "sca_open90", "losses90", "vaep_off90", "vaep_def90", "npxg90", "npxg_shot", "goals_xg90",
+               "gk_prevented90", "gk_sweeper90", "gk_claim_pct")
+ADV_GK = ("gk_prevented90", "gk_sweeper90", "gk_claim_pct")   # só concorrem no goleiro (e o goleiro só a elas)
 ADV_GAIN = 0.01      # ganho mínimo na correlação com o saldo do time na temporada de teste
 ADV_CONFIRM = 0.005  # ganho mínimo na temporada seguinte (confirmação)
 ADV_MOVED_MIN = 20   # pares de quem trocou de time para usar o critério de estabilidade fora do time
@@ -74,6 +77,18 @@ def _normalize(w: dict[str, float]) -> dict[str, float]:
     return {k: v / s for k, v in w.items()} if s else {}
 
 
+def _standardize(res: dict) -> dict:
+    """{(comp, season): {team: valor}} -> {(team, comp, season): valor padronizado dentro da liga e temporada}."""
+    out = {}
+    for (comp, season), teams in res.items():
+        vals = list(teams.values())
+        mu = sum(vals) / len(vals)
+        sd = math.sqrt(sum((v - mu) ** 2 for v in vals) / len(vals)) or 1.0
+        for team, v in teams.items():
+            out[(team, comp, season)] = (v - mu) / sd
+    return out
+
+
 class Data:
     def __init__(self, conn: psycopg.Connection):
         # resultado: saldo de gols por jogo, padronizado dentro de cada competição e temporada
@@ -86,13 +101,24 @@ class Data:
         for team, comp, season, gd, games in rows:
             if games >= 0.5 * most[(comp, season)]:  # time que jogou pouco (dado faltando) fica de fora
                 res[(comp, season)][team] = gd
-        self.y = {}
-        for (comp, season), teams in res.items():
-            vals = list(teams.values())
-            mu = sum(vals) / len(vals)
-            sd = math.sqrt(sum((v - mu) ** 2 for v in vals) / len(vals)) or 1.0
-            for team, v in teams.items():
-                self.y[(team, comp, season)] = (v - mu) / sd
+        self.y = _standardize(res)
+        # saldo de xG por jogo (API-Football), com menos sorte que o de gols; só time com xG em 80%+ dos jogos
+        xg = defaultdict(lambda: [0, 0.0])
+        for team, comp, season, d in conn.execute(
+                """SELECT a.team_id, f.competition_id, f.season, (a.xg - b.xg)::float
+                   FROM core.fixture_team_stats a
+                   JOIN core.fixture_team_stats b ON b.fixture_id = a.fixture_id AND b.team_id <> a.team_id
+                   JOIN core.fixture f ON f.fixture_id = a.fixture_id
+                   WHERE a.xg IS NOT NULL AND b.xg IS NOT NULL AND f.status IN ('FT', 'AET', 'PEN')"""):
+            x = xg[(comp, season, team)]
+            x[0] += 1
+            x[1] += d
+        games = {(t, c, s): g for t, c, s, _, g in rows}
+        res_xg = defaultdict(dict)
+        for (comp, season, team), (n, tot) in xg.items():
+            if (team, comp, season) in self.y and n >= 0.8 * games.get((team, comp, season), 10 ** 9):
+                res_xg[(comp, season)][team] = tot / n
+        self.y_xg = _standardize({cs: t for cs, t in res_xg.items() if len(t) >= 4})
         # competição-temporada completa: 95%+ das partidas encerradas
         self.complete = {(c, s) for c, s, share in conn.execute(
             """SELECT competition_id, season, avg((status IN ('FT', 'AET', 'PEN'))::int)
@@ -201,10 +227,15 @@ def _player_score(p: dict, w: dict) -> float | None:
     return sum(wm * p["m"][m] for m, wm in w.items() if m in p["m"]) / den if den else None
 
 
-def role_team_corr(data: Data, role: str, w: dict, keys: list[tuple]) -> tuple[float | None, int]:
-    """Score médio (por minutos) só dos jogadores da função no time × saldo de gols do time (padronizado na liga)."""
+def role_team_corr(data: Data, role: str, w: dict, keys: list[tuple],
+                   y: dict | None = None) -> tuple[float | None, int]:
+    """Score médio (por minutos) só dos jogadores da função no time × saldo de gols do time (padronizado na liga);
+    y: outro alvo (ex.: saldo de xG), só os times que ele tem."""
+    y = data.y if y is None else y
     xs, ys = [], []
     for key in keys:
+        if key not in y:
+            continue
         s = t = 0.0
         for pk, mins in data.roster[key]:
             p = data.pct[pk]
@@ -216,7 +247,7 @@ def role_team_corr(data: Data, role: str, w: dict, keys: list[tuple]) -> tuple[f
                 t += mins
         if t:
             xs.append(s / t)
-            ys.append(data.y[key])
+            ys.append(y[key])
     return pearson(xs, ys), len(xs)
 
 
@@ -292,24 +323,29 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
     Métricas de ADV_TEAM_DRIVEN não concorrem. Escolha gulosa: entra a de maior ganho, e as outras são testadas de
     novo em cima dela."""
     out = {}
+    # alvo: saldo de xG por jogo se cobrir 90%+ dos times das duas temporadas; senão, o saldo de gols
+    y_xg = getattr(data, "y_xg", {}) or {}
+    use_xg = bool(test_keys) and all(sum(1 for k in ks if k in y_xg) >= 0.9 * len(ks)
+                                     for ks in (test_keys, next_keys) if ks)
+    ty = y_xg if use_xg else data.y
     for role in ROLES:
-        if role == "gk":
-            continue
+        corr = lambda ws, ks, role=role: role_team_corr(data, role, ws, ks, ty)
         w = {m: v for m, v in (trained.get(role) or {}).items() if v > 0}
         if not w:
             continue
         unit = sum(w.values()) / len(w)
-        cands = [m for m in ADV_METRICS if m not in ADV_TEAM_DRIVEN
+        pool = ADV_GK if role == "gk" else [m for m in ADV_METRICS if m not in ADV_GK]
+        cands = [m for m in pool if m not in ADV_TEAM_DRIVEN
                  and any(m in p["m"] for p in data.pct.values() if p["role"] == role)]
-        base_c, n_teams = role_team_corr(data, role, w, test_keys)
+        base_c, n_teams = corr(w, test_keys)
         if not cands or base_c is None or n_teams < STYLE_MIN:
             continue
-        base_n, n_next = role_team_corr(data, role, w, next_keys)
+        base_n, n_next = corr(w, next_keys)
         use_next = base_n is not None and n_next >= STYLE_MIN
 
         def evaluate(ws: dict, m: str) -> dict:
-            c = role_team_corr(data, role, ws, test_keys)[0]
-            n = role_team_corr(data, role, ws, next_keys)[0] if use_next else None
+            c = corr(ws, test_keys)[0]
+            n = corr(ws, next_keys)[0] if use_next else None
             s_with, pairs = role_stability(data, role, ws, need=m)
             s_without = role_stability(data, role, {k: v for k, v in ws.items() if k != m}, need=m)[0]
             mv_with, mv_pairs = role_stability(data, role, ws, need=m, moved=True)
@@ -341,7 +377,8 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
             cur[m] = unit
             cur_c, cur_n = r["time"], r["seguinte"] if use_next else cur_n
         rnd = lambda v: None if v is None else round(v, 3)
-        out[role] = {"times": n_teams, "times_seguinte": n_next if use_next else 0, "peso": round(unit, 3),
+        out[role] = {"alvo": "saldo de xG" if use_xg else "saldo de gols", "times": n_teams,
+                     "times_seguinte": n_next if use_next else 0, "peso": round(unit, 3),
                      "sem": {"time": rnd(base_c), "seguinte": rnd(base_n) if use_next else None},
                      "com_cada": {m: {"time": rnd(r["time"]), "seguinte": rnd(r["seguinte"]), "estab": rnd(r["estab"]),
                                       "estab_sem": rnd(r["estab_sem"]), "pares": r["pares"],

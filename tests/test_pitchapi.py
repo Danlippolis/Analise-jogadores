@@ -141,7 +141,8 @@ class FakePitch:
                         {"id": "l_w", "name": "Brasileirão Feminino " + comp, "country_code": "BR", "is_free": True,
                          "seasons": [str(season)]}]
         self.matches = []
-        self.players = {}
+        self.players, self.shots, self.team_adv = {}, {}, {}
+        self.block_shots = False
         rnd = random.Random(3)
         rows = conn.execute(
             """SELECT f.fixture_id, (f.kickoff AT TIME ZONE 'UTC')::date, f.home_team_id, th.name, f.away_team_id,
@@ -161,10 +162,34 @@ class FakePitch:
                 lines.append({"player": {"id": f"p_{pid}", "name": name}, "team_id": f"t_{tid}", "minutes_played": mins,
                               "actions": 40, "passing": {"progressive_passes": rnd.randint(0, 9), "passes_into_box": rnd.randint(0, 3)},
                               "carrying": {"progressive_carries": rnd.randint(0, 6), "carries_into_final_third": rnd.randint(0, 4)},
-                              "creation": {"sca": rnd.randint(0, 5), "xag": round(rnd.random() * 0.4, 3), "xg_buildup": 0.1},
+                              "carrying": {"progressive_carries": rnd.randint(0, 6), "carries_into_final_third": rnd.randint(0, 4),
+                                           "miscontrols": rnd.randint(0, 3), "dispossessed": rnd.randint(0, 2)},
+                              "creation": {"sca": 5, "sca_breakdown": {"pass_dead": rnd.randint(0, 2)},
+                                           "xag": round(rnd.random() * 0.4, 3), "xg_buildup": 0.1},
                               "defending": {"clearances": rnd.randint(0, 5), "aerials": 4, "aerials_won": rnd.randint(0, 4)},
-                              "possession_value": {"xt_total": round(rnd.random() * 0.3, 3)}})
+                              "possession_value": {"xt_total": round(rnd.random() * 0.3, 3), "vaep_offensive": 0.2,
+                                                   "vaep_defensive": round(rnd.random() * 0.1 - 0.05, 3)}})
             self.players[mid] = lines
+            # finalizações: um chute de cada jogador (o 1º de cada time é o "goleiro" do outro); um pênalti convertido
+            sides = {}
+            for ln in lines:
+                sides.setdefault(ln["team_id"], []).append(ln["player"])
+            shots = []
+            for i, ln in enumerate(lines):
+                other = [t for t in sides if t != ln["team_id"]]
+                keeper = sides[other[0]][0] if other else None
+                shots.append({"id": f"s_{fid}_{i}", "player": ln["player"], "team_id": ln["team_id"], "x": 90, "y": 50,
+                              "expected_goals": 0.1, "expected_goals_on_target": 0.3 if i % 2 else None,
+                              "is_on_target": bool(i % 2), "is_inside_box": True, "shot_type": "save" if i % 2 else "miss",
+                              "situation": "assisted", "minute": 10 + i, "event_type": "shot", "keeper": keeper})
+            if shots:
+                shots[0].update({"situation": "penalty", "event_type": "goal", "expected_goals": 0.79, "is_on_target": True,
+                                 "expected_goals_on_target": 0.9})
+            self.shots[mid] = shots
+            self.team_adv[mid] = [{"team": {"id": f"t_{t}", "name": "x"}, "territory": {"possession_pct": 55.0, "field_tilt": 60.0,
+                                                                               "box_entries": 12},
+                                  "defending": {"ppda": 9.5, "high_turnovers": 4}, "tempo": {"direct_speed": 1.2}}
+                                 for t in (hid, aid)]
         self.calls = []
 
     def __call__(self, req):
@@ -177,6 +202,17 @@ class FakePitch:
                 return httpx.Response(403, json={"error": {"code": "PLAN_UPGRADE_REQUIRED", "message": "pro"}})
             return httpx.Response(200, json={"data": {"league": {"id": "l_main", "season": str(self.season)},
                                                       "matches": self.matches}})
+        if path.endswith("/shots"):
+            if self.block_shots:
+                return httpx.Response(403, json={"error": {"code": "PLAN_UPGRADE_REQUIRED", "message": "pro"}})
+            mid = path.split("/")[2]
+            return httpx.Response(200, json={"data": {"match_id": mid, "periods": [{"period": "ALL", "shots": self.shots[mid]}]}})
+        if path.endswith("/advanced") and path.count("/") == 3:
+            mid = path.split("/")[2]
+            return httpx.Response(200, json={"data": {"match_id": mid, "teams": self.team_adv[mid]}})
+        if path == "/exports/datasets":
+            return httpx.Response(200, json={"data": {"datasets": [{"name": "player_match", "description": "x", "columns": ["a"]}],
+                                                      "formats": ["csv"]}})
         if path.endswith("/advanced/players"):
             mid = path.split("/")[2]
             if mid == self.matches[0]["id"]:
@@ -212,7 +248,24 @@ def test_sync_end_to_end(conn, tmp_path):
     links = conn.execute("""SELECT count(*), count(*) FILTER (WHERE external_id = 'p_' || internal_id)
                             FROM core.external_id WHERE source = 'pitchapi' AND entity = 'player'""").fetchone()
     assert links[0] > 0 and links[0] == links[1]
+    # finalizações e estatística de time: só das partidas com análise por jogador
+    assert res["shots"]["fetched"] == n - 1 and res["team"]["fetched"] == n - 1 and res["advanced_v2"]["fetched"] == 0
+    assert res["shots_linked_pct"] == 100
+    shots = conn.execute("""SELECT count(*), count(*) FILTER (WHERE penalty AND goal), count(keeper_id)
+                            FROM core.match_shot""").fetchone()
+    assert shots[0] == sum(len(v) for k, v in fake.shots.items() if k != fake.matches[0]["id"]) and shots[1] == sum(1 for k, v in fake.shots.items() if v and k != fake.matches[0]["id"])
+    assert shots[2] == shots[0]
+    assert conn.execute("SELECT count(*) FROM core.team_match_advanced").fetchone()[0] == 2 * (n - 1)
+    assert conn.execute("SELECT value FROM etl.setting WHERE key = 'pitchapi_exports'").fetchone()[0].startswith('{"datasets"')
     db.refresh_mart(conn)
+    for metric in ("npxg90", "sca_open90", "losses90", "goals_xg90", "gk_prevented90", "vaep_def90"):
+        assert conn.execute("SELECT count(percentile) FROM mart.player_metric WHERE metric = %s", (metric,)).fetchone()[0] > 0, metric
+    # npxG sem o pênalti; xG por finalização com o mesmo denominador; gols acima do xG pode ser negativo, sem ajuste de nível
+    row = conn.execute("""SELECT pm.value, s.npxg * 90.0 / s.shot_minutes FROM mart.player_metric pm
+                          JOIN mart.player_shooting s USING (player_id, competition_id, season)
+                          WHERE pm.metric = 'npxg90' LIMIT 1""").fetchone()
+    assert abs(float(row[0]) - float(row[1])) < 1e-9
+    assert conn.execute("""SELECT bool_and(value_adj = value) FROM mart.player_metric_adj WHERE metric = 'goals_xg90'""").fetchone()[0]
     pm = conn.execute("""SELECT count(*), count(percentile) FROM mart.player_metric WHERE metric = 'prog_passes90'""").fetchone()
     assert pm[0] > 0 and pm[1] > 0
     # minutos da puxada = só os jogos cobertos (o 1º ficou sem análise)
@@ -225,9 +278,25 @@ def test_sync_end_to_end(conn, tmp_path):
     with pa.PitchApi("pk_test_x", min_interval=0, transport=httpx.MockTransport(fake)) as api:
         res2 = pa.sync(conn, api)
     assert res2["advanced"]["fetched"] == 0 and fake.calls.count("/leagues/l_main/matches") == 1
+    assert res2["shots"]["fetched"] == 0 and res2["team"]["fetched"] == 0
+    assert "/exports/datasets" not in fake.calls
     assert conn.execute("SELECT status FROM core.pitch_league_season WHERE season_ext = %s",
                         (str(SEASON - 1),)).fetchone()[0] == "plan"
+    # análise baixada antes da segunda leva: baixa de novo; finalizações fora do plano: param e ficam marcadas
+    with conn.transaction():
+        conn.execute("UPDATE core.pitch_match SET adv_version = 1, shots_status = NULL WHERE adv_status = 'ok'")
+    fake.calls.clear()
+    fake.block_shots = True
+    with pa.PitchApi("pk_test_x", min_interval=0, transport=httpx.MockTransport(fake)) as api:
+        res3 = pa.sync(conn, api)
+    assert res3["advanced_v2"]["fetched"] == n - 1 and res3["shots"]["blocked_since"]
+    assert sum(1 for c in fake.calls if c.endswith("/shots")) == pa.PLAN_STOP
+    fake.calls.clear()
+    with pa.PitchApi("pk_test_x", min_interval=0, transport=httpx.MockTransport(fake)) as api:
+        res4 = pa.sync(conn, api)
+    assert "blocked_since" in res4["shots"] and not any(c.endswith("/shots") for c in fake.calls)
     out = tmp_path / "data.json"
     export.write(conn, out)
     data = json.loads(out.read_text())
-    assert "prog_passes90" in [m["key"] for m in data["metrics"]]
+    assert "prog_passes90" in [m["key"] for m in data["metrics"]] and "npxg90" in [m["key"] for m in data["metrics"]]
+    assert any(v[3] for v in data["teamStyle"].values())

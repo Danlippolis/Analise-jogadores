@@ -47,7 +47,9 @@
     if (!fin(v)) return '—';
     if (k === 'wage' || k === 'value') return money(v);
     var m = MET[k];
+    if (k === 'npxg_shot') return NF[2].format(v);
     if (m && m.kind === 'rate') return NF[0].format(v * 100) + '%';
+    if (m && m.kind === 'diff') return (v > 0 ? '+' : '') + NF[Math.abs(v) >= 10 ? 1 : 2].format(v);
     if (k === 'score' || k === 'scoreAdj' || k === 'scoreCountry' || k === 'mins') return NF[0].format(v);
     return NF[Math.abs(v) >= 10 ? 1 : 2].format(v);
   }
@@ -269,7 +271,7 @@
     return s + '</svg>';
   }
   function short(k) {
-    return ({ rating: 'Nota', np_goals90: 'Gols s/ pên', goals90: 'Gols', assists90: 'Assist.', ga90: 'G+A', shots90: 'Finaliz.', shots_on90: 'No gol', shot_on_pct: 'No gol %', conversion: 'Conversão', key_passes90: 'Passe dec.', passes90: 'Passes', tackles90: 'Desarmes', interceptions90: 'Intercep.', blocks90: 'Bloqueios', recoveries90: 'Recup.', duels_won90: 'Duelos G', duel_pct: 'Duelos %', dribbles90: 'Dribles', dribble_pct: 'Drible %', dribbled_past90: 'Driblado', fouls_drawn90: 'F sofridas', fouls_committed90: 'Faltas', cards90: 'Cartões', saves90: 'Defesas', conceded90: 'Sofridos', save_pct: 'Defesa %', prog_passes90: 'Passe prog.', passes_box90: 'Passe área', prog_carries90: 'Cond. prog.', carries_final3_90: 'Cond. 3º terço', sca90: 'Ações finaliz.', xag90: 'xA', xg_buildup90: 'xG constr.', xt90: 'xT', clearances90: 'Cortes', aerials_won90: 'Aéreos G', aerial_pct: 'Aéreo %' })[k] || k;
+    return ({ rating: 'Nota', np_goals90: 'Gols s/ pên', goals90: 'Gols', assists90: 'Assist.', ga90: 'G+A', shots90: 'Finaliz.', shots_on90: 'No gol', shot_on_pct: 'No gol %', conversion: 'Conversão', key_passes90: 'Passe dec.', passes90: 'Passes', tackles90: 'Desarmes', interceptions90: 'Intercep.', blocks90: 'Bloqueios', recoveries90: 'Recup.', duels_won90: 'Duelos G', duel_pct: 'Duelos %', dribbles90: 'Dribles', dribble_pct: 'Drible %', dribbled_past90: 'Driblado', fouls_drawn90: 'F sofridas', fouls_committed90: 'Faltas', cards90: 'Cartões', saves90: 'Defesas', conceded90: 'Sofridos', save_pct: 'Defesa %', prog_passes90: 'Passe prog.', passes_box90: 'Passe área', prog_carries90: 'Cond. prog.', carries_final3_90: 'Cond. 3º terço', sca90: 'Ações finaliz.', xag90: 'xA', xg_buildup90: 'xG constr.', xt90: 'xT', clearances90: 'Cortes', aerials_won90: 'Aéreos G', aerial_pct: 'Aéreo %', sca_open90: 'Ações finaliz. (rolando)', losses90: 'Perdas', vaep_off90: 'VAEP of.', vaep_def90: 'VAEP def.', gk_sweeper90: 'Líbero', gk_claim_pct: 'Aéreas %', npxg90: 'npxG', npxg_shot: 'xG/final.', goals_xg90: 'G − xG', gk_prevented90: 'Gols evitados' })[k] || k;
   }
   function renderCompare() {
     var ps = ui.sel.map(function (k) { return C.byKey[k]; }).filter(Boolean);
@@ -566,19 +568,22 @@
   function refVal(ref, sk) { var i = D.skills.indexOf(sk); return ref && fin(ref.v[i]) ? ref.v[i] : null; }
   // fases do jogo → skills → métricas. Goleiro começa pelo gol; os demais pela posse (construção → finalização)
   var PHASES = [
-    { phase: 'Gol', sk: 'gk_defesas', title: 'Defesas', keys: ['saves90', 'save_pct'] },
-    { phase: 'Gol', sk: 'gk_vazado', title: 'Gols evitados', keys: ['conceded90'] },
-    { phase: 'Com a bola', sk: 'passe', title: 'Construção', keys: ['passes90', 'prog_passes90', 'xg_buildup90'] },
+    { phase: 'Gol', sk: 'gk_defesas', title: 'Defesas', keys: ['saves90', 'save_pct', 'gk_prevented90'] },
+    { phase: 'Gol', sk: 'gk_vazado', title: 'Gols sofridos', keys: ['conceded90'] },
+    { phase: 'Gol', sk: null, title: 'Fora da linha', keys: ['gk_sweeper90', 'gk_claim_pct'] },
+    { phase: 'Com a bola', sk: 'passe', title: 'Construção', keys: ['passes90', 'prog_passes90', 'xg_buildup90', 'losses90'] },
     { phase: 'Com a bola', sk: 'drible', title: 'Progressão', keys: ['dribbles90', 'dribble_pct', 'prog_carries90', 'carries_final3_90', 'fouls_drawn90'] },
-    { phase: 'Com a bola', sk: 'criacao', title: 'Criação', keys: ['key_passes90', 'passes_box90', 'sca90', 'xag90', 'xt90', 'assists90'] },
-    { phase: 'Com a bola', sk: 'finalizacao', title: 'Finalização', keys: ['shots90', 'shots_on90', 'shot_on_pct', 'conversion', 'goals90', 'np_goals90', 'ga90'] },
+    { phase: 'Com a bola', sk: 'criacao', title: 'Criação', keys: ['key_passes90', 'passes_box90', 'sca90', 'sca_open90', 'xag90', 'xt90', 'assists90'] },
+    { phase: 'Com a bola', sk: 'finalizacao', title: 'Finalização', keys: ['shots90', 'shots_on90', 'shot_on_pct', 'conversion', 'npxg90', 'npxg_shot', 'goals90', 'np_goals90', 'goals_xg90', 'ga90'] },
     { phase: 'Sem a bola', sk: 'defesa', title: 'Recuperação', keys: ['tackles90', 'interceptions90', 'recoveries90', 'blocks90', 'clearances90', 'dribbled_past90'] },
     { phase: 'Sem a bola', sk: 'duelos', title: 'Duelos', keys: ['duels_won90', 'duel_pct', 'aerials_won90', 'aerial_pct'] },
     { phase: 'Sem a bola', sk: 'disciplina', title: 'Disciplina', keys: ['fouls_committed90', 'cards90'] },
-    { phase: 'Geral', sk: null, title: 'Nota da API', keys: ['rating'] }
+    { phase: 'Geral', sk: null, title: 'Nota da API', keys: ['rating'] },
+    { phase: 'Geral', sk: null, title: 'Valor das ações (VAEP)', keys: ['vaep_off90', 'vaep_def90'] }
   ];
   // métricas que vêm da PitchAPI: por 90 só dos jogos que ela cobre (p.adv = [minutos, jogos])
-  var PITCH = ['prog_passes90', 'passes_box90', 'prog_carries90', 'carries_final3_90', 'sca90', 'xag90', 'xg_buildup90', 'xt90', 'clearances90', 'aerials_won90', 'aerial_pct'];
+  var PITCH = ['prog_passes90', 'passes_box90', 'prog_carries90', 'carries_final3_90', 'sca90', 'xag90', 'xg_buildup90', 'xt90', 'clearances90', 'aerials_won90', 'aerial_pct',
+    'sca_open90', 'losses90', 'vaep_off90', 'vaep_def90', 'gk_sweeper90', 'gk_claim_pct', 'npxg90', 'npxg_shot', 'goals_xg90', 'gk_prevented90'];
   function metricPhases(p) {
     return isGK(p.group) ? PHASES : PHASES.filter(function (g) { return g.phase !== 'Gol'; }).concat(PHASES.filter(function (g) { return g.phase === 'Gol'; }));
   }
@@ -942,6 +947,17 @@
     return { teams: teams, rows: rows, shown: shown, place: place };
   }
 
+  // xG do time (API-Football) e estilo (PitchAPI): posse, field tilt (fatia das ações no último terço), PPDA
+  function teamStyleKpis(comp) {
+    var ts = D.teamStyle && D.teamStyle[comp.id + '|' + comp.season + '|' + ui.team];
+    if (!ts) return '';
+    var f1 = function (v) { return fin(v) ? NF[1].format(v) : '—'; }, f2 = function (v) { return fin(v) ? NF[2].format(v) : '—'; };
+    var h = '';
+    if (ts[0]) h += kpi('xG por jogo', f2(ts[1]) + ' <small>×</small> ' + f2(ts[2]), 'pró × contra · saldo ' + (ts[1] - ts[2] >= 0 ? '+' : '') + f2(ts[1] - ts[2]) + ' · ' + ts[0] + ' jogos');
+    if (ts[3]) h += kpi('Estilo', 'Posse ' + f1(ts[4]) + '%', 'field tilt ' + f1(ts[5]) + '% · PPDA ' + f1(ts[6]) + ' · recuperações altas ' + f1(ts[7]) + '/jogo · ' + ts[3] + ' jogos (PitchAPI)');
+    return h;
+  }
+
   function renderTeam() {
     if (VIEW !== 'team') return;
     var T = teamSlice(), comp = curComp();
@@ -954,7 +970,7 @@
     };
     $('tKpis').innerHTML = kpi('Elenco', T.rows.length, 'jogadores usados · ' + fmt('mins', mins) + ' min') +
       pl('score', 'liga') + pl('scoreCountry', 'país') + pl('scoreAdj', 'mundo') +
-      kpi('Idade média', ageW ? NF[1].format(ageS / ageW) : '—', 'ponderada pelos minutos');
+      kpi('Idade média', ageW ? NF[1].format(ageS / ageW) : '—', 'ponderada pelos minutos') + teamStyleKpis(comp);
     $('tTitle').textContent = ui.team + ' · ' + comp.name + ' ' + seasonLabel(comp, comp.season);
     Array.prototype.forEach.call(document.querySelectorAll('#tMode button'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') === (ui.teamMode || 'skills'))); });
 
@@ -1898,7 +1914,7 @@
     }
     var av = by.avancadas;
     if (av && av.extra && av.extra.roles) {
-      var A = av.extra.roles, arows = [], f2 = function (v) { return fin(v) ? NF[2].format(v) : '—'; }, hasNext = false;
+      var A = av.extra.roles, alvo = (A[Object.keys(A)[0]] || {}).alvo || 'saldo de gols', arows = [], f2 = function (v) { return fin(v) ? NF[2].format(v) : '—'; }, hasNext = false;
       Object.keys(A).forEach(function (role) { if (A[role].times_seguinte) hasNext = true; });
       Object.keys(A).forEach(function (role) {
         var x = A[role];
@@ -1913,11 +1929,11 @@
         if (x.entram.length > 1) arows.push('<tr><td class="l">com as ' + x.entram.length + ' que entraram</td><td>' + f2(x.com_as_que_entraram.time) + '</td>' + (hasNext ? '<td>' + f2(x.com_as_que_entraram.seguinte) + '</td>' : '') + '<td></td><td></td><td></td></tr>');
       });
       h += '<h3 class="sub">Métricas da PitchAPI no score</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Pesos</th>' +
-        '<th title="Correlação entre o score médio dos jogadores da função no time e o saldo de gols do time, na temporada de teste">Acompanha o saldo (' + av.extra.test_season + ')</th>' +
+        '<th title="Correlação entre o score médio dos jogadores da função no time e o ' + alvo + ' do time, na temporada de teste">Acompanha o ' + alvo + ' (' + av.extra.test_season + ')</th>' +
         (hasNext ? '<th title="O mesmo, na temporada seguinte (confirmação)">Confirmação (' + (av.extra.test_season + 1) + ')</th>' : '') +
         '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro, com a métrica e sem ela (mesmos pares)">Estável de um ano para o outro</th>' +
         '<th title="O mesmo, só entre quem trocou de time: o que se repete aí é do jogador, não do time (depois do · quantos pares)">Estável trocando de time</th><th>Decisão</th></tr></thead><tbody>' + arows.join('') + '</tbody></table></div>' +
-        '<p class="hint">Cada métrica da PitchAPI entra no score de uma função com o peso médio das métricas dela, sem ajuste nenhum nos dados de teste. Fica se o score da função passa a acompanhar melhor o saldo de gols do time em ' + av.extra.test_season +
+        '<p class="hint">Cada métrica da PitchAPI entra no score de uma função com o peso médio das métricas dela, sem ajuste nenhum nos dados de teste. Fica se o score da função passa a acompanhar melhor o ' + alvo + ' do time (por jogo, padronizado na liga' + (alvo === 'saldo de xG' ? '; o xG tem menos sorte que o placar' : '') + ') em ' + av.extra.test_season +
         ' (+0,01 ou mais), também na temporada seguinte (+0,005 ou mais), não fica menos estável e não fica menos estável entre quem trocou de time (se forem 20+ pares). ' +
         'O xG na construção não concorre: ele soma o xG das jogadas do time em que o jogador tocou, então mede o ataque do time tanto quanto o jogador e acompanharia o saldo de gols por construção. A melhor entra primeiro e as outras são testadas de novo em cima dela. O plano grátis da PitchAPI cobre só duas temporadas, então o teste tem pouca história; ele roda de novo a cada carga.</p>';
     }

@@ -32,7 +32,7 @@ import psycopg
 log = logging.getLogger(__name__)
 
 FIELD_ROLES = ("cb", "fb", "dm", "b2b", "am", "w", "st")
-GK_ONLY = ("saves90", "conceded90", "save_pct")
+GK_ONLY = ("saves90", "conceded90", "save_pct", "gk_prevented90", "gk_sweeper90", "gk_claim_pct")
 
 # métrica → (sucessos, tentativas) a partir das somas do bloco; tentativas None = por 90 minutos
 def _match_metrics(t: dict) -> dict[str, tuple[float, float | None]]:
@@ -64,6 +64,10 @@ def _match_metrics(t: dict) -> dict[str, tuple[float, float | None]]:
             out[key] = (t[col] / a90, None)
         if t["a_aerials"] > 0 and t["a_aerials_won"] <= t["a_aerials"]:
             out["aerial_pct"] = (t["a_aerials_won"] / t["a_aerials"], float(t["a_aerials"]))
+    b90 = t["adv2_minutes"] / 90.0      # segunda leva: só os jogos baixados de novo
+    if b90 > 0:
+        for key, col in ADV2_PER90.items():
+            out[key] = (t[col] / b90, None)
     return out
 
 
@@ -72,7 +76,9 @@ ADV_PER90 = {"prog_passes90": "a_prog_passes", "passes_box90": "a_passes_box", "
              "xt90": "a_xt", "clearances90": "a_clearances", "aerials_won90": "a_aerials_won"}
 ADV_SRC = ("prog_passes", "passes_box", "prog_carries", "carries_final3", "sca", "xag", "xg_buildup", "xt",
            "clearances", "aerials", "aerials_won")
-ADV_STAT = tuple("a_" + c for c in ADV_SRC) + ("adv_minutes",)
+ADV2_PER90 = {"sca_open90": "a_sca_open", "losses90": "a_losses", "vaep_off90": "a_vaep_off", "vaep_def90": "a_vaep_def"}
+ADV2_SRC = ("sca_open", "losses", "vaep_off", "vaep_def")
+ADV_STAT = tuple("a_" + c for c in ADV_SRC) + ("adv_minutes",) + tuple("a_" + c for c in ADV2_SRC) + ("adv2_minutes",)
 ADV_KEYS = set(ADV_PER90) | {"aerial_pct"}
 
 
@@ -194,7 +200,9 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
     rows = conn.execute(
         f"""SELECT ms.player_id, f.competition_id, ms.minutes, ms.rating, {', '.join('ms.' + c for c in STAT_COLS)},
                    CASE WHEN fl.starter THEN fl.slot_role END AS role,
-                   {', '.join('a.' + c for c in ADV_SRC)}, CASE WHEN a.minutes > 0 THEN a.minutes END
+                   {', '.join('a.' + c for c in ADV_SRC)}, CASE WHEN a.minutes > 0 THEN a.minutes END,
+                   a.sca - a.sca_dead, coalesce(a.miscontrols, 0) + coalesce(a.dispossessed, 0), a.vaep_off, a.vaep_def,
+                   CASE WHEN a.minutes > 0 AND a.sca_dead IS NOT NULL THEN a.minutes END
             FROM core.player_match_stats ms
             JOIN core.fixture f USING (fixture_id)
             LEFT JOIN core.fixture_lineup fl USING (fixture_id, player_id)
@@ -296,7 +304,8 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
                     val = val * f * pad
                     mu = mean.get(key)
                     k = k_of.get(key) or (cfg["k_att"] if att is not None else cfg["k_min"])
-                    n = att if att is not None else t["adv_minutes"] if metric in ADV_KEYS else t["minutes"]
+                    n = (att if att is not None else t["adv_minutes"] if metric in ADV_KEYS
+                         else t["adv2_minutes"] if metric in ADV2_PER90 else t["minutes"])
                     vm = (val * n + mu * k) / (n + k) if mu is not None else val
                 else:
                     vm = vm_season          # sem jogo a jogo: valor tratado da temporada
@@ -307,6 +316,8 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
                     va = vm * s if d == 1 else vm / s
                 elif kd == "rate":
                     va = vm * math.sqrt(s) if d == 1 else vm / math.sqrt(s)
+                elif kd == "diff":
+                    va = vm
                 else:
                     va = 6 + (vm - 6) * s
                 pct_w[metric] = pct(ref_world, (role, metric), va * d, pid)

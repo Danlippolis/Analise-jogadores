@@ -19,6 +19,28 @@ def _plain(v):
     return v
 
 
+def team_style(conn: psycopg.Connection) -> dict:
+    """"comp|temporada|time" -> [jogos com xG, xG pró/jogo, xG contra/jogo, jogos PitchAPI, posse %, field tilt %,
+    PPDA, recuperações altas/jogo, entradas na área/jogo]. xG do time: API-Football; o resto: PitchAPI."""
+    num = lambda v, d=2: None if v is None else round(float(v), d)
+    out = {}
+    for comp, season, name, n, xgf, xga in conn.execute(
+            """SELECT f.competition_id, f.season, t.name, count(*), avg(a.xg), avg(b.xg)
+               FROM core.fixture_team_stats a
+               JOIN core.fixture_team_stats b ON b.fixture_id = a.fixture_id AND b.team_id <> a.team_id
+               JOIN core.fixture f ON f.fixture_id = a.fixture_id JOIN core.team t ON t.team_id = a.team_id
+               WHERE a.xg IS NOT NULL AND b.xg IS NOT NULL AND f.status IN ('FT', 'AET', 'PEN')
+               GROUP BY 1, 2, 3"""):
+        out[f"{comp}|{season}|{name}"] = [n, num(xgf), num(xga), 0, None, None, None, None, None]
+    for comp, season, name, n, pos, tilt, ppda, ht, box in conn.execute(
+            """SELECT s.competition_id, s.season, t.name, s.matches, s.possession, s.field_tilt, s.ppda,
+                      s.high_turnovers, s.box_entries
+               FROM mart.team_season_style s JOIN core.team t USING (team_id)"""):
+        row = out.setdefault(f"{comp}|{season}|{name}", [0, None, None, 0, None, None, None, None, None])
+        row[3:] = [n, num(pos, 1), num(tilt, 1), num(ppda, 1), num(ht, 1), num(box, 1)]
+    return out
+
+
 def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     if refresh:  # pega mudanças manuais (pesos, nível de liga, perfis) feitas depois da última carga
         from . import db
@@ -218,6 +240,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                        for k, l, n, v, b, bl, ex in conn.execute(
                            """SELECT check_key, label, n, value, baseline, baseline_label, extra FROM mart.predictive_check
                               ORDER BY array_position(ARRAY['ano_a_ano', 'trocou_liga', 'times', 'poucos_minutos'], check_key)""")],
+        "teamStyle": team_style(conn),
         "career": career,
         "hist": hist,
         "bench": bench,
