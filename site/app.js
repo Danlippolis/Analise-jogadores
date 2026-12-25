@@ -16,7 +16,7 @@
 
   var D = null, MET = {}, ui = {};
   try { ui = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch (e) { ui = {}; }
-  ui = Object.assign({ hist: { adj: true, ctry: true, own: true }, skRef: { l: true, c: true, w: true }, comp: '', group: 'MID', minMins: 900, ageMax: '', search: '', sel: [], sortKey: 'score', sortDir: -1, x: '', y: '' }, ui);
+  ui = Object.assign({ hist: { lvl: true, adj: true, ctry: false, own: false }, skRef: { l: true, c: true, w: true }, comp: '', group: 'MID', minMins: 900, ageMax: '', search: '', sel: [], sortKey: 'score', sortDir: -1, x: '', y: '' }, ui);
   function save() { try { localStorage.setItem(LS, JSON.stringify(ui)); } catch (e) { /* sem armazenamento */ } }
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -79,9 +79,19 @@
     var x = Math.min(99.95, Math.max(0.05, s));
     return Math.log(x / (100 - x)) / 1.7017;
   }
+  function fromSig(z) { return fin(z) ? Math.round(1000 / (1 + Math.exp(-1.7017 * z))) / 10 : null; }
+  // score da temporada (o de antes): o nível ficou em score/scoreCountry/scoreAdj, a temporada em ss = [liga, país, mundo]
+  function seasonAdj(p) { return p.ss ? p.ss[2] : p.scoreAdj; }
+  // nível numa função: o nível dele, trocando a parte da temporada atual (peso lv[3]) pelo desempenho só naquela função
+  function roleLevel(p, b) {
+    if (!p.lv || !p.ss || !fin(b[3]) || !fin(p.ss[2])) return { scoreAdj: b[3], score: b[4], scoreCountry: b[5] };
+    var d = (sig(b[3]) - sig(p.ss[2])) * p.lv[3];
+    var at = function (cur, sd) { return fin(cur) && sd ? fromSig(sig(cur) + d / sd) : null; };
+    return { scoreAdj: at(p.scoreAdj, p.lv[4]), score: at(p.score, p.lv[5]), scoreCountry: at(p.scoreCountry, p.lv[6]) };
+  }
   function sigTxt(s) { var z = sig(s); return z == null ? '' : (z >= 0 ? '+' : '−') + NF[1].format(Math.abs(z)) + 'σ'; }
   function sigCell(s) { var t = sigTxt(s); return t ? ' <small class="sig" title="Desvios-padrão acima da média dos da mesma função nesta régua">' + t + '</small>' : ''; }
-  function label(k) { return k === 'scoreAdj' ? 'Score mundo (todas as ligas)' : k === 'scoreCountry' ? 'Score país' : k === 'score' ? 'Score liga' : k === 'wage' ? 'Salário anual' : k === 'value' ? 'Valor de mercado' : k === 'mins' ? 'Minutos' : (MET[k] ? MET[k].label : k); }
+  function label(k) { return k === 'scoreAdj' ? 'Nível mundo (todas as ligas)' : k === 'scoreCountry' ? 'Nível país' : k === 'score' ? 'Nível liga' : k === 'wage' ? 'Salário anual' : k === 'value' ? 'Valor de mercado' : k === 'mins' ? 'Minutos' : (MET[k] ? MET[k].label : k); }
   function val(p, k) { return k === 'scoreAdj' ? p.scoreAdj : k === 'scoreCountry' ? p.scoreCountry : k === 'score' ? p.score : k === 'wage' ? p.wage : k === 'value' ? p.value : k === 'mins' ? p.mins : (p.m[k] ? p.m[k][0] : null); }
   function pct(p, k) { return p.m[k] ? p.m[k][1] : null; }
 
@@ -98,8 +108,9 @@
       var bl = D.settings.roleBlend && (p.rs || []).filter(function (b) { return fin(b[3]); });
       if (!bl || bl.length < 2) { out.push(p); return; }
       bl.forEach(function (b) {
-        var q = Object.assign({}, p, { group: b[0], mins: b[1], _matches: b[2], scoreAdj: b[3], score: b[4], scoreCountry: b[5],
-          m: b[6] || {}, _season: p, _view: b[0], _orig: p, _blocks: bl, _rk: key(p) + '|' + b[0], groupSrc: null });
+        var rl = roleLevel(p, b);
+        var q = Object.assign({}, p, { group: b[0], mins: b[1], _matches: b[2], scoreAdj: rl.scoreAdj, score: rl.score, scoreCountry: rl.scoreCountry,
+          ss: [b[4], b[5], b[3]], m: b[6] || {}, _season: p, _view: b[0], _orig: p, _blocks: bl, _rk: key(p) + '|' + b[0], groupSrc: null });
         var vv = valueView(q); q.vp = vv.vp; q.vfm = vv.vp ? vv.vp[0] : null;
         out.push(q);
       });
@@ -328,9 +339,10 @@
       { k: 'name', l: 'Jogador', cls: 'l', get: function (p) { return p.name.toLowerCase(); }, dir: 1 },
       { k: 'age', l: 'Idade', get: function (p) { return p.age; }, dir: 1 },
       { k: 'mins', l: 'Min', get: function (p) { return p.mins; } },
-      { k: 'score', l: 'Liga', title: 'Score liga: só contra os da mesma função nesta competição', get: function (p) { return p.score; } },
-      { k: 'scoreCountry', l: 'País', title: 'Score país: contra os da mesma função em todas as competições do país, com o nível de cada uma', get: function (p) { return p.scoreCountry; } },
-      { k: 'scoreAdj', l: 'Mundo', title: 'Score mundo: contra os da mesma função em todas as ligas carregadas, com o nível de cada uma. O número pequeno (σ) é quantos desvios-padrão acima da média ele está', get: function (p) { return p.scoreAdj; } }
+      { k: 'score', l: 'Liga', title: 'Nível liga: só contra os da mesma função nesta competição (três últimas temporadas juntas)', get: function (p) { return p.score; } },
+      { k: 'scoreCountry', l: 'País', title: 'Nível país: contra os da mesma função em todas as competições do país, com o nível de cada uma', get: function (p) { return p.scoreCountry; } },
+      { k: 'scoreAdj', l: 'Mundo', title: 'Nível mundo: contra os da mesma função em todas as ligas carregadas, com o nível de cada uma. O número pequeno (σ) é quantos desvios-padrão acima da média ele está', get: function (p) { return p.scoreAdj; } },
+      { k: 'season', l: 'Temp.', title: 'Score só desta temporada (mundo), sem juntar as anteriores', get: function (p) { return seasonAdj(p); } }
     ];
     if (C.hasWage) cols.push({ k: 'wage', l: 'Salário/ano', get: function (p) { return p.wage; } });
     if (C.hasValue) {
@@ -359,6 +371,7 @@
         '<td>' + (fin(p.score) ? '<span class="sb"><span><i style="width:' + p.score.toFixed(0) + '%"></i></span><b>' + fmt('score', p.score) + '</b></span>' + sigCell(p.score) : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreCountry) ? '<b>' + fmt('scoreCountry', p.scoreCountry) + '</b>' + sigCell(p.scoreCountry) : '<span class="dim">—</span>') + '</td>' +
         '<td>' + (fin(p.scoreAdj) ? '<b>' + fmt('scoreAdj', p.scoreAdj) + '</b>' + sigCell(p.scoreAdj) : '<span class="dim">—</span>') + '</td>' +
+        '<td class="dim">' + (fin(seasonAdj(p)) ? fmt('scoreAdj', seasonAdj(p)) : '—') + '</td>' +
         (C.hasWage ? '<td>' + money(p.wage, p.wageCur) + '</td>' : '') + (C.hasValue ? '<td>' + money(p.value, p.valueCur) + (p.valEst ? ' <span class="tag" title="Estimado (faixa provável ' + esc(eur2(p.val[9])) + ' a ' + esc(eur2(p.val[10])) + '): o último valor oficial da Transfermarkt é de ' + esc(fdate(p.val[8])) + '">est.</span>' : '') + '</td><td>' + ppCell(p.vfm) + '</td>' : '') +
         C.keys.map(function (k) { return '<td style="' + pctBg(pct(p, k)) + '" title="' + (fin(pct(p, k)) ? 'Percentil ' + NF[0].format(pct(p, k)) : 'Fora do percentil') + '">' + fmt(k, val(p, k)) + '</td>'; }).join('') + '</tr>';
     });
@@ -667,19 +680,21 @@
       (latest.height ? ' · ' + latest.height + ' cm' : '') + (latest.weight ? ' · ' + latest.weight + ' kg' : '') + '</p>' +
       '<div class="facts">' + facts.map(function (f) { return '<div><span>' + f[0] + '</span> <b>' + f[1] + '</b></div>'; }).join('') + '</div>' +
       '<p class="roles">Totais nas competições carregadas.</p></div>' +
-      '<div class="scorebox"><div class="k">Score mundo · ' + esc(seasonLabel(pc, p.season)) +
+      '<div class="scorebox"><div class="k" title="Nível: as três últimas temporadas juntas (as recentes pesam mais), descontados a liga, a força dos adversários e a idade, e puxadas para a média quando há poucos minutos">Nível mundo · ' + esc(seasonLabel(pc, p.season)) +
         (!roleOn && small(p) ? ' <span class="tag small" title="' + esc(fmt('mins', p.mins) + ' min. ' + relText(p.rel)) + '">amostra pequena</span>' : '') +
         (roleOn ? '<br><span class="view">só como ' + esc((ROLE[pv.group] || pv.group).toLowerCase()) + ' · ' + pv._matches + ' jogos</span>' : pv._view === 'all' ? '<br><span class="view">combinado</span>' : '') + '</div>' +
       '<div class="big">' + (fin(sc) ? NF[0].format(sc) : '—') + '</div>' +
       (sig(sc) != null ? '<div class="sigline" title="O score diz que parte dos da mesma função ficou abaixo; os desvios-padrão dizem quanto acima da média ele está, e separam o topo, onde os scores se juntam perto de 100">' + sigTxt(sc) + ' da média</div>' : '') +
       '<div class="d">' + (fin(sc) ? (fin(pv.scoreCountry) ? 'País <b>' + NF[0].format(pv.scoreCountry) + '</b> · ' : '') + (fin(pv.score) ? 'Liga <b>' + NF[0].format(pv.score) + '</b>' : '') + '<br>' +
         (roleOn ? 'combinado ' + NF[0].format(p.scoreAdj) : esc(ROLE[p.group] || p.group)) +
+        (fin(seasonAdj(pv)) && pv.ss ? '<br>Só esta temporada: <b>' + NF[0].format(seasonAdj(pv)) + '</b>' + (p.lv ? ' · nível com ' + p.lv[1] + ' temporada' + (p.lv[1] > 1 ? 's' : '') + ', ' + fmt('mins', p.lv[2]) + ' min' : '') : '') +
         (delta != null ? ' · ' + (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0] : '')
         : 'sem score: menos de ' + D.settings.scoreMinMinutes + ' min') + '</div></div>';
   }
 
   var HIST_SERIES = [
-    { k: 'adj', j: 1, cls: 'hist-adj', color: 'var(--s1)', label: 'Mundo' },
+    { k: 'lvl', j: 9, cls: 'hist-lvl', color: 'var(--s3)', label: 'Nível (3 temporadas)' },
+    { k: 'adj', j: 1, cls: 'hist-adj', color: 'var(--s1)', label: 'Temporada mundo' },
     { k: 'ctry', j: 7, cls: 'hist-ctry', color: 'var(--s2)', label: 'País' },
     { k: 'own', j: 2, cls: 'hist-own', color: 'var(--muted)', label: 'Liga' }
   ];
@@ -1241,7 +1256,9 @@
     var v = ui.roleView || 'all', b = bl.filter(function (x) { return x[0] === v; })[0];
     var q = Object.assign({}, p, { _orig: p, _blocks: bl, _view: b ? v : 'all' });
     if (b) {
-      q.group = b[0]; q.mins = b[1]; q._matches = b[2]; q.scoreAdj = b[3]; q.score = b[4]; q.scoreCountry = b[5];
+      var rl = roleLevel(p, b);
+      q.group = b[0]; q.mins = b[1]; q._matches = b[2]; q.scoreAdj = rl.scoreAdj; q.score = rl.score; q.scoreCountry = rl.scoreCountry;
+      q.ss = [b[4], b[5], b[3]];
       q.m = b[6]; q.sk = b[7]; q._refs = skillRefs(q);
       return q;
     }
@@ -1502,8 +1519,8 @@
     var k = comp + '|' + group;
     if (!PEER_POOL[k]) PEER_POOL[k] = D.players.filter(function (r) {
       var v = r.val && (fin(r.val[5]) ? r.val[5] : r.val[0]);
-      return r.comp === comp && r.group === group && r.mins >= (D.settings.valueMinMinutes || 900) && fin(r.scoreAdj) && fin(ageAt(r)) && fin(v) && v > 0;
-    }).map(function (r) { return [Math.log(fin(r.val[5]) ? r.val[5] : r.val[0]), ageAt(r), r.scoreAdj, r.id]; });
+      return r.comp === comp && r.group === group && r.mins >= (D.settings.valueMinMinutes || 900) && fin(seasonAdj(r)) && fin(ageAt(r)) && fin(v) && v > 0;
+    }).map(function (r) { return [Math.log(fin(r.val[5]) ? r.val[5] : r.val[0]), ageAt(r), seasonAdj(r), r.id]; });
     return PEER_POOL[k];
   }
   function peerLocal(pool, lnv0, age0, score0, id0) {
@@ -1532,14 +1549,14 @@
     return [M[0][3] / M[0][0], M[1][3] / M[1][1], M[2][3] / M[2][2]];
   }
   function valueView(pv) {
-    if (!pv._view || pv._view === 'all' || !fin(pv.scoreAdj)) return pv;
+    if (!pv._view || pv._view === 'all' || !fin(seasonAdj(pv))) return pv;
     var q = Object.assign({}, pv), v = pv.val && pv.val.slice(), mods = D.market && D.market.models && D.market.models[pv.group];
     var age = ageAt(pv);
-    if (v && mods) { v[2] = fairAt(mods.liga, pv.scoreAdj, age, String(pv.comp)); v[3] = fairAt(mods.mundo, pv.scoreAdj, age, String(pv.comp)); }
+    if (v && mods) { v[2] = fairAt(mods.liga, seasonAdj(pv), age, String(pv.comp)); v[3] = fairAt(mods.mundo, seasonAdj(pv), age, String(pv.comp)); }
     q.val = v;
     var price = v && (fin(v[5]) ? v[5] : v[0]), fee = pv.buy && pv.buy[3] === 'compra' ? pv.buy[0] : null, pool = pricePeerPool(pv.comp, pv.group);
-    var a = fin(price) && price > 0 && fin(age) ? peerLocal(pool, Math.log(price), age, pv.scoreAdj, pv.id) : null;
-    var b = fin(fee) && fee > 0 && fin(age) ? peerLocal(pool, Math.log(fee), age, pv.scoreAdj, pv.id) : null;
+    var a = fin(price) && price > 0 && fin(age) ? peerLocal(pool, Math.log(price), age, seasonAdj(pv), pv.id) : null;
+    var b = fin(fee) && fee > 0 && fin(age) ? peerLocal(pool, Math.log(fee), age, seasonAdj(pv), pv.id) : null;
     q.vp = a || b ? [a ? a[0] : null, a ? a[1] : null, a ? a[2] : null, b ? b[0] : null, b ? b[1] : null] : null;
     return q;
   }
@@ -1867,6 +1884,14 @@
     var a = by.ano_a_ano;
     if (a) h += '<h3 class="sub">Mesmo jogador, ano t × ano t+1</h3>' + bar('Score mundo', a.value, true, a.n) +
       (a.extra && fin(a.extra.score_liga) ? bar('Score liga', a.extra.score_liga, false) : '') + bar(a.baselineLabel.replace(', t × t+1', ''), a.baseline, false, a.extra && a.extra.n_rating);
+    var nv = by.nivel;
+    if (nv) {
+      var nx = nv.extra || {};
+      h += '<h3 class="sub">Nível: as três últimas temporadas prevendo a seguinte</h3>' + bar('Nível (o score de agora)', nv.value, true, nv.n) + bar(nv.baselineLabel, nv.baseline, false) +
+        '<p class="hint">Correlação com o desempenho da temporada seguinte (desvios-padrão no mundo), de quem jogou 900+ minutos nela. ' +
+        'O nível junta até três temporadas, com peso minutos/900 × ' + NF[2].format(nx.decay) + ' por ano para trás, puxadas para a média da liga e função com peso ' + NF[2].format(nx.k) +
+        ' (os dois escolhidos por essa previsão). Desconta a força dos adversários enfrentados (' + (nx.beta < 0 ? NF[2].format(nx.beta) + ' σ por desvio de força acima da média da liga' : 'sem efeito medido') + ') e a variação típica da idade.</p>';
+    }
     var t = by.trocou_liga;
     if (t) {
       h += '<h3 class="sub">Quem trocou de liga</h3>' + bar('Score mundo', t.value, true, t.n) + bar('Score liga', t.baseline, false);

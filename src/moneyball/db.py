@@ -148,6 +148,8 @@ def refresh_mart(conn: psycopg.Connection) -> float:
         predictive_checks(conn)
     from .value import run as value_for_production
     value_for_production(conn)   # depois das checagens: grava a dele em mart.predictive_check
+    from .level import compute as player_level
+    player_level(conn)           # nível do jogador: junta temporadas; também grava sua checagem
     took = time.monotonic() - t
     log.info("mart recalculado em %.1f s", took)
     return took

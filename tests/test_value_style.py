@@ -213,3 +213,10 @@ def test_age_trend_by_band_and_fallback():
     assert abs(tr[("goals90", cal.age_band(32))] - math.log(0.9)) < 1e-9
     mid = tr[("goals90", cal.age_band(25))]   # faixa sem pares: média da métrica
     assert abs(mid - (math.log(1.2) + math.log(0.9)) / 2) < 1e-9
+
+
+def test_level_sigma_roundtrip():
+    from moneyball import level
+    for s in (3.0, 25.0, 50.0, 87.5, 99.1):
+        assert abs(level.to_score(level.sigma(s)) - s) < 0.06
+    assert level.sigma(100) == level.sigma(99.95) and level.band(19) == 1 and level.band(40) == 7

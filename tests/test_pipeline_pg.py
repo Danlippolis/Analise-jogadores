@@ -387,7 +387,7 @@ def test_pack_roundtrip_and_size(conn):
     full = export.build(conn)
     packed = export.pack(full)
     back = export.unpack(json.loads(json.dumps(packed)))
-    assert len(json.dumps(packed)) < 0.7 * len(json.dumps(full))
+    assert len(json.dumps(packed)) < 0.72 * len(json.dumps(full))   # nível e temporada (lv, ss) não encolhem
     for a, b in zip(full["players"], back["players"]):
         assert set(a["m"]) == set(b["m"]) and set(a["sk"]) == set(b["sk"])
         for k, v in a["m"].items():
@@ -1092,7 +1092,7 @@ def test_role_split_blends_by_match_role(conn):
     data = export.build(conn, refresh=False)
     assert data["settings"]["roleBlend"] is True
     p = next(q for q in data["players"] if q["id"] == pid and q["season"] == season)
-    assert p["scoreAdj"] == float(blend) and len(p["rs"]) >= 2 and p["base"][0] is not None
+    assert p["ss"][2] == float(blend) and len(p["rs"]) >= 2 and p["base"][0] is not None   # temporada; score = nível
     # métricas e skills por função vão no arquivo do jogador
     from moneyball import matches
     rv = matches.role_views(conn)[pid]

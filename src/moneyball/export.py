@@ -130,6 +130,23 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             # [valor, percentil na liga, percentil no mundo (todas as ligas, ajustado), percentil no país (ajustado)]
             p["m"][metric] = ([round(float(value), 3), num(pct), num(pct_adj), num(pct_country)]
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
+    # nível do jogador (level.py): passa a ser o score; o da temporada vai para ss = [liga, país, mundo] e
+    # lv = [nível σ, temporadas, minutos, peso da temporada atual, desvio mundo, liga, país, força dos adversários]
+    lvl_by = {}
+    for row in conn.execute(
+            """SELECT player_id, competition_id, season, score::float, score_country::float, score_adj::float, level,
+                      seasons, minutes_used, weight_current, sd_world, sd_league, sd_country, schedule
+               FROM mart.player_level"""):
+        lvl_by[(row[0], row[1], row[2])] = row
+    for key, p in players.items():
+        lv = lvl_by.get(key)
+        if p.get("scoreAdj") is None:
+            continue
+        p["ss"] = [p["score"], p["scoreCountry"], p["scoreAdj"]]
+        if lv:
+            p["score"], p["scoreCountry"], p["scoreAdj"] = lv[3], lv[4], lv[5]
+            r3 = lambda v, n=3: None if v is None else round(float(v), n)
+            p["lv"] = [r3(lv[6], 2), lv[7], lv[8], r3(lv[9]), r3(lv[10]), r3(lv[11]), r3(lv[12]), r3(lv[13], 2)]
     # cobertura das métricas avançadas (PitchAPI): [minutos, jogos] dos jogos com análise
     for pid, comp, season, amin, amatch in conn.execute(
             "SELECT player_id, competition_id, season, adv_minutes, adv_matches FROM mart.player_advanced"):
@@ -212,8 +229,10 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         if pid in ids:
             # [temporada, mundo, liga, minutos, função, competição, time, país, confiabilidade]
             shown = mins >= show_min
+            lv = lvl_by.get((pid, comp, season))
             hist.setdefault(pid, []).append([season, num(adj) if shown else None, num(own) if shown else None, int(mins),
-                                             group, comp, team, num(ctry) if shown else None, num(rel) if shown else None])
+                                             group, comp, team, num(ctry) if shown else None, num(rel) if shown else None,
+                                             lv[5] if lv and shown else None])
 
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),

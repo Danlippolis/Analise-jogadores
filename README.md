@@ -118,6 +118,17 @@ A mesma chamada `/fixtures?ids=` das escalações traz as estatísticas de cada 
 
 O export grava `site/m/<id>.json` por jogador, e o perfil baixa só o do jogador aberto. O card "Jogo a jogo" mostra forma (últimos 5 × temporada), regularidade (desvio da nota e % de jogos com 7+), casa × fora, contra o terço de cima/meio/baixo da tabela, saldo de gols do time por 90 com ele em campo × sem ele, o xG do time nos jogos dele e a nota partida a partida. Limitações: a API dá os minutos jogados, não a hora da troca, então o intervalo em campo é estimado (titular de 0 até os minutos; reserva dos 90 − minutos até o fim); o lado de gol contra é conferido com o placar e, se não fechar, a partida fica sem números em campo; o xG só existe por partida inteira, então não há xG com ele em campo.
 
+### O score mede o nível do jogador (`032_player_level.sql`, `level.py`)
+
+O score de uma temporada diz quão acima dos pares o jogador ficou naquele ano; um pico de uma temporada empata com quem faz isso todo ano. O **nível**, que é o score mostrado no ranking e no perfil, junta:
+
+1. o score mundo das três últimas temporadas, em desvios-padrão, com peso minutos/900 × d por ano para trás;
+2. a dificuldade dos jogos: força média dos adversários enfrentados (saldo de xG por jogo do adversário, padronizado na liga), com o efeito β medido nos dados (quanto o score de quem pegou adversários mais fortes que a média da liga fica abaixo);
+3. a idade: a variação típica de uma temporada para a seguinte, por faixa de 2 anos, para trazer temporadas antigas para hoje;
+4. a puxada para a média da liga e função, com peso k, para poucos minutos não valerem como temporada cheia.
+
+d e k são os que melhor preveem a temporada seguinte (erro quadrático, pesado pelos minutos) só com o que se sabia até ali; a checagem "nível prevê a temporada seguinte" compara com a temporada isolada. O nível vira 0–100 nas réguas do mundo, da liga e do país. A temporada isolada continua na coluna "Temp.", no perfil ("só esta temporada") e no gráfico. Na visão por função, o nível troca a parte da temporada atual pelo desempenho só naquela função. "Produção pelo preço" continua pelo score da temporada.
+
 ### Score por pontos, não por percentis (`031_score_points.sql`)
 
 O score era a média pesada dos percentis. O percentil tem teto: quem está muito acima de todos (Haaland em gols, finalizações e assistências) ganha o mesmo 100 de quem está só um pouco acima do segundo, e uma métrica de estilo fraca puxa mais do que devia. Agora cada métrica vira **pontos**: 50 + 50/3 × (desvios-padrão acima da média da régua), limitados a ±3 desvios. A régua é a mesma do percentil (liga, mundo ou país, por função, entre quem tem o mínimo de minutos). O score é a média pesada dos pontos, levada à escala 0–100 pela distribuição normal dos scores da mesma régua (1/(1+e^(−1,7017x)) ≈ Φ(x)). Os pesos são ajustados nos pontos (`weights.py`), o score por função de cada jogo usa a mesma conta (`roles_split.py`) e o nível das ligas no score mundo é medido com ela (`calibrate.py`). Os percentis continuam na página. `etl.setting` `score_method` = `pct` volta ao método antigo sem migração. Como o score é a posição na régua, o topo se junta perto de 100; por isso a página mostra ao lado os **desvios-padrão acima da média** (σ), que é a mesma conta de volta (x = ln(s/(100−s))/1,7017) e separa os melhores.

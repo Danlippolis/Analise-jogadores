@@ -160,6 +160,7 @@ small { color: var(--muted); }
 .scorebox .up { color: rgb(var(--pos)); } .scorebox .down { color: rgb(var(--neg)); }
 .chart .hist-own { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
 .chart .hist-adj { stroke: var(--s1); stroke-width: 2; fill: none; }
+.chart .hist-lvl { stroke: var(--s3); stroke-width: 2.5; fill: none; }
 .chart .gap { fill: var(--panel); stroke: var(--neutral); stroke-width: 1.5; }
 .chart .pt-lbl { fill: var(--text); font-weight: 600; }
 .career td.sc { font-weight: 600; font-variant-numeric: tabular-nums; }

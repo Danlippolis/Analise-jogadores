@@ -300,3 +300,7 @@ def test_sync_end_to_end(conn, tmp_path):
     data = json.loads(out.read_text())
     assert "prog_passes90" in [m["key"] for m in data["metrics"]] and "npxg90" in [m["key"] for m in data["metrics"]]
     assert any(v[3] for v in data["teamStyle"].values())
+    # nível: o score passa a ser o nível (level.py); a temporada fica em ss
+    assert conn.execute("SELECT count(*) FROM mart.player_level").fetchone()[0] > 0
+    with_ss = [p for p in data["players"] if p.get("ss")]
+    assert with_ss and all(p.get("lv") for p in with_ss)
