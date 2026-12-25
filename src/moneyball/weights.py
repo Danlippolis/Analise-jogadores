@@ -113,10 +113,12 @@ class Data:
             x = xg[(comp, season, team)]
             x[0] += 1
             x[1] += d
-        games = {(t, c, s): g for t, c, s, _, g in rows}
+        most_xg = defaultdict(int)
+        for (comp, season, _), (n, _) in xg.items():
+            most_xg[(comp, season)] = max(most_xg[(comp, season)], n)
         res_xg = defaultdict(dict)
-        for (comp, season, team), (n, tot) in xg.items():
-            if (team, comp, season) in self.y and n >= 0.8 * games.get((team, comp, season), 10 ** 9):
+        for (comp, season, team), (n, tot) in xg.items():   # time com xG em 80%+ dos jogos de quem mais tem
+            if (team, comp, season) in self.y and n >= max(5, 0.8 * most_xg[(comp, season)]):
                 res_xg[(comp, season)][team] = tot / n
         self.y_xg = _standardize({cs: t for cs, t in res_xg.items() if len(t) >= 4})
         # competição-temporada completa: 95%+ das partidas encerradas
@@ -323,10 +325,9 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
     Métricas de ADV_TEAM_DRIVEN não concorrem. Escolha gulosa: entra a de maior ganho, e as outras são testadas de
     novo em cima dela."""
     out = {}
-    # alvo: saldo de xG por jogo se cobrir 90%+ dos times das duas temporadas; senão, o saldo de gols
+    # alvo: saldo de xG por jogo se cobrir 90%+ dos times da temporada de teste; senão, o saldo de gols
     y_xg = getattr(data, "y_xg", {}) or {}
-    use_xg = bool(test_keys) and all(sum(1 for k in ks if k in y_xg) >= 0.9 * len(ks)
-                                     for ks in (test_keys, next_keys) if ks)
+    use_xg = bool(test_keys) and sum(1 for k in test_keys if k in y_xg) >= 0.9 * len(test_keys)
     ty = y_xg if use_xg else data.y
     for role in ROLES:
         corr = lambda ws, ks, role=role: role_team_corr(data, role, ws, ks, ty)

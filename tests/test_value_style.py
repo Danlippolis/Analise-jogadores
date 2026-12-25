@@ -176,3 +176,13 @@ def test_adv_test_rejects_team_driven_metric(monkeypatch):
     assert r["estab_mudou"] < r["estab_mudou_sem"] - weights.ADV_MOVED_TOL
     monkeypatch.setattr(weights, "ADV_MOVED_MIN", 10_000)   # sem o critério de quem trocou de time, ela entraria
     assert weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]["entram"] == ["sca90"]
+
+
+def test_adv_test_uses_xg_target_when_covered():
+    d = _adv_data()
+    test_keys = [k for k in d.y if k[2] == 2025]
+    next_keys = [k for k in d.y if k[2] == 2026]
+    d.y_xg = {k: v for k, v in d.y.items()}
+    assert weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]["alvo"] == "saldo de xG"
+    d.y_xg = {k: v for k, v in list(d.y.items())[:10]}
+    assert weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]["alvo"] == "saldo de gols"
