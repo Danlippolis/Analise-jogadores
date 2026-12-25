@@ -229,21 +229,35 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             career.setdefault(pid, []).append([season, comp, team, apps, mins, gls, ast, num(rating) and round(num(rating), 2)])
     # histórico de score por temporada (todas as competições do ano juntas, ponderadas pelos minutos)
     hist: dict[int, list] = {}
+    hr_rows: dict[int, list] = defaultdict(list)
     for pid, season, mins, adj, own, group, comp, team, ctry, rel in conn.execute(
             """SELECT ss.player_id, ss.season, ss.minutes, ss.score_adj, ss.score_own, ss.position_group,
                       ss.main_competition_id, t.name, ss.score_country, ss.reliability
                FROM mart.player_season_score ss LEFT JOIN core.team t ON t.team_id = ss.main_team_id
                WHERE ss.minutes > 0 ORDER BY ss.player_id, ss.season"""):
         if pid in ids:
-            # [temporada, mundo, liga, minutos, função, competição, time, país, confiabilidade]
+            # [temporada, mundo, liga, minutos, função, competição, time, país, confiabilidade] (nível)
             shown = mins >= show_min
+            # o score de cada temporada é o nível (histórico do jogador até ali); sem nível, o da temporada
             lv = lvl_by.get((pid, comp, season))
+            if lv:
+                adj, own, ctry = lv[5], lv[3], lv[4]
             hist.setdefault(pid, []).append([season, num(adj) if shown else None, num(own) if shown else None, int(mins),
-                                             group, comp, team, num(ctry) if shown else None, num(rel) if shown else None,
-                                             lv[5] if lv and shown else None])
+                                             group, comp, team, num(ctry) if shown else None, num(rel) if shown else None])
+            # quem já jogou em mais de uma função: o score de cada temporada em cada função (o perfil troca pelo seletor)
+            for role, x in lvl_role.get((pid, comp, season), {}).items():
+                if shown:
+                    hr_rows[pid].append((season, role, x[5], x[3], x[4], x[15]))
+
+    hr: dict[int, dict] = {}   # {jogador: {função: [[temporada, mundo, liga, país, minutos na função]]}}
+    for pid, rows_ in hr_rows.items():
+        if len({r[1] for r in rows_}) > 1:
+            for season, role, a, l, c, m in rows_:
+                hr.setdefault(pid, {}).setdefault(role, []).append([season, a, l, c, m])
 
     return {
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "hr": hr,
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "market": _market_info(conn),
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),

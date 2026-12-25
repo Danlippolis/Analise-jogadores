@@ -1097,6 +1097,8 @@ def test_role_split_blends_by_match_role(conn):
     assert p["ss"][2] == float(blend) and len(p["rs"]) >= 2 and p["base"][0] is not None   # temporada; score = nível
     # nível por função: um em cada função que ele jogou; o score é o da função principal
     assert len(p.get("rl", {})) >= 2 and p["group"] in p["rl"] and p["scoreAdj"] == p["rl"][p["group"]][0]
+    # histórico por função (o gráfico do perfil troca pelo seletor) e o da temporada = o nível na função principal
+    assert len(data["hr"][pid]) >= 2 and any(h[1] == p["scoreAdj"] for h in data["hist"][pid] if h[0] == season)
     # métricas e skills por função vão no arquivo do jogador
     from moneyball import matches
     rv = matches.role_views(conn)[pid]
