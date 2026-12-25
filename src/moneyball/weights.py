@@ -41,6 +41,7 @@ ADV_MOVED_TOL = 0.01
 # xG na construção soma o xG das jogadas do time em que o jogador tocou: mede o ataque do time tanto quanto o
 # jogador, então acompanharia o saldo de gols por construção. Fica visível, mas não concorre a peso
 ADV_TEAM_DRIVEN = ("xg_buildup90",)
+ADV_REDUNDANT = 0.85   # candidata quase igual (correlação) a uma métrica que já pesa na função: fica fora
 
 
 def _setting(conn: psycopg.Connection, key: str, default: float) -> float:
@@ -75,6 +76,11 @@ def pearson(x: list[float], y: list[float]) -> float | None:
 def _normalize(w: dict[str, float]) -> dict[str, float]:
     s = sum(w.values())
     return {k: v / s for k, v in w.items()} if s else {}
+
+
+def score_method(conn: psycopg.Connection) -> str:
+    row = conn.execute("SELECT value FROM etl.setting WHERE key = 'score_method'").fetchone()
+    return "pct" if row and row[0] == "pct" else "z"
 
 
 def _standardize(res: dict) -> dict:
@@ -126,10 +132,12 @@ class Data:
             """SELECT competition_id, season, avg((status IN ('FT', 'AET', 'PEN'))::int)
                FROM core.fixture GROUP BY 1, 2""") if share >= 0.95}
         # percentis na própria liga (o resultado também está padronizado dentro da liga)
+        # o que o score usa por métrica: pontos por desvio-padrão (score_method 'z') ou percentil ('pct')
         self.pct: dict[tuple, dict] = {}
+        col = "zp" if score_method(conn) == "z" else "percentile"
         for pid, comp, season, role, metric, pct in conn.execute(
-                """SELECT player_id, competition_id, season, position_group, metric, percentile::float
-                   FROM mart.player_percentile WHERE eligible AND percentile IS NOT NULL AND position_group = ANY(%s)""",
+                f"""SELECT player_id, competition_id, season, position_group, metric, {col}::float
+                   FROM mart.player_percentile WHERE eligible AND {col} IS NOT NULL AND position_group = ANY(%s)""",
                 (list(ROLES),)):
             self.pct.setdefault((pid, comp, season), {"role": role, "m": {}})["m"][metric] = pct
         # minutos de cada jogador em cada time
@@ -356,12 +364,28 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
             return {"time": c, "seguinte": n, "estab": s_with, "estab_sem": s_without, "pares": pairs,
                     "estab_mudou": mv_with, "estab_mudou_sem": mv_without, "pares_mudou": mv_pairs}
 
+        players = [p["m"] for p in data.pct.values() if p["role"] == role]
+
+        def twin(m: str, ws: dict) -> str | None:
+            """A métrica com peso de que m é quase uma cópia (correlação ≥ ADV_REDUNDANT entre os jogadores)."""
+            for o in ws:
+                pairs = [(p[m], p[o]) for p in players if m in p and o in p]
+                if len(pairs) >= STYLE_MIN:
+                    r = pearson([a for a, _ in pairs], [b for _, b in pairs])
+                    if r is not None and abs(r) >= ADV_REDUNDANT:
+                        return o
+            return None
+
         cur, cur_c, cur_n = dict(w), base_c, base_n
-        added, tried = [], {}
+        added, tried, twins = [], {}, {}
         while True:
             best = None
             for m in cands:
                 if m in added:
+                    continue
+                t = twin(m, cur)
+                if t:
+                    twins[m] = t
                     continue
                 r = evaluate({**cur, m: unit}, m)
                 tried.setdefault(m, r)
@@ -387,7 +411,7 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
                                       "estab_sem": rnd(r["estab_sem"]), "pares": r["pares"],
                                       "estab_mudou": rnd(r["estab_mudou"]), "estab_mudou_sem": rnd(r["estab_mudou_sem"]),
                                       "pares_mudou": r["pares_mudou"]} for m, r in tried.items()},
-                     "fora_do_teste": list(ADV_TEAM_DRIVEN),
+                     "fora_do_teste": list(ADV_TEAM_DRIVEN), "quase_iguais": twins,
                      "entram": added,
                      "com_as_que_entraram": {"time": rnd(cur_c), "seguinte": rnd(cur_n) if use_next else None}}
     return out

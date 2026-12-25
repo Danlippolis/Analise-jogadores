@@ -186,3 +186,14 @@ def test_adv_test_uses_xg_target_when_covered():
     assert weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]["alvo"] == "saldo de xG"
     d.y_xg = {k: v for k, v in list(d.y.items())[:10]}
     assert weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]["alvo"] == "saldo de gols"
+
+
+def test_adv_test_skips_near_copy_of_weighted_metric():
+    d = _adv_data()
+    for p in d.pct.values():   # cópia quase exata de passes90, que já pesa no volante
+        if "prog_passes90" in p["m"]:
+            p["m"]["sca_open90"] = p["m"]["passes90"] + 0.1
+    test_keys = [k for k in d.y if k[2] == 2025]
+    next_keys = [k for k in d.y if k[2] == 2026]
+    r = weights.adv_test(d, {"dm": {"passes90": 1.0}}, test_keys, next_keys)["dm"]
+    assert r["quase_iguais"].get("sca_open90") == "passes90" and "sca_open90" not in r["entram"]

@@ -114,11 +114,21 @@ def _settings(conn) -> dict:
 
 class Ref:
     """Régua de uma função × métrica: valores ordenados, com o do próprio jogador tirado na hora da conta."""
-    __slots__ = ("vals", "own")
+    __slots__ = ("vals", "own", "mu", "sd")
 
     def __init__(self, pairs: list[tuple[float, int]]):
         self.vals = sorted(o for o, _ in pairs)
         self.own = {p: o for o, p in pairs}
+        n = len(self.vals)
+        self.mu = sum(self.vals) / n if n else 0.0
+        self.sd = math.sqrt(sum((v - self.mu) ** 2 for v in self.vals) / n) if n else 0.0
+
+    def zp(self, x: float) -> float | None:
+        """Pontos como em mart.player_metric.zp: 50 + 50/3 × desvios-padrão (limite ±3)."""
+        if not self.vals:
+            return None
+        z = (x - self.mu) / self.sd if self.sd > 1e-9 * (abs(self.mu) + 1) else 0.0
+        return round(50 + 50 / 3 * max(-3.0, min(3.0, z)), 1)
 
     def pct(self, x: float, pid: int) -> float | None:
         """Percentil como em mart.player_metric: parte dos outros jogadores que ficou abaixo."""
@@ -134,13 +144,22 @@ class Ref:
         return round(100 * min(1.0, max(0, below) / n), 1)
 
 
-def _score(pcts: dict[str, float], weights: dict[str, float]) -> tuple[float | None, float]:
+def _score(pcts: dict[str, float], weights: dict[str, float], curve: tuple | None = None) -> tuple[float | None, float]:
+    """Média pesada (percentis ou pontos). curve = (média, desvio) da régua: leva a média de pontos à escala 0-100
+    como em mart.player_score (1/(1+e^(-1,7017x)) ≈ Φ(x)); None = método antigo, a média já é o score."""
+    weights = {m: w for m, w in weights.items() if w > 0}
     tot = sum(weights.values())
     avail = {m: w for m, w in weights.items() if pcts.get(m) is not None}
     cov = sum(avail.values()) / tot if tot else 0
     if cov < 0.5:
         return None, cov
-    return round(sum(w * pcts[m] for m, w in avail.items()) / sum(avail.values()), 1), cov
+    raw = sum(w * pcts[m] for m, w in avail.items()) / sum(avail.values())
+    if curve is None:
+        return round(raw, 1), cov
+    mu, sd = curve
+    if mu is None or not sd:
+        return None, cov
+    return round(100 / (1 + math.exp(-1.7017 * (raw - mu) / sd)), 1), cov
 
 
 def compute(conn: psycopg.Connection) -> dict:
@@ -157,6 +176,22 @@ def compute(conn: psycopg.Connection) -> dict:
                WHERE d.applies <> 'gk'"""):
         skill_w[sk][metric] = w
     # temporadas com score de jogadores de campo e função conhecida
+    z = conn.execute("SELECT value FROM etl.setting WHERE key = 'score_method'").fetchone()
+    use_z = not (z and z[0] == "pct")
+    # régua do score (média e desvio da média de pontos de quem tem o mínimo de minutos), por liga, mundo e país
+    curves = {"l": {}, "w": {}, "c": {}}
+    if use_z:
+        for c, s_, g, mu, sd in conn.execute(
+                "SELECT DISTINCT competition_id, season, position_group, raw_mu::float, raw_sd::float FROM mart.player_score"):
+            curves["l"][(c, s_, g)] = (mu, sd)
+        for s_, g, mu, sd in conn.execute(
+                "SELECT DISTINCT season, position_group, raw_mu::float, raw_sd::float FROM mart.player_score_adj"):
+            curves["w"][(s_, g)] = (mu, sd)
+        for c, s_, g, mu, sd in conn.execute(
+                """SELECT DISTINCT cm.country, sc.season, sc.position_group, sc.raw_mu::float, sc.raw_sd::float
+                   FROM mart.player_score_country sc JOIN core.competition cm USING (competition_id)"""):
+            curves["c"][(c, s_, g)] = (mu, sd)
+    cfg["curves"] = curves if use_z else None
     groups = {(p, c, s): g for p, c, s, g in conn.execute(
         """SELECT g.player_id, g.competition_id, g.season, g.position_group FROM mart.player_group g
            JOIN mart.player_score sc USING (player_id, competition_id, season)
@@ -285,6 +320,7 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
         for role, t in parts.items():
             vals = _match_metrics(t)
             pct_l, pct_w, pct_c = {}, {}, {}
+            zp_l, zp_w, zp_c = {}, {}, {}
             for metric in kind:
                 if metric in GK_ONLY:
                     continue
@@ -312,6 +348,7 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
                 if vm is None:
                     continue
                 pct_l[metric] = pct(ref_league, key, vm * d, pid)
+                zp_l[metric] = ref_league[key].zp(vm * d) if key in ref_league else None
                 if kd == "per90":
                     va = vm * s if d == 1 else vm / s
                 elif kd == "rate":
@@ -322,12 +359,21 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
                     va = 6 + (vm - 6) * s
                 pct_w[metric] = pct(ref_world, (role, metric), va * d, pid)
                 pct_c[metric] = pct(ref_country, (country.get(comp), role, metric), va * d, pid)
+                zp_w[metric] = ref_world[(role, metric)].zp(va * d) if (role, metric) in ref_world else None
+                ck = (country.get(comp), role, metric)
+                zp_c[metric] = ref_country[ck].zp(va * d) if ck in ref_country else None
                 cand_metrics.append((pid, comp, season, role, metric, shown, pct_l[metric], pct_w[metric], pct_c[metric]))
             for sk, ws in skill_w.items():
                 cand_skills.append((pid, comp, season, role, sk, _level(pct_l, ws), _level(pct_w, ws), _level(pct_c, ws)))
-            sc, cov = _score(pct_l, weights[role])
-            sa, _ = _score(pct_w, weights[role])
-            sco, _ = _score(pct_c, weights[role])
+            cv = cfg["curves"]
+            if cv is None:
+                sc, cov = _score(pct_l, weights[role])
+                sa, _ = _score(pct_w, weights[role])
+                sco, _ = _score(pct_c, weights[role])
+            else:   # pontos, levados à escala 0-100 pela régua da função na liga, no mundo e no país
+                sc, cov = _score(zp_l, weights[role], cv["l"].get((comp, season, role), (None, None)))
+                sa, _ = _score(zp_w, weights[role], cv["w"].get((season, role), (None, None)))
+                sco, _ = _score(zp_c, weights[role], cv["c"].get((country.get(comp), season, role), (None, None)))
             res[role] = (t["minutes"], t["matches"], sc, sa, sco, cov)
             cand_chunks.append((pid, comp, season, role, t["minutes"], t["matches"], sc, sa, sco, round(cov, 2)))
         ok = {r: v for r, v in res.items() if v[2] is not None and v[3] is not None and v[4] is not None}

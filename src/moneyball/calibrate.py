@@ -89,6 +89,12 @@ def fit_level_scale(conn: psycopg.Connection, theta: dict[int, float]) -> dict:
     if not theta:
         return {"scale": 1.0, "slopes": [], "movers": 0}
     ids, ths = list(theta), [theta[i] for i in theta]
+    # a mesma conta do score: pontos por desvio-padrão (score_method 'z') ou percentil ('pct')
+    method = conn.execute("SELECT value FROM etl.setting WHERE key = 'score_method'").fetchone()
+    pc = ("percent_rank() OVER (PARTITION BY l, season, g, metric ORDER BY o)" if method and method[0] == "pct" else
+          """(50 + 50.0 / 3 * GREATEST(-3, LEAST(3, CASE
+                 WHEN stddev_pop(o) OVER w > 1e-9 * (abs(avg(o) OVER w) + 1)
+                 THEN (o - avg(o) OVER w) / stddev_pop(o) OVER w ELSE 0 END))) / 100""")
     rows = conn.execute(
         """WITH lam AS (SELECT unnest(%s::float8[]) AS l),
            th AS (SELECT unnest(%s::int[]) AS competition_id, unnest(%s::float8[]) AS th),
@@ -101,7 +107,7 @@ def fit_level_scale(conn: psycopg.Connection, theta: dict[int, float]) -> dict:
              CROSS JOIN lam
              WHERE pa.eligible AND d.kind IN ('per90', 'rate') AND pa.value IS NOT NULL
                AND pa.position_group NOT IN ('gk', 'GK')),
-           p AS (SELECT a.*, percent_rank() OVER (PARTITION BY l, season, g, metric ORDER BY o) AS pc FROM a),
+           p AS (SELECT a.*, """ + pc + """ AS pc FROM a WINDOW w AS (PARTITION BY l, season, g, metric)),
            sc AS (SELECT p.l, p.player_id, p.competition_id, p.season, p.g, sum(w.weight * p.pc) / nullif(sum(w.weight), 0) AS s
                   FROM p JOIN mart.profile_weight w ON w.profile = p.g AND w.metric = p.metric AND w.weight > 0
                   GROUP BY 1, 2, 3, 4, 5),
@@ -118,7 +124,9 @@ def fit_level_scale(conn: psycopg.Connection, theta: dict[int, float]) -> dict:
         (list(LAMBDAS), ids, ths)).fetchall()
     points = [(float(l), float(sl)) for l, sl, _ in rows if sl is not None]
     movers = max((int(n) for _, _, n in rows), default=0)
-    if len(points) < 2 or movers < MIN_SCALE_MOVERS:
+    # sem nenhuma liga dividindo temporada com outra, o score não muda com λ (inclinação ~0 em toda a grade):
+    # não dá para medir, então o nível entra inteiro
+    if len(points) < 2 or movers < MIN_SCALE_MOVERS or max(abs(sl) for _, sl in points) < 1e-4:
         return {"scale": 1.0, "slopes": points, "movers": movers}
     return {"scale": round(_crossing(points), 3), "slopes": [(l, round(sl * 100, 1)) for l, sl in points], "movers": movers}
 
