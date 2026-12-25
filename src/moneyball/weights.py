@@ -330,7 +330,9 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
     use_xg = bool(test_keys) and sum(1 for k in test_keys if k in y_xg) >= 0.9 * len(test_keys)
     ty = y_xg if use_xg else data.y
     for role in ROLES:
-        corr = lambda ws, ks, role=role: role_team_corr(data, role, ws, ks, ty)
+        # goleiro: o saldo de xG não enxerga defesa (o xG é do chute, antes do goleiro), então fica o de gols
+        ry = data.y if role == "gk" else ty
+        corr = lambda ws, ks, role=role, ry=ry: role_team_corr(data, role, ws, ks, ry)
         w = {m: v for m, v in (trained.get(role) or {}).items() if v > 0}
         if not w:
             continue
@@ -378,7 +380,7 @@ def adv_test(data: Data, trained: dict, test_keys: list[tuple], next_keys: list[
             cur[m] = unit
             cur_c, cur_n = r["time"], r["seguinte"] if use_next else cur_n
         rnd = lambda v: None if v is None else round(v, 3)
-        out[role] = {"alvo": "saldo de xG" if use_xg else "saldo de gols", "times": n_teams,
+        out[role] = {"alvo": "saldo de xG" if ry is y_xg else "saldo de gols", "times": n_teams,
                      "times_seguinte": n_next if use_next else 0, "peso": round(unit, 3),
                      "sem": {"time": rnd(base_c), "seguinte": rnd(base_n) if use_next else None},
                      "com_cada": {m: {"time": rnd(r["time"]), "seguinte": rnd(r["seguinte"]), "estab": rnd(r["estab"]),

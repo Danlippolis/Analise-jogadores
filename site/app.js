@@ -1914,7 +1914,7 @@
     }
     var av = by.avancadas;
     if (av && av.extra && av.extra.roles) {
-      var A = av.extra.roles, alvo = (A[Object.keys(A)[0]] || {}).alvo || 'saldo de gols', arows = [], f2 = function (v) { return fin(v) ? NF[2].format(v) : '—'; }, hasNext = false;
+      var A = av.extra.roles, alvo = ((A.cb || A[Object.keys(A)[0]]) || {}).alvo || 'saldo de gols', arows = [], f2 = function (v) { return fin(v) ? NF[2].format(v) : '—'; }, hasNext = false;
       Object.keys(A).forEach(function (role) { if (A[role].times_seguinte) hasNext = true; });
       Object.keys(A).forEach(function (role) {
         var x = A[role];
@@ -1933,7 +1933,7 @@
         (hasNext ? '<th title="O mesmo, na temporada seguinte (confirmação)">Confirmação (' + (av.extra.test_season + 1) + ')</th>' : '') +
         '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro, com a métrica e sem ela (mesmos pares)">Estável de um ano para o outro</th>' +
         '<th title="O mesmo, só entre quem trocou de time: o que se repete aí é do jogador, não do time (depois do · quantos pares)">Estável trocando de time</th><th>Decisão</th></tr></thead><tbody>' + arows.join('') + '</tbody></table></div>' +
-        '<p class="hint">Cada métrica da PitchAPI entra no score de uma função com o peso médio das métricas dela, sem ajuste nenhum nos dados de teste. Fica se o score da função passa a acompanhar melhor o ' + alvo + ' do time (por jogo, padronizado na liga' + (alvo === 'saldo de xG' ? '; o xG tem menos sorte que o placar' : '') + ') em ' + av.extra.test_season +
+        '<p class="hint">Cada métrica da PitchAPI entra no score de uma função com o peso médio das métricas dela, sem ajuste nenhum nos dados de teste. Fica se o score da função passa a acompanhar melhor o ' + alvo + ' do time (por jogo, padronizado na liga' + (alvo === 'saldo de xG' ? '; o xG tem menos sorte que o placar. Goleiro fica com o saldo de gols, porque o xG não enxerga as defesas' : '') + ') em ' + av.extra.test_season +
         ' (+0,01 ou mais), também na temporada seguinte (+0,005 ou mais), não fica menos estável e não fica menos estável entre quem trocou de time (se forem 20+ pares). ' +
         'O xG na construção não concorre: ele soma o xG das jogadas do time em que o jogador tocou, então mede o ataque do time tanto quanto o jogador e acompanharia o saldo de gols por construção. A melhor entra primeiro e as outras são testadas de novo em cima dela. O plano grátis da PitchAPI cobre só duas temporadas, então o teste tem pouca história; ele roda de novo a cada carga.</p>';
     }
