@@ -29,7 +29,7 @@ import psycopg
 
 log = logging.getLogger(__name__)
 K_LOGIT = 1.7017
-DECAYS = (0.3, 0.45, 0.6, 0.75, 0.9)
+DECAYS = (0.3, 0.45, 0.6, 0.75, 0.9, 1.0)
 KS = (0.25, 0.5, 1.0, 1.5, 2.0, 3.0)
 FULL = 900          # minutos de uma temporada "cheia" no peso e nas réguas
 SPAN = 3            # temporadas que entram (a atual e as duas anteriores)
