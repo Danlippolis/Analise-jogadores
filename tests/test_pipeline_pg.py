@@ -1089,10 +1089,14 @@ def test_role_split_blends_by_match_role(conn):
     assert a == blend and on
     from moneyball import export
     conn.execute("REFRESH MATERIALIZED VIEW mart.player_season_score")
+    from moneyball import level
+    level.compute(conn)   # como em refresh_mart: o nível por função vem depois dos blocos
     data = export.build(conn, refresh=False)
     assert data["settings"]["roleBlend"] is True
     p = next(q for q in data["players"] if q["id"] == pid and q["season"] == season)
     assert p["ss"][2] == float(blend) and len(p["rs"]) >= 2 and p["base"][0] is not None   # temporada; score = nível
+    # nível por função: um em cada função que ele jogou; o score é o da função principal
+    assert len(p.get("rl", {})) >= 2 and p["group"] in p["rl"] and p["scoreAdj"] == p["rl"][p["group"]][0]
     # métricas e skills por função vão no arquivo do jogador
     from moneyball import matches
     rv = matches.role_views(conn)[pid]

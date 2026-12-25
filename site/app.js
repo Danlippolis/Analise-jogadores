@@ -84,6 +84,8 @@
   function seasonAdj(p) { return p.ss ? p.ss[2] : p.scoreAdj; }
   // nível numa função: o nível dele, trocando a parte da temporada atual (peso lv[3]) pelo desempenho só naquela função
   function roleLevel(p, b) {
+    var rl = p.rl && p.rl[b[0]];   // nível calculado naquela função (level.py)
+    if (rl) return { scoreAdj: rl[0], score: rl[1], scoreCountry: rl[2] };
     if (!p.lv || !p.ss || !fin(b[3]) || !fin(p.ss[2])) return { scoreAdj: b[3], score: b[4], scoreCountry: b[5] };
     var d = (sig(b[3]) - sig(p.ss[2])) * p.lv[3];
     var at = function (cur, sd) { return fin(cur) && sd ? fromSig(sig(cur) + d / sd) : null; };
@@ -121,7 +123,7 @@
     if (!p._season) return '';
     var other = p._blocks.filter(function (b) { return b[0] !== p.group; }).map(function (b) { return (ROLE[b[0]] || b[0]).toLowerCase() + ' ' + fmt('mins', b[1]) + ' min'; });
     return ' <span class="tag role-split" title="Score, minutos e números só dos ' + p._matches + ' jogos como ' + esc((ROLE[p.group] || p.group).toLowerCase()) +
-      '. Na temporada também jogou de ' + esc(other.join(', ')) + '; o score combinado da temporada é ' + fmt('scoreAdj', p._season.scoreAdj) + ' no mundo.">+ ' +
+      '. Na temporada também jogou de ' + esc(other.join(', ')) + '; o nível na função principal (' + esc((ROLE[p._season.group] || p._season.group).toLowerCase()) + ') é ' + fmt('scoreAdj', p._season.scoreAdj) + ' no mundo.">+ ' +
       esc(p._blocks.filter(function (b) { return b[0] !== p.group; }).map(function (b) { return (ROLE[b[0]] || b[0]).toLowerCase(); }).join(', ')) + '</span>';
   }
   function slice() {
@@ -654,6 +656,7 @@
 
   // ---------- jogador como entidade: cabeçalho, histórico de score e carreira ----------
   function seasonScore(h) { return h[1]; }
+  function levelScore(h) { return fin(h[9]) ? h[9] : null; }
   function renderPlayerHead(p, rows, pv) {
     pv = pv || p;
     var latest = rows[0], car = D.career[p.id] || [], hist = D.hist[p.id] || [];
@@ -671,23 +674,25 @@
     ];
     // o placar do topo é o da temporada selecionada, na função escolhida no seletor (ou combinado)
     var roleOn = pv._view && pv._view !== 'all', sc = pv.scoreAdj, pc = compOf(p);
-    var before = scored.filter(function (h) { return h[0] < p.season; });
+    var isMain = !pv._view || pv._view === p.group;
+    // variação: nível na função principal contra o da temporada anterior
+    var before = hist.filter(function (h) { return h[0] < p.season && fin(levelScore(h)); }).sort(function (a, b) { return a[0] - b[0]; });
     prev = before[before.length - 1];
-    var delta = !roleOn && fin(sc) && prev ? sc - prev[1] : null;
+    var delta = isMain && fin(sc) && prev ? sc - levelScore(prev) : null;
+    var roleName = (ROLE[pv.group] || pv.group);
     $('pHead').innerHTML = (latest.photo ? '<img src="' + esc(latest.photo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
       '<div><h2>' + esc(latest.name) + '</h2><p class="sub">' + (latest.nat ? esc(latest.nat) : '') +
       (fin(latest.age) ? ' · ' + latest.age + ' anos' : '') + (born ? ' (' + born + ')' : '') +
       (latest.height ? ' · ' + latest.height + ' cm' : '') + (latest.weight ? ' · ' + latest.weight + ' kg' : '') + '</p>' +
       '<div class="facts">' + facts.map(function (f) { return '<div><span>' + f[0] + '</span> <b>' + f[1] + '</b></div>'; }).join('') + '</div>' +
       '<p class="roles">Totais nas competições carregadas.</p></div>' +
-      '<div class="scorebox"><div class="k" title="Nível: as três últimas temporadas juntas (as recentes pesam mais), descontados a liga, a força dos adversários e a idade, e puxadas para a média quando há poucos minutos">Nível mundo · ' + esc(seasonLabel(pc, p.season)) +
+      '<div class="scorebox"><div class="k" title="Nível: o quanto ele é bom na função, contra os da mesma função no mundo. Junta as três últimas temporadas (as recentes pesam mais), com o desconto da liga, da força dos adversários e da idade, e puxa para a média quando há poucos minutos">Nível mundo · ' + esc(seasonLabel(pc, p.season)) +
         (!roleOn && small(p) ? ' <span class="tag small" title="' + esc(fmt('mins', p.mins) + ' min. ' + relText(p.rel)) + '">amostra pequena</span>' : '') +
-        (roleOn ? '<br><span class="view">só como ' + esc((ROLE[pv.group] || pv.group).toLowerCase()) + ' · ' + pv._matches + ' jogos</span>' : pv._view === 'all' ? '<br><span class="view">combinado</span>' : '') + '</div>' +
-      '<div class="big">' + (fin(sc) ? NF[0].format(sc) : '—') + '</div>' +
-      (sig(sc) != null ? '<div class="sigline" title="O score diz que parte dos da mesma função ficou abaixo; os desvios-padrão dizem quanto acima da média ele está, e separam o topo, onde os scores se juntam perto de 100">' + sigTxt(sc) + ' da média</div>' : '') +
+        '<br><span class="view">' + (pv._view === 'all' ? 'combinado (funções pelos minutos)' : 'como ' + esc(roleName.toLowerCase()) + (pv._matches ? ' · ' + pv._matches + ' jogos nela' : '')) + '</span></div>' +
+      '<div class="big">' + (fin(sc) ? NF[0].format(sc) : '—') +
+        (sig(sc) != null ? '<small class="bigsig" title="Desvios-padrão acima da média dos da mesma função nesta régua; separam o topo, onde os scores se juntam perto de 100">' + sigTxt(sc) + '</small>' : '') + '</div>' +
       '<div class="d">' + (fin(sc) ? (fin(pv.scoreCountry) ? 'País <b>' + NF[0].format(pv.scoreCountry) + '</b> · ' : '') + (fin(pv.score) ? 'Liga <b>' + NF[0].format(pv.score) + '</b>' : '') + '<br>' +
-        (roleOn ? 'combinado ' + NF[0].format(p.scoreAdj) : esc(ROLE[p.group] || p.group)) +
-        (fin(seasonAdj(pv)) && pv.ss ? '<br>Só esta temporada: <b>' + NF[0].format(seasonAdj(pv)) + '</b>' + (p.lv ? ' · nível com ' + p.lv[1] + ' temporada' + (p.lv[1] > 1 ? 's' : '') + ', ' + fmt('mins', p.lv[2]) + ' min' : '') : '') +
+        (fin(seasonAdj(pv)) && pv.ss ? 'Só esta temporada: <b>' + NF[0].format(seasonAdj(pv)) + '</b>' + (isMain && p.lv ? ' · nível com ' + p.lv[1] + ' temporada' + (p.lv[1] > 1 ? 's' : '') + ' na função, ' + fmt('mins', p.lv[2]) + ' min' : '') : '') +
         (delta != null ? ' · ' + (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0] : '')
         : 'sem score: menos de ' + D.settings.scoreMinMinutes + ' min') + '</div></div>';
   }
@@ -1250,10 +1255,16 @@
     var e = g.r.filter(function (x) { return x.c === p.comp && x.s === p.season; })[0];
     return e && e.b.length > 1 ? e.b : null;
   }
+  // função mostrada: a escolhida no seletor; sem escolha (ou uma que ele não fez), a principal
+  function curRoleView(p, bl) {
+    var v = ui.roleView;
+    if (v === 'all' || bl.some(function (x) { return x[0] === v; })) return v;
+    return bl.some(function (x) { return x[0] === p.group; }) ? p.group : bl[0][0];
+  }
   function roleViewPlayer(p) {
     var bl = roleBlocks(p);
     if (!bl) return p;
-    var v = ui.roleView || 'all', b = bl.filter(function (x) { return x[0] === v; })[0];
+    var v = curRoleView(p, bl), b = bl.filter(function (x) { return x[0] === v; })[0];
     var q = Object.assign({}, p, { _orig: p, _blocks: bl, _view: b ? v : 'all' });
     if (b) {
       var rl = roleLevel(p, b);
@@ -1267,6 +1278,13 @@
       bl.forEach(function (x) { var y = get(x); if (fin(y)) { sum += y * x[1]; w += x[1]; } });
       return w ? sum / w : null;
     };
+    if (p.rl) {   // nível combinado: média dos níveis de cada função (em σ), pesada pelos minutos nela
+      ['scoreAdj', 'score', 'scoreCountry'].forEach(function (k, i) {
+        var sum = 0, w = 0;
+        bl.forEach(function (x) { var r = p.rl[x[0]]; var z = r && sig(r[i]); if (fin(z)) { sum += z * x[1]; w += x[1]; } });
+        if (w) q[k] = fromSig(sum / w);
+      });
+    }
     q.m = {};
     Object.keys(p.m).concat(Object.keys(bl[0][6])).forEach(function (k) {
       if (q.m[k]) return;
@@ -1299,11 +1317,12 @@
     var bl = roleBlocks(p), el = $('pRoleView');
     el.hidden = !bl;
     if (!bl) return;
-    var cur = ui.roleView || 'all';
-    if (cur !== 'all' && !bl.some(function (x) { return x[0] === cur; })) cur = ui.roleView = 'all';
+    var cur = curRoleView(p, bl);
     el._p = p;
     var pc = compOf(p);
-    el.innerHTML = '<span class="lbl">Ver <b>' + esc(seasonLabel(pc, p.season)) + '</b> como</span>' + [['all', 'Combinado', bl.reduce(function (a, x) { return a + x[1]; }, 0)]].concat(bl.map(function (x) { return [x[0], ROLE[x[0]] || x[0], x[1], x[2]]; }))
+    var order = bl.slice().sort(function (a, b) { return (b[0] === p.group) - (a[0] === p.group) || b[1] - a[1]; });
+    el.innerHTML = '<span class="lbl">Ver <b>' + esc(seasonLabel(pc, p.season)) + '</b> como</span>' + order.map(function (x) { return [x[0], ROLE[x[0]] || x[0], x[1], x[2]]; })
+      .concat([['all', 'Combinado', bl.reduce(function (a, x) { return a + x[1]; }, 0)]])
       .map(function (o) {
         return '<button type="button" data-rv="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '" title="' + (o[0] === 'all' ? 'Cada função contra os jogadores dela, pesada pelos minutos' : (o[3] + ' jogo' + (o[3] > 1 ? 's' : '') + ' nessa função')) + '">' +
           esc(o[1]) + ' <small>' + fmt('mins', o[2]) + ' min</small></button>';

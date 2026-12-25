@@ -132,17 +132,25 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                               if p["mins"] >= show_min else [round(float(value), 3), None, None, None])
     # nível do jogador (level.py): passa a ser o score; o da temporada vai para ss = [liga, país, mundo] e
     # lv = [nível σ, temporadas, minutos, peso da temporada atual, desvio mundo, liga, país, força dos adversários]
-    lvl_by = {}
+    # nível por função: o da função principal vira o score; rl = {função: [mundo, liga, país, minutos nela]}
+    lvl_role = defaultdict(dict)
     for row in conn.execute(
             """SELECT player_id, competition_id, season, score::float, score_country::float, score_adj::float, level,
-                      seasons, minutes_used, weight_current, sd_world, sd_league, sd_country, schedule
+                      seasons, minutes_used, weight_current, sd_world, sd_league, sd_country, schedule, role,
+                      minutes_role
                FROM mart.player_level"""):
-        lvl_by[(row[0], row[1], row[2])] = row
+        lvl_role[(row[0], row[1], row[2])][row[14]] = row
+    lvl_by = {}
     for key, p in players.items():
-        lv = lvl_by.get(key)
+        by_role = lvl_role.get(key, {})
+        lv = by_role.get(p["group"])
+        if lv:
+            lvl_by[key] = lv
         if p.get("scoreAdj") is None:
             continue
         p["ss"] = [p["score"], p["scoreCountry"], p["scoreAdj"]]
+        if len(by_role) > 1:
+            p["rl"] = {r: [x[5], x[3], x[4], x[15]] for r, x in by_role.items()}
         if lv:
             p["score"], p["scoreCountry"], p["scoreAdj"] = lv[3], lv[4], lv[5]
             r3 = lambda v, n=3: None if v is None else round(float(v), n)
