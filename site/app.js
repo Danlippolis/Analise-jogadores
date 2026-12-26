@@ -602,8 +602,7 @@
     { phase: 'Sem a bola', sk: 'defesa', title: 'Recuperação', keys: ['tackles90', 'interceptions90', 'recoveries90', 'blocks90', 'clearances90', 'dribbled_past90'] },
     { phase: 'Sem a bola', sk: 'duelos', title: 'Duelos', keys: ['duels_won90', 'duel_pct', 'aerials_won90', 'aerial_pct'] },
     { phase: 'Sem a bola', sk: 'disciplina', title: 'Disciplina', keys: ['fouls_committed90', 'cards90'] },
-    { phase: 'Geral', sk: null, title: 'Nota da API', keys: ['rating'] },
-    { phase: 'Geral', sk: null, title: 'Valor das ações (VAEP)', keys: ['vaep_off90', 'vaep_def90'] }
+    { phase: 'Geral', sk: null, title: 'Nota e valor das ações', keys: ['rating', 'vaep_off90', 'vaep_def90'] }
   ];
   // métricas que vêm da PitchAPI: por 90 só dos jogos que ela cobre (p.adv = [minutos, jogos])
   var PITCH = ['prog_passes90', 'passes_box90', 'prog_carries90', 'carries_final3_90', 'sca90', 'xag90', 'xg_buildup90', 'xt90', 'clearances90', 'aerials_won90', 'aerial_pct',
@@ -1212,6 +1211,16 @@
       ui.roleView = b.getAttribute('data-rv');
       renderProfile();
     });
+    $('pMetricsSeasons').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-ms]'), k = b && b.getAttribute('data-ms'); if (!b) return;
+      P.mKey = k; renderMetrics($('pMetrics')._page);
+      var n = $('pMetricsSeasons').querySelector('[aria-pressed="true"]'); if (n) n.focus({ preventScroll: true });
+    });
+    $('pMetricsScale').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-mscale]'); if (!b) return;
+      ui.mScale = b.getAttribute('data-mscale'); save(); renderMetrics($('pMetrics')._page);
+      $('pMetricsScale').querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+    });
     $('pLegend').addEventListener('click', function (e) {
       var b = e.target.closest('[data-ref]'); if (!b) return;
       var k = b.getAttribute('data-ref'), next = Object.assign({}, ui.skRef);
@@ -1384,40 +1393,70 @@
     }).join('') + (hasSk ? '<p class="hint">Barra: o jogador. Traços: ' + refsShown(refs).map(function (r) { return 'média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga'); }).join(', ') + '. Passe o mouse para ver a diferença.</p>' : '');
     $('pBars')._p = p; $('pBars')._refs = refs;
 
-    var gkeys = (D.weights[p.group] || []).map(function (w) { return w[0]; });
-    // métricas na ordem das fases do jogo, agrupadas pela skill de que fazem parte (nota da skill no cabeçalho)
-    var phases = metricPhases(p), seen = {};
-    var mrow = function (k) {
-      seen[k] = 1;
-      return '<tr><td class="l">' + esc(label(k)) + (gkeys.indexOf(k) >= 0 ? ' <span class="tag">perfil</span>' : '') +
-        (PITCH.indexOf(k) >= 0 ? ' <span class="tag pitch" title="PitchAPI: só nos jogos com análise' + (p.adv ? ' (' + p.adv[1] + ' jogos, ' + fmt('mins', p.adv[0]) + ' min)' : '') + '. Fora do score até passar no teste.">PitchAPI</span>' : '') +
-        (MET[k] && MET[k].dir < 0 ? ' <small>(menos é melhor)</small>' : '') + '</td>' +
-        '<td>' + fmt(k, val(p, k)) + '</td><td style="' + pctBg(pct(p, k)) + '">' + (fin(pct(p, k)) ? NF[0].format(pct(p, k)) : '—') + '</td>' +
-        '<td style="' + pctBg(pctCountry(p, k)) + '">' + (fin(pctCountry(p, k)) ? NF[0].format(pctCountry(p, k)) : '—') + '</td>' +
-        '<td style="' + pctBg(pctAdj(p, k)) + '">' + (fin(pctAdj(p, k)) ? NF[0].format(pctAdj(p, k)) : '—') + '</td></tr>';
-    };
-    var has = function (k) { return k in p.m || gkeys.indexOf(k) >= 0; };
-    var lastPhase = null, body = '';
-    phases.forEach(function (g) {
-      var ks = g.keys.filter(has);
-      if (!ks.length) return;
-      if (g.phase !== lastPhase) { body += '<tr class="mphase"><td class="l" colspan="5">' + esc(g.phase) + '</td></tr>'; lastPhase = g.phase; }
-      var sk = g.sk && D.skills.filter(function (x) { return x.key === g.sk; })[0], sv = sk ? playerSk(p, sk) : null;
-      body += '<tr class="mgrp"><td class="l" colspan="5"><b>' + esc(sk ? sk.label : g.title) + '</b>' + (sk && g.title !== sk.label ? ' <small>' + esc(g.title.toLowerCase()) + '</small>' : '') +
-        (fin(sv) ? '<span class="mskill" title="Nota da skill ' + esc(sk.label) + ' (0 a 100, contra os da mesma função em todas as ligas)">skill <b>' + NF[0].format(sv) + '</b></span>' : '') + '</td></tr>';
-      body += ks.map(mrow).join('');
-    });
-    var rest = Object.keys(p.m).concat(gkeys).filter(function (k, i, a) { return a.indexOf(k) === i && !seen[k]; });
-    if (rest.length) body += '<tr class="mphase"><td class="l" colspan="5">Outras</td></tr>' + rest.map(mrow).join('');
-    $('pMetrics').innerHTML = '<thead><tr><th class="l">Métrica</th><th>Valor</th><th title="Percentil entre os da mesma função na própria competição">Liga</th><th title="Percentil entre os da mesma função em todas as competições do país, com o nível de cada uma">País</th><th title="Percentil entre os da mesma função em todas as ligas carregadas, com o nível de cada uma">Mundo</th></tr></thead><tbody>' +
-      body + '</tbody>';
-    var pitchNote = p.adv && PITCH.some(function (k) { return k in p.m; })
-      ? 'Métricas PitchAPI: ' + p.adv[1] + ' jogo' + (p.adv[1] > 1 ? 's' : '') + ' com análise (' + fmt('mins', p.adv[0]) + ' de ' + fmt('mins', p.mins) + ' min); ainda sem peso no score. ' : '';
-    $('pMetricsView').textContent = pitchNote + (p._view === 'all'
-      ? 'Combinado: valor = número real da temporada inteira; percentis = os de cada função que ele fez (contra os jogadores dela), pesados pelos minutos. '
-      : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + ': valor = número real desses jogos; percentis contra os ' + (GROUPS[p.group] || p.group).toLowerCase() + '. ' : '');
+    renderMetrics(p0);
     renderRead(p);
     renderFaults(p._orig || p);
+  }
+
+  // métricas da temporada: um cartão por fase do jogo, lado a lado (no celular, desliza). A temporada mostrada começa
+  // na selecionada na página e pode ser trocada só aqui (P.mKey); volta a ela quando a da página muda.
+  var M_SCALES = [
+    { k: 'w', label: 'Mundo', get: pctAdj, tip: 'todas as ligas carregadas, com o nível de cada uma' },
+    { k: 'c', label: 'País', get: pctCountry, tip: 'todas as competições do país, com o nível de cada uma' },
+    { k: 'l', label: 'Liga', get: pct, tip: 'a própria competição' }];
+  function renderMetrics(page) {
+    var rows = pcmpSeasons(page).sort(function (a, b) { return b.season - a.season || b.mins - a.mins; });
+    if (P.mFor !== key(page)) { P.mFor = key(page); P.mKey = P.mFor; $('pMetrics').scrollLeft = 0; }
+    var p0 = rows.filter(function (r) { return key(r) === P.mKey; })[0] || page, p = roleViewPlayer(p0);
+    var sc = M_SCALES.filter(function (x) { return x.k === ui.mScale; })[0] || M_SCALES[0];
+    var perYear = {};
+    rows.forEach(function (r) { perYear[r.season] = (perYear[r.season] || 0) + 1; });
+    var el = $('pMetrics'), sel = $('pMetricsSeasons');
+    el._page = page;
+    sel.innerHTML = rows.map(function (r) {
+      var c = compOf(r);
+      return '<button type="button" data-ms="' + esc(key(r)) + '" aria-pressed="' + (r === p0) + '" title="' + esc(c.name + ' · ' + r.team) + '">' + esc(seasonLabel(c, r.season)) +
+        ' <small>' + (perYear[r.season] > 1 ? esc(c.name) + ' · ' : '') + fmt('mins', r.mins) + ' min</small></button>';
+    }).join('');
+    $('pMetricsScale').innerHTML = M_SCALES.map(function (x) {
+      return '<button type="button" data-mscale="' + x.k + '" aria-pressed="' + (x === sc) + '" title="Percentil entre os da mesma função: ' + x.tip + '">' + x.label + '</button>';
+    }).join('');
+    $('pMetricsSub').textContent = compOf(p0).name + ' ' + seasonLabel(compOf(p0), p0.season) + ' · ' + p0.team + ' · ' +
+      (p._view === 'all' ? 'todas as funções' : (ROLE[p.group] || p.group).toLowerCase()) + ' · ' + fmt('mins', p.mins) + ' min';
+
+    var gkeys = (D.weights[p.group] || []).map(function (w) { return w[0]; }), seen = {};
+    var has = function (k) { return k in p.m || gkeys.indexOf(k) >= 0; };
+    var row = function (k) {
+      seen[k] = 1;
+      var v = sc.get(p, k), on = gkeys.indexOf(k) >= 0, low = MET[k] && MET[k].dir < 0;
+      return '<li title="' + esc(label(k) + ' · percentil: ' + M_SCALES.map(function (x) { var y = x.get(p, k); return x.label.toLowerCase() + ' ' + (fin(y) ? NF[0].format(y) : '—'); }).join(', ')) + '">' +
+        '<span class="mname">' + (on ? '<i class="mw" role="img" aria-label="Pesa no score"></i>' : '') + esc(label(k)) +
+        (PITCH.indexOf(k) >= 0 ? '<sup title="Fonte: PitchAPI">P</sup>' : '') + (low ? ' <small>menos é melhor</small>' : '') + '</span>' +
+        '<b class="mval">' + fmt(k, val(p, k)) + '</b>' +
+        '<span class="mbar">' + (fin(v) ? '<i class="' + (v >= 67 ? 'hi' : v < 33 ? 'lo' : '') + '" style="width:' + Math.max(2, v).toFixed(0) + '%"></i>' : '') + '</span>' +
+        '<span class="mpc">' + (fin(v) ? NF[0].format(v) : '—') + '</span></li>';
+    };
+    var card = function (phase, title, sub, sv, ks) {
+      return '<section class="mcard"><header><span class="mphase">' + esc(phase) + '</span><h3>' + esc(title) + (sub ? ' <small>' + esc(sub) + '</small>' : '') + '</h3>' +
+        (fin(sv) ? '<span class="mskill" title="Nota da skill (0 a 100), contra os da mesma função em todas as ligas"><b>' + NF[0].format(sv) + '</b>skill</span>' : '') +
+        '</header><ul>' + ks.map(row).join('') + '</ul></section>';
+    };
+    var html = metricPhases(p).map(function (g) {
+      var ks = g.keys.filter(has);
+      if (!ks.length) return '';
+      var sk = g.sk && D.skills.filter(function (x) { return x.key === g.sk; })[0];
+      return card(g.phase, sk ? sk.label : g.title, sk && g.title !== sk.label ? g.title.toLowerCase() : '', sk ? playerSk(p, sk) : null, ks);
+    }).join('');
+    var rest = Object.keys(p.m).concat(gkeys).filter(function (k, i, a) { return a.indexOf(k) === i && !seen[k]; });
+    if (rest.length) html += card('Geral', 'Outras', '', null, rest);
+    var left = el.scrollLeft;
+    el.innerHTML = html || '<p class="hint">Sem métricas nesta temporada.</p>';
+    el.scrollLeft = left;
+
+    $('pMetricsView').textContent = (p0.adv && PITCH.some(function (k) { return k in p.m; })
+      ? 'P = PitchAPI, com ' + p0.adv[1] + ' jogo' + (p0.adv[1] > 1 ? 's' : '') + ' analisado' + (p0.adv[1] > 1 ? 's' : '') + ' na temporada. ' : '') +
+      (p._view === 'all' ? 'Combinado: valor da temporada inteira; percentis de cada função que ele fez, pesados pelos minutos. '
+        : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + '. ' : '');
   }
 
   // falhas graves (PitchAPI): p.flt = [minutos, jogos, erros que levaram a gol, pênaltis cometidos, gols contra]
