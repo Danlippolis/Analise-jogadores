@@ -297,6 +297,12 @@ h3.sub:first-child { margin-top: 2px; }
 .chart.value-chart .vfair { stroke: var(--s2); stroke-width: 2; fill: none; }
 .chart.value-chart .hit { fill: transparent; }
 
+.traits { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.traits li { display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--panel-2); padding: 10px 12px; }
+.traits li > b { font-size: 16px; }
+.traits li > span { color: var(--muted); margin-bottom: 4px; }
+.traits small { color: var(--muted); font-size: 12px; }
+.traits small b { color: var(--text); }
 .ppb { margin: 16px 0 4px; }
 .ppb .ppt { margin: 0; font-size: 20px; font-weight: 650; }
 .ppt.hi { color: rgb(var(--pos)); } .ppt.lo { color: rgb(var(--neg)); }

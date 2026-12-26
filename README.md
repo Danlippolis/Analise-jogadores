@@ -94,6 +94,14 @@ Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`,
 - **Ligação:** para cada jogador-temporada, a chegada mais recente ao time da temporada até 30 dias depois do fim dela (pelo id do time na API-Football ou pelo nome do clube na Transfermarkt, sem palavras genéricas como FC/SC/EC). Duas chegadas próximas de fontes diferentes: fica a que tem valor. Vai para `mart.player_value` (`buy_*`).
 - **Página:** não mostra a contratação nem as transferências; os dados seguem no banco e na exportação.
 
+### Características de jogo (`035_player_traits.sql`, `traits.py`)
+
+"Passador", "Criativo", "Ataca a profundidade"...: o que o jogador faz muito mais que os da mesma função na temporada, em todas as ligas carregadas. Descreve o estilo e **não entra no score**. Cada característica é uma média pesada de percentis (lista em `TRAITS`); aparece para quem fica entre os 20% de cima, com o número dele e a média da função ao lado.
+
+- **Teste:** traço de estilo se repete. Só é publicada a característica com correlação de pelo menos 0,4 de um ano para o outro no mesmo jogador, competição e função (`etl.setting` → `trait_test`).
+- **Limite:** nenhuma das fontes dá a movimentação sem bola. "Ataca a profundidade" é um indício, por impedimentos e finalizações em contra-ataque.
+- **Cobertura:** cruzamentos, conduções, finalizações por zona e campos detalhados só existem nas temporadas da PitchAPI (2025 em diante); impedimentos, toques na área, bolas longas e passes que quebram linhas não existem na Série B. Sem dado, a característica não é avaliada.
+
 ### Leitura da temporada (perfil)
 
 Gerada pela página a partir dos números exportados, sem intervenção: o score mundo, a posição entre os da mesma função na competição, a contribuição de cada métrica do perfil (peso × (percentil no mundo − 50); somadas, mais 50, dão o score) e os pontos fortes e fracos (skills a partir de 65 / até 35 e métricas a partir do percentil 70 / até 30 no mundo, com as do perfil primeiro).

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import psycopg
 
+from .traits import EXTRA, TRAITS
+
 
 def _plain(v):
     if isinstance(v, Decimal):
@@ -168,6 +170,13 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         p = players.get((pid, comp, season))
         if p is not None:
             p["flt"] = [int(v) for v in vals]
+    # características de jogo (traits.py), da mais marcante para a menos: [chave, percentil, [[medida, valor, média da função]]]
+    for pid, comp, season, trait, tpct, ev in conn.execute(
+            """SELECT player_id, competition_id, season, trait, pct, evidence FROM mart.player_trait
+               ORDER BY pct DESC, trait"""):
+        p = players.get((pid, comp, season))
+        if p is not None:
+            p.setdefault("tr", []).append([trait, _int(tpct), ev])
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
     for (pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi, bf, bd, bfrom, bk, bs,
          ppct, pexp, pn, bpct, bexp) in conn.execute(
@@ -267,6 +276,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "hr": hr,
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "market": _market_info(conn),
+        "traits": {"list": {k: [t[0], t[1]] for k, t in TRAITS.items()}, "extra": {k: list(v) for k, v in EXTRA.items()}},
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
                      "scoreMinMinutes": show_min,

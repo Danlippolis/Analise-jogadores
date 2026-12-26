@@ -1,0 +1,45 @@
+"""Características de jogo (traits.py): só a conta, sem banco."""
+from moneyball import traits
+
+
+def _base(n=20, season=2026, role="dm"):
+    roles = {(i, 1, season): role for i in range(n)}
+    feats = {k: {"passes90": (30 + k[0], 30 + k[0]), "shots90": (2 - k[0] / 20, 2 - k[0] / 20)} for k in roles}
+    return roles, feats
+
+
+def test_ranks_ties_and_bounds():
+    assert traits.ranks([1, 2, 3]) == [0, 50, 100]
+    assert traits.ranks([5, 5]) == [50, 50] and traits.ranks([7]) == [50]
+
+
+def test_marks_style_with_evidence_and_skips_without_data():
+    roles, feats = _base()
+    out = traits.score(roles, feats)
+    pct, ev = out[((19, 1, 2026), "passador")]
+    assert pct == 100 and ev == [["passes90", 49, 39.5]]         # valor dele e média da função
+    assert out[((0, 1, 2026), "passador")][0] == 0
+    assert out[((0, 1, 2026), "finaliza")][0] == 100
+    # sem a medida, a característica não é avaliada; função fora da lista também não
+    assert not [k for k in out if k[1] in ("cruzador", "bola_longa", "area", "gk_pes")]
+
+
+def test_depth_needs_offsides():
+    roles, feats = _base(role="st")
+    for k in feats:
+        feats[k] = {"fast_shots90": (k[0], k[0])}
+    assert not [k for k in traits.score(roles, feats) if k[1] == "profundidade"]
+    for k in feats:
+        feats[k]["offsides90"] = (k[0], k[0])
+    assert traits.score(roles, feats)[((19, 1, 2026), "profundidade")][0] == 100
+
+
+def test_only_repeatable_traits_are_published():
+    n = 80
+    roles = {(i, 1, s): "dm" for i in range(n) for s in (2025, 2026)}
+    same = {((i, 1, s), "passador"): (i * 100 / (n - 1), []) for i in range(n) for s in (2025, 2026)}
+    noise = {((i, 1, s), "ladrao"): ((i * 100 / (n - 1)) if s == 2025 else (i * 37 % n) * 100 / (n - 1), [])
+             for i in range(n) for s in (2025, 2026)}
+    res = traits.stability(roles, {**same, **noise})
+    assert res["passador"]["corr"] == 1 and res["passador"]["mantem_pct"] == 100 and res["passador"]["publica"]
+    assert res["ladrao"]["pares"] == n and not res["ladrao"]["publica"]

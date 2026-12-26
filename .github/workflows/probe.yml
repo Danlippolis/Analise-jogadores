@@ -94,3 +94,4 @@ jobs:
           PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
           PITCHAPI_MAX_REQUESTS: "5000"
       - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -x -f scripts/rehearse_adv.sql
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/rehearse_traits.sql

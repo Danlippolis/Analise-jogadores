@@ -340,6 +340,11 @@ def detail_row(stats: Any) -> dict[str, float]:
 # coluna de core.player_match_detail -> chave da PitchAPI (a chave só vem quando o número não é zero, menos dribbled_past)
 DETAIL = {"dribbled_past": "dribbled_past", "errors_goal": "errors_led_to_goal", "pens_conceded": "conceded_penalties",
           "own_goals": "owngoal"}
+# campos das características de jogo -> (chave, chave que prova que a partida traz o campo): sem a prova fica NULL
+DETAIL_STYLE = {"offsides": ("Offsides", "touches_opp_box"), "touches_box": ("touches_opp_box", "touches_opp_box"),
+                "long_balls": ("long_balls_accurate", "long_balls_accurate"),
+                "line_breaking": ("line_breaking_passes", "line_breaking_passes"), "recoveries": ("recoveries", "recoveries"),
+                "sprints": ("physical_metrics_number_of_sprints", "physical_metrics_number_of_sprints")}
 
 
 def team_row(t: dict) -> dict:
@@ -676,13 +681,16 @@ def _store_detail(conn: psycopg.Connection, m: tuple, data: Any) -> int:
     if not any(DETAIL["dribbled_past"] in r for _, r in lines):
         return 0
     known = _linked_players(conn, fixture_id)
+    has = {k for _, r in lines for k in r}
+    cols = [*DETAIL, *DETAIL_STYLE]
     n = 0
     for ext, r in lines:
         if ext in known:
             n += conn.execute(
-                f"""INSERT INTO core.player_match_detail (fixture_id, player_id, {", ".join(DETAIL)})
-                    VALUES (%s, %s, {", ".join(["%s"] * len(DETAIL))}) ON CONFLICT DO NOTHING""",
-                (fixture_id, known[ext], *[int(r.get(k, 0)) for k in DETAIL.values()])).rowcount
+                f"""INSERT INTO core.player_match_detail (fixture_id, player_id, {", ".join(cols)})
+                    VALUES (%s, %s, {", ".join(["%s"] * len(cols))}) ON CONFLICT DO NOTHING""",
+                (fixture_id, known[ext], *[int(r.get(k, 0)) for k in DETAIL.values()],
+                 *[int(r.get(k, 0)) if proof in has else None for k, proof in DETAIL_STYLE.values()])).rowcount
     return n
 
 
