@@ -87,6 +87,13 @@ def test_advanced_row_keeps_missing_as_null():
     assert r["xg_buildup"] is None and r["vaep"] is None and r["xt"] == 0.12 and r["aerials_won"] == 3
 
 
+def test_detail_row_reads_groups_in_both_shapes():
+    grp = {"stats": {"Rótulo": {"key": "dribbled_past", "stat": {"type": "integer", "value": 0}},
+                     "Sem valor": {"key": "owngoal", "stat": None}}}
+    assert pa.detail_row([grp]) == pa.detail_row(grp) == {"dribbled_past": 0}
+    assert pa.detail_row(None) == {}
+
+
 def _client(handler, **kw):
     return pa.PitchApi("pk_test_x", min_interval=0, transport=httpx.MockTransport(handler), **kw)
 
@@ -218,7 +225,23 @@ class FakePitch:
             if mid == self.matches[0]["id"]:
                 return httpx.Response(404, json={"error": {"code": "ANALYTICS_UNAVAILABLE", "message": "x"}})
             return httpx.Response(200, json={"data": {"match_id": mid, "sorted_by": "actions", "players": self.players[mid]}})
+        if path.endswith("/players") and path.count("/") == 3:
+            mid = path.split("/")[2]
+            return httpx.Response(200, json={"data": self.detail(mid)})
         return httpx.Response(404, json={"error": {"code": "RESOURCE_NOT_FOUND", "message": path}})
+
+    def detail(self, mid):
+        """Linha de estatísticas: o 1º jogador erra num gol e faz um pênalti; a 2ª partida não tem o detalhe (Série B)."""
+        st = lambda k, v: {"key": k, "stat": {"type": "integer", "value": v}}  # noqa: E731
+        out = []
+        for i, ln in enumerate(self.players[mid]):
+            top = {"Minutes played": st("minutes_played", ln["minutes_played"])}
+            if i == 0:
+                top.update({"Error led to goal": st("errors_led_to_goal", 1), "Penalty conceded": st("conceded_penalties", 1)})
+            defense = {} if mid == self.matches[1]["id"] else {"Dribbled past": st("dribbled_past", i % 3)}
+            out.append({"player": ln["player"], "team_id": ln["team_id"],
+                        "stats": [{"key": "top_stats", "stats": top if defense else {}}, {"key": "defense", "stats": defense}]})
+        return out
 
 
 def test_sync_end_to_end(conn, tmp_path):
@@ -257,8 +280,20 @@ def test_sync_end_to_end(conn, tmp_path):
     assert shots[2] == shots[0]
     assert conn.execute("SELECT count(*) FROM core.team_match_advanced").fetchone()[0] == 2 * (n - 1)
     assert conn.execute("SELECT value FROM etl.setting WHERE key = 'pitchapi_exports'").fetchone()[0].startswith('{"datasets"')
+    # estatística detalhada: a partida sem ela não vira zero; a resposta não vai para o raw
+    full = [v for k, v in fake.players.items() if v and k not in (fake.matches[0]["id"], fake.matches[1]["id"])]
+    assert res["detail"]["fetched"] == n - 1 and res["faults"][0]["partidas"] == len(full)
+    assert conn.execute("SELECT count(*) FROM core.player_match_detail").fetchone()[0] == \
+        sum(len(v) for v in full)
+    assert conn.execute("SELECT sum(errors_goal), sum(pens_conceded), sum(own_goals) FROM core.player_match_detail").fetchone() == \
+        (len(full), len(full), 0)
+    assert conn.execute("SELECT count(*) FROM raw.api_response WHERE endpoint = 'detail'").fetchone()[0] == 0
     db.refresh_mart(conn)
-    for metric in ("npxg90", "sca_open90", "losses90", "goals_xg90", "gk_prevented90", "vaep_def90"):
+    row = conn.execute("""SELECT pm.value, d.dribbled_past * 90.0 / d.minutes FROM mart.player_metric pm
+                          JOIN mart.player_detail d USING (player_id, competition_id, season)
+                          WHERE pm.metric = 'dribbled_past90' AND d.dribbled_past > 0 LIMIT 1""").fetchone()
+    assert abs(row[0] - float(row[1])) < 1e-9
+    for metric in ("dribbled_past90", "npxg90", "sca_open90", "losses90", "goals_xg90", "gk_prevented90", "vaep_def90"):
         assert conn.execute("SELECT count(percentile) FROM mart.player_metric WHERE metric = %s", (metric,)).fetchone()[0] > 0, metric
     # npxG sem o pênalti; xG por finalização com o mesmo denominador; gols acima do xG pode ser negativo, sem ajuste de nível
     row = conn.execute("""SELECT pm.value, s.npxg * 90.0 / s.shot_minutes FROM mart.player_metric pm
@@ -279,6 +314,7 @@ def test_sync_end_to_end(conn, tmp_path):
         res2 = pa.sync(conn, api)
     assert res2["advanced"]["fetched"] == 0 and fake.calls.count("/leagues/l_main/matches") == 1
     assert res2["shots"]["fetched"] == 0 and res2["team"]["fetched"] == 0
+    assert res2["detail"]["fetched"] == 0
     assert "/exports/datasets" not in fake.calls
     assert conn.execute("SELECT status FROM core.pitch_league_season WHERE season_ext = %s",
                         (str(SEASON - 1),)).fetchone()[0] == "plan"
@@ -300,6 +336,7 @@ def test_sync_end_to_end(conn, tmp_path):
     data = json.loads(out.read_text())
     assert "prog_passes90" in [m["key"] for m in data["metrics"]] and "npxg90" in [m["key"] for m in data["metrics"]]
     assert any(v[3] for v in data["teamStyle"].values())
+    assert sum(p["flt"][2] for p in data["players"] if p.get("flt")) == len(full)
     # nível: o score passa a ser o nível (level.py); a temporada fica em ss
     assert conn.execute("SELECT count(*) FROM mart.player_level").fetchone()[0] > 0
     with_ss = [p for p in data["players"] if p.get("ss")]

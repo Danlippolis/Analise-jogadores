@@ -15,6 +15,7 @@ Roda sozinha, sem ninguém olhando (secret PITCHAPI_KEY no GitHub):
 4. Depois da análise das partidas novas: GET /matches/{id}/shots (xG e xGOT de cada chute, com o goleiro), a
    análise das partidas baixadas antes da segunda leva de novo (campos novos: bola parada, perdas, VAEP, goleiro) e
    GET /matches/{id}/advanced (posse, PPDA, field tilt do time). As respostas por partida ficam em raw.api_response.
+   GET /matches/{id}/players (vezes driblado e falhas graves): só os campos usados, sem a resposta (é grande).
    Endpoint que o plano recusa logo de saída (PLAN_STOP vezes seguidas) fica parado por BLOCK_DAYS dias.
 
 O plano grátis cobre a temporada atual e a anterior de cada liga; as mais antigas respondem PLAN_UPGRADE_REQUIRED
@@ -325,6 +326,22 @@ def shot_row(s: dict) -> dict:
     }
 
 
+def detail_row(stats: Any) -> dict[str, float]:
+    """{chave: valor} da linha de /matches/{id}/players: grupos, cada um com {rótulo: {key, stat: {value}}}."""
+    out: dict[str, float] = {}
+    for g in stats if isinstance(stats, list) else [stats or {}]:
+        for e in (g.get("stats") or {}).values():
+            v = _num(((e or {}).get("stat") or {}).get("value"))
+            if e and e.get("key") and v is not None:
+                out[e["key"]] = v
+    return out
+
+
+# coluna de core.player_match_detail -> chave da PitchAPI (a chave só vem quando o número não é zero, menos dribbled_past)
+DETAIL = {"dribbled_past": "dribbled_past", "errors_goal": "errors_led_to_goal", "pens_conceded": "conceded_penalties",
+          "own_goals": "owngoal"}
+
+
 def team_row(t: dict) -> dict:
     """Um time de /matches/{id}/advanced."""
     de, te, tp = t.get("defending") or {}, t.get("territory") or {}, t.get("tempo") or {}
@@ -574,7 +591,7 @@ def _block(conn: psycopg.Connection, endpoint: str) -> None:
                         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (json.dumps(b),))
 
 
-def _per_match(conn: psycopg.Connection, api: PitchApi, kind: str, path: str, store) -> dict:
+def _per_match(conn: psycopg.Connection, api: PitchApi, kind: str, path: str, store, raw: bool = True) -> dict:
     """Um endpoint por partida (shots, advanced de time) para as partidas com análise por jogador, as mais recentes
     primeiro. store(conn, partida, dados) grava. Recusa de plano logo de saída para o endpoint por BLOCK_DAYS."""
     since = _blocked(conn).get(kind)
@@ -612,20 +629,26 @@ def _per_match(conn: psycopg.Connection, api: PitchApi, kind: str, path: str, st
         plan_run = 0
         res["fetched"] += 1
         with conn.transaction():
-            _raw(conn, kind, {"match": m[0]}, data)
+            if raw:
+                _raw(conn, kind, {"match": m[0]}, data)
             res["rows"] += store(conn, m, data)
             conn.execute(f"UPDATE core.pitch_match SET {kind}_status = 'ok', {kind}_fetched_at = now() WHERE match_ext = %s",
                          (m[0],))
     return res
 
 
+def _linked_players(conn: psycopg.Connection, fixture_id: int) -> dict[str, int]:
+    """Jogador da PitchAPI -> nosso, entre os que têm análise nesta partida."""
+    return dict(conn.execute(
+        """SELECT x.external_id, x.internal_id FROM core.external_id x
+           JOIN core.player_match_advanced a ON a.player_id = x.internal_id AND a.fixture_id = %s
+           WHERE x.source = %s AND x.entity = 'player'""", (fixture_id, SOURCE)).fetchall())
+
+
 def _store_shots(conn: psycopg.Connection, m: tuple, data: Any) -> int:
     match_ext, fixture_id, home_ext, away_ext, home_id, away_id = m
     side = {home_ext: home_id, away_ext: away_id}
-    known = {r[0]: r[1] for r in conn.execute(
-        """SELECT x.external_id, x.internal_id FROM core.external_id x
-           JOIN core.player_match_advanced a ON a.player_id = x.internal_id AND a.fixture_id = %s
-           WHERE x.source = %s AND x.entity = 'player'""", (fixture_id, SOURCE))}
+    known = _linked_players(conn, fixture_id)
     shots = {}
     for per in (data or {}).get("periods") or []:
         for sh in per.get("shots") or []:
@@ -642,6 +665,25 @@ def _store_shots(conn: psycopg.Connection, m: tuple, data: Any) -> int:
                          VALUES (%s, %s, {", ".join(["%s"] * len(cols))}) ON CONFLICT DO NOTHING""",
                      (fixture_id, r["shot_ext"], *[r[c] for c in cols]))
     return len(shots)
+
+
+def _store_detail(conn: psycopg.Connection, m: tuple, data: Any) -> int:
+    """Só partidas com a estatística detalhada (alguém com dribbled_past): nelas, chave ausente é zero. Nas outras
+    (Série B) nada é gravado, para falta de dado não virar zero falha."""
+    fixture_id = m[1]
+    lines = [((s.get("player") or {}).get("id"), detail_row(s.get("stats"))) for s in data or []]
+    conn.execute("DELETE FROM core.player_match_detail WHERE fixture_id = %s", (fixture_id,))
+    if not any(DETAIL["dribbled_past"] in r for _, r in lines):
+        return 0
+    known = _linked_players(conn, fixture_id)
+    n = 0
+    for ext, r in lines:
+        if ext in known:
+            n += conn.execute(
+                f"""INSERT INTO core.player_match_detail (fixture_id, player_id, {", ".join(DETAIL)})
+                    VALUES (%s, %s, {", ".join(["%s"] * len(DETAIL))}) ON CONFLICT DO NOTHING""",
+                (fixture_id, known[ext], *[int(r.get(k, 0)) for k in DETAIL.values()])).rowcount
+    return n
 
 
 def _store_team(conn: psycopg.Connection, m: tuple, data: Any) -> int:
@@ -704,6 +746,7 @@ def sync(conn: psycopg.Connection, api: PitchApi) -> dict:
         out["shots"] = _per_match(conn, api, "shots", "/matches/{}/shots", _store_shots)
         out["advanced_v2"] = sync_advanced(conn, api, refetch=True)
         out["team"] = _per_match(conn, api, "team", "/matches/{}/advanced", _store_team)
+        out["detail"] = _per_match(conn, api, "detail", "/matches/{}/players", _store_detail, raw=False)
     except Budget as e:
         out["stopped"] = str(e)
     _resolve_shots(conn)
@@ -713,6 +756,16 @@ def sync(conn: psycopg.Connection, api: PitchApi) -> dict:
         for c in ("event_type", "shot_type", "situation")}
     out["shots_linked_pct"] = conn.execute(
         "SELECT round(100.0 * count(player_id) / nullif(count(*), 0), 1) FROM core.match_shot WHERE NOT own_goal").fetchone()[0]
+    # falhas graves por liga; gols contra ao lado dos que os eventos da API-Football dão nas mesmas partidas (conferência)
+    out["faults"] = [
+        {"competicao": c, "temporada": s, "partidas": n, "erros_gol": e, "penaltis": p, "gols_contra": o, "gols_contra_api": oa}
+        for c, s, n, e, p, o, oa in conn.execute(
+            """WITH d AS (SELECT fixture_id, sum(errors_goal) AS e, sum(pens_conceded) AS p, sum(own_goals) AS o
+                          FROM core.player_match_detail GROUP BY 1),
+                    g AS (SELECT fixture_id, count(*) AS n FROM core.fixture_goal WHERE own_goal GROUP BY 1)
+               SELECT c.name, f.season, count(*), sum(d.e)::int, sum(d.p)::int, sum(d.o)::int, coalesce(sum(g.n), 0)::int
+               FROM d JOIN core.fixture f USING (fixture_id) JOIN core.competition c USING (competition_id)
+               LEFT JOIN g USING (fixture_id) GROUP BY c.competition_id, c.name, f.season ORDER BY 1, 2""")]
     out["coverage"] = [
         {"competicao": c, "temporada": s, "partidas": n, "com_analise": ok, "jogadores_casados_pct": pct,
          "com_finalizacoes": sh, "com_time": tm, "analise_v2": v2}
