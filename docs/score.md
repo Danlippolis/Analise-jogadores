@@ -2,8 +2,8 @@
 
 O site mostra dois números:
 
-- **Nível**: o quanto o jogador é bom na função, com o histórico das três últimas temporadas, nas réguas liga, país e mundo (seções 1 a 5). É o score principal do ranking e do perfil.
-- **Desempenho na temporada**: o quanto ele jogou bem só naquela temporada e naquela competição, contra os da mesma função nela (seção 4, régua da liga). Não usa o histórico nem o nível das outras ligas. No ranking, o botão "Ranquear por" troca a base do # e da ordenação.
+- **Nível**: o quanto o jogador é bom na função, com o histórico das três últimas temporadas, nas réguas liga, país e mundo (seções 1 a 5). É o score principal do perfil; no ranking, o nível mundo aparece só como selo ao lado do jogador.
+- **Desempenho na temporada**: o quanto ele jogou bem só naquela temporada e naquela competição, contra os da mesma função nela (seção 4, régua da liga). Não usa o histórico nem o nível das outras ligas. É a base do ranking (# e ordenação).
 
 O resto deste documento usa "score" para o que vale para os dois.
 

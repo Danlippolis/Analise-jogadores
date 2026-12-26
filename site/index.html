@@ -163,8 +163,6 @@
 
     <div id="viewRank">
 
-    <section class="kpis" id="kpis"></section>
-
     <div class="grid">
       <section class="card">
         <div class="card-head">
@@ -186,7 +184,7 @@
         <div id="cmp"></div>
       </section>
 
-      <section class="card wide">
+      <section class="card wide" id="similarCard">
         <h2>Parecidos com <span id="simName">—</span></h2>
         <p class="hint">Distância entre os percentis das métricas do perfil, dentro do mesmo grupo. 100 = idêntico.</p>
         <div id="similar"></div>
@@ -194,10 +192,7 @@
 
       <section class="card wide">
         <h2>Ranking <span class="hint inline" id="tableHint"></span></h2>
-        <div class="rank-by"><div class="seg" role="group" aria-label="Ranquear por" id="rankBy">
-          <button type="button" data-by="level" aria-pressed="true">Nível</button>
-          <button type="button" data-by="perf" aria-pressed="false">Desempenho na temporada</button>
-        </div><span class="hint inline" id="rankByHint"></span></div>
+        <p class="hint">Desempenho: só esta temporada, nesta competição, contra os da mesma função nela; o # segue ele. O número ao lado da foto é o score geral do jogador (nível mundo, com o histórico).</p>
         <div class="table-wrap"><table class="rank" id="table"></table></div>
         <p class="hint">Clique numa linha para comparar (até 3). Cores: percentil no grupo, azul acima da mediana e vermelho abaixo. A régua do score e dos percentis é quem tem o mínimo de minutos definido no banco (<span id="dbMin"></span>). Quem tem de <span class="js-smin"></span> até esse mínimo também ganha score, posicionado contra a régua, mas aparece com o selo "amostra pequena" e sem posição no ranking (baixe o filtro de minutos para vê-los).</p>
       </section>
