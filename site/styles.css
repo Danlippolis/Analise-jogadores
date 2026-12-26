@@ -48,6 +48,7 @@ main { padding: 16px; display: grid; gap: 16px; max-width: 1500px; margin: 0 aut
 .axes { display: flex; gap: 8px; flex-wrap: wrap; }
 .axes label { grid-template-columns: auto minmax(0, 190px); align-items: center; }
 .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+.hint a { color: var(--accent); }
 .hint.inline { margin: 0; font-weight: 400; text-transform: none; letter-spacing: 0; }
 .center { text-align: center; margin: 0; }
 
@@ -296,7 +297,17 @@ h3.sub:first-child { margin-top: 2px; }
 .chart.value-chart .vfair { stroke: var(--s2); stroke-width: 2; fill: none; }
 .chart.value-chart .hit { fill: transparent; }
 
-table.transfers td.l { max-width: 260px; white-space: normal; }
+.ppb { margin: 16px 0 4px; }
+.ppb .ppt { margin: 0; font-size: 20px; font-weight: 650; }
+.ppt.hi { color: rgb(var(--pos)); } .ppt.lo { color: rgb(var(--neg)); }
+.ppb .pps { margin: 2px 0 14px; }
+.ppg { position: relative; height: 10px; border-radius: 5px; background: linear-gradient(90deg, rgba(var(--neg), .45) 0 40%, var(--border) 40% 60%, rgba(var(--pos), .45) 60%); }
+.ppg i { position: absolute; top: -4px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--text); border: 3px solid var(--panel); box-shadow: var(--shadow); }
+.ppg i.hi { background: rgb(var(--pos)); } .ppg i.lo { background: rgb(var(--neg)); }
+.ppl { display: grid; grid-template-columns: 2fr 1fr 2fr; font-size: 11px; color: var(--muted); margin-top: 7px; }
+.ppl span:nth-child(2) { text-align: center; } .ppl span:last-child { text-align: right; }
+.ppv { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 12px 0 14px; color: var(--muted); }
+.ppv b { color: var(--text); font-size: 16px; margin-left: 4px; }
 
 /* métricas da temporada agrupadas por fase do jogo e skill */
 .msub { margin: -4px 0 0; font-size: 13px; }

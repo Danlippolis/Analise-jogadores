@@ -35,7 +35,6 @@
     if (lo >= 1e6 && hi >= 1e6) return '€ ' + NF[hi >= 1e8 ? 0 : 1].format(lo / 1e6) + ' a ' + NF[hi >= 1e8 ? 0 : 1].format(hi / 1e6) + ' mi';
     return eur2(lo) + ' a ' + eur2(hi);
   }
-  function xCell(r) { return '<b class="' + (r >= 1.5 ? 'vfm-good' : r <= 0.67 ? 'vfm-bad' : '') + '">' + NF[1].format(r) + '×</b>'; }
   function cap1(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
   // produção pelo preço (value.py): percentil do score entre quem custa parecido (mesma liga, função e idade)
   function ppVerdict(x) {
@@ -849,7 +848,6 @@
     }).join('') + '</div>';
     renderValue(valueView(pv));
     renderGames(pv);
-    renderTransfers(p);
     renderPcmp(p);
     document.title = p.name + ' · Moneyball';
   }
@@ -938,8 +936,8 @@
       }).join('') + '</tbody>';
     $('pCmp').innerHTML = cols.length < 2 && mode === 'seasons' ? '<tbody><tr><td class="hint">O jogador só tem uma temporada carregada.</td></tr></tbody>' : h;
     $('pCmpNote').innerHTML = (mode === 'players' && cols.length < 2 ? 'Busque até 3 jogadores para comparar com ' + esc(p.name) + '. ' : '') +
-      'Valor por 90 minutos (ou a taxa) na competição; em negrito, o melhor da linha. O fundo e o "p" são o percentil no mundo, entre os da mesma função de cada um na temporada, com o nível de cada liga: é a escala que dá para comparar entre ligas e anos.' +
-      (cols.some(function (c) { return c.group !== p.group; }) ? ' Há colunas de funções diferentes: cada percentil é dentro da função do próprio jogador.' : '') +
+      'Negrito: o melhor da linha. "p" e cor: percentil no mundo, dentro da função.' +
+      (cols.some(function (c) { return c.group !== p.group; }) ? ' Há funções diferentes na tabela.' : '') +
       (cols.some(small) ? ' * = amostra pequena.' : '');
   }
 
@@ -1375,13 +1373,8 @@
         return '<button type="button" class="toggle" data-ref="' + r.k + '" aria-pressed="' + on + '" title="' + (on ? 'Esconder' : 'Mostrar') + ' a média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga') + ' (' + ref.n + ' jogadores)">' +
           '<i class="ln" style="border-top-color:' + r.color + (r.dash ? ';border-top-style:dashed' : '') + '"></i>Média ' + r.label.toLowerCase() + (same ? ' = liga' : '') + '</button>';
       }).join('');
-    var others = D.competitions.filter(function (x) { return x.season === p.season; });
-    var rc = refs.l ? refs.l.n : 0, rn = refs.c ? refs.c.n : 0, rw = refs.w ? refs.w.n : 0;
-    $('pScaleNote').innerHTML = !hasSk ? '' :
-      'Tudo na mesma escala: percentil entre os ' + esc(gname) + ' de todas as ligas carregadas em ' + p.season + ', com a produção ajustada ao nível de cada liga (' +
-      esc(others.map(function (x) { return x.name + ' ' + NF[2].format(x.strength); }).join(', ')) + '). As linhas são a média dos ' + esc(gname) + ' com ' + D.settings.minMinutes +
-      '+ min nessa temporada: da liga (' + rc + '), do país (' + rn + ') e do mundo (' + rw + '). A do mundo fica perto de 50 por construção; a da liga mostra o patamar dela.' +
-      (small(p) ? ' <b>Amostra pequena:</b> ' + esc(relText(p.rel)) + '.' : '');
+    $('pScaleNote').innerHTML = !hasSk ? '' : 'Percentil entre os ' + esc(gname) + ' de todas as ligas; 50 = média.' +
+      (small(p) ? ' <b>Amostra pequena.</b>' : '');
 
     $('pBars').innerHTML = !hasSk ? '<p class="hint">Sem skills: minutos abaixo do mínimo.</p>' : skills.map(function (sk) {
       var v = playerSk(p, sk), vis = refsShown(refs).filter(function (r) { return fin(refVal(refs[r.k], sk)); });
@@ -1390,7 +1383,7 @@
         vis.map(function (r) { return '<i class="ref" style="left:calc(' + refVal(refs[r.k], sk).toFixed(1) + '% - 1.5px);background:' + r.color + '"></i>'; }).join('') + '</span>' +
         '<span class="num"><b>' + (fin(v) ? NF[0].format(v) : '—') + '</b><small>' +
         vis.map(function (r) { return '<i class="sw" style="background:' + r.color + '"></i>' + NF[0].format(refVal(refs[r.k], sk)); }).join(' ') + '</small></span></div>';
-    }).join('') + (hasSk ? '<p class="hint">Barra: o jogador. Traços: ' + refsShown(refs).map(function (r) { return 'média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga'); }).join(', ') + '. Passe o mouse para ver a diferença.</p>' : '');
+    }).join('') + (hasSk ? '<p class="hint">Barra: o jogador. Traços: ' + refsShown(refs).map(function (r) { return 'média ' + (r.k === 'w' ? 'do mundo' : r.k === 'c' ? 'do país' : 'da liga'); }).join(', ') + '.</p>' : '');
     $('pBars')._p = p; $('pBars')._refs = refs;
 
     renderMetrics(p0);
@@ -1475,7 +1468,7 @@
     el.innerHTML = '<div class="kpis games-kpis">' +
       tile('Total', n, exp == null ? 'na temporada' : 'média da função na liga, nos mesmos minutos: ' + NF[1].format(exp)) +
       tile('Erros que levaram a gol', f[2], 'do adversário') + tile('Pênaltis cometidos', f[3], 'convertidos ou não') + tile('Gols contra', f[4], 'na temporada') + '</div>' +
-      '<p class="hint">Em ' + f[1] + ' jogo' + (f[1] > 1 ? 's' : '') + ' (' + fmt('mins', f[0]) + ' min) com esse dado, em todas as funções. Fora do score: são eventos raros, e uma ou duas falhas a mais podem ser só acaso. Evite comparar entre ligas.</p>';
+      '<p class="hint">Em ' + f[1] + ' jogo' + (f[1] > 1 ? 's' : '') + ' (' + fmt('mins', f[0]) + ' min) com esse dado. Não entra no score.</p>';
   }
 
   function renderRead(p) {
@@ -1519,10 +1512,8 @@
     if (rs.length > 1) {
       var list = rs.map(function (b) { return (ROLE[b[0]] || b[0]).toLowerCase() + ' <b>' + NF[0].format(b[3]) + '</b> (' + b[2] + ' jogo' + (b[2] > 1 ? 's' : '') + ', ' + fmt('mins', b[1]) + ' min)'; }).join(', ');
       byRole = D.settings.roleBlend
-        ? '<p class="read-lead">Ele jogou em mais de uma função, então o score junta a nota de cada uma, pesada pelos minutos: ' + list + '. ' +
-          (p.base && fin(p.base[0]) ? 'Julgado só como ' + esc(ROLE[(p._orig || p).group] || (p._orig || p).group).toLowerCase() + ' na temporada inteira, ficaria em ' + NF[0].format(p.base[0]) + '. ' : '') +
-          'Cada função é comparada com os jogadores dela e usa os pesos dela. Nos jogos em que entrou do banco a escalação não diz a casa, então eles contam na função principal.</p>'
-        : '<p class="hint">Por função de cada jogo: ' + list + '. É só informativo: o score combinado ainda não entra na conta porque não previu o ano seguinte tão bem quanto o de uma função só (documentação do score, no repositório).</p>';
+        ? '<p class="read-lead">Por função: ' + list + '.</p>'
+        : '<p class="hint">Por função de cada jogo: ' + list + ' (informativo: não entra no score).</p>';
     }
     var up = parts.filter(function (x) { return x.c > 0.5; }), down = parts.filter(function (x) { return x.c < -0.5; }).reverse();
     if (up.length) lead += 'O que mais puxou para cima: ' + up.slice(0, 3).map(function (x) { return esc(label(x.k).toLowerCase()) + ' (' + sgn(x.c, 1) + ')'; }).join(', ') + '. ';
@@ -1554,57 +1545,32 @@
       (skDn.length || weak.length ? '<ul class="swl">' + skDn.map(skItem).join('') + weak.map(item).join('') + '</ul>' : '<p class="hint">Nenhuma skill ou métrica entre os 30% piores da função.</p>') +
       '</div></div>';
     if (small(p)) h += '<p class="hint"><b>Amostra pequena:</b> ' + esc(relText(p.rel)) + '. Leia os percentis com cautela.</p>';
-    h += '<p class="hint">Contribuição = peso da métrica no perfil da função × (percentil no mundo − 50). Somadas, mais 50, dão o score mundo (métricas sem dado ficam de fora). ' +
-      'Pontos fortes: skills a partir de 65 e métricas a partir do percentil 70 no mundo; fracos: skills até 35 e métricas até o percentil 30. As métricas do perfil vêm primeiro.</p>';
     el.innerHTML = h;
   }
 
 
   // ---------- perfil: produção × custo ----------
-  // val = [valor de mercado em €, data do valor, valor pela produção (mercado da liga), (mercado mundial), razão]
+  // val = [valor de mercado em €, data do valor, valor pela produção (mercado da liga), (mercado mundial), razão,
+  //        e na temporada em andamento: estimado hoje, data, oficial, data do oficial, faixa de, faixa até]
   function fairAt(model, score, age, comp) {
     if (!model || !fin(score) || !fin(age)) return null;
     var a = age - (model.center || 25), lg = model.league ? (comp in model.league ? model.league[comp] : (Object.keys(model.league).length ? null : 0)) : 0;
     if (lg == null) lg = 0;
     return Math.exp(model.a + model.score * score + model.age * a + model.age2 * a * a + lg);
   }
-  // contratação: buy = [valor pago em €, data, clube de origem, tipo, fonte]
-  var BUY_SRC = { transfermarkt: 'Transfermarkt (base aberta)', api_football: 'API-Football' };
-  function buyBlock(p) {
-    var b = p.buy, v = p.val || [];
-    if (!b) return '<h3 class="sub">Contratação</h3><p class="hint">Sem registro da chegada dele ao ' + esc(p.team) + ' nas fontes (transferências desde 2010; a base aberta da Transfermarkt vai até 07/2026 e a API-Football cobre as janelas seguintes, com menos valores).</p>';
-    var d = fdate(b[1]), cur = fin(v[5]) ? v[5] : v[0], fair = v[2];
-    function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
-    var origin = (b[2] ? 'do ' + esc(b[2]) + ' · ' : '') + d + ' · ' + esc(BUY_SRC[b[4]] || b[4]);
-    var h = '<h3 class="sub">Contratação pelo ' + esc(p.team) + '</h3>';
-    if (b[3] !== 'compra' || !fin(b[0])) {
-      var what = b[3] === 'emprestimo' ? 'Chegou emprestado' : b[3] === 'sem custo' ? 'Chegou sem custo de transferência (livre, empréstimo ou volta de empréstimo)' : 'Chegou com valor não divulgado';
-      return h + '<p class="read-lead">' + what + ' (' + origin + ').' + (b[3] === 'sem custo' && fin(fair) ? ' Toda a produção, que vale ' + eur2(fair) + ' no mercado da liga, veio sem custo de compra.' : '') + '</p>';
+  // Liga sem preços na base (Série B): o valor sai no mercado da liga do mesmo país que tem (Série A). model.base é a
+  // liga de referência da regressão, sem desvio. Devolve [valor, id da liga usada] ou null.
+  function homeFair(model, score, age, comp) {
+    if (!model || !model.league) return null;
+    var has = function (id) { return id in model.league || id === model.base; }, id = String(comp);
+    if (!has(id)) {
+      var c = D.competitions.filter(function (x) { return x.id === comp; })[0];
+      var o = c && D.competitions.filter(function (x) { return x.country === c.country && has(String(x.id)); })[0];
+      if (!o) return null;
+      id = String(o.id);
     }
-    // mesma régua da tabela de transferências: produção média da passagem (até esta temporada) ÷ valor pago,
-    // e valor de mercado de hoje contra o valor pago e contra o valor de mercado na chegada
-    var rows = D.players.filter(function (q) { return q.id === p.id && q.season <= p.season; });
-    var st = stintOf(p, [b[1], b[2]], rows), many = st.seasons.length > 1;
-    var span = st.seasons.length ? (many ? st.seasons[0] + '–' + st.seasons[st.seasons.length - 1] : String(st.seasons[0])) : '';
-    var roleOn = p._view && p._view !== 'all';
-    if (roleOn && !many) st = Object.assign({}, st, { paidPct: p.vp ? p.vp[3] : null, paidExp: p.vp ? p.vp[4] : null });
-    var rp = st.paidPct, rs = p.vp ? p.vp[3] : null, rv = fin(cur) && cur > 0 ? cur / b[0] : null;
-    var tr = (GAMES[p.id] && GAMES[p.id].t || []).filter(function (t) { return dayDiff(t[0], b[1]) <= 90; })[0];
-    var arr = tr && fin(tr[6]) && tr[6] > 0 ? tr[6] : null, ra = fin(arr) && fin(cur) ? cur / arr : null;
-    h += '<div class="kpis games-kpis">' +
-      kpi('Valor pago', eur2(b[0]), origin, 'Valor da transferência que trouxe o jogador ao clube') +
-      kpi('Produção pelo valor pago', fin(rp) ? ppCell(rp) : '—', fin(rp) ? (many ? 'média da passagem, ' + span + ' · ' + fmt('mins', st.mins) + ' min' : 'temporada ' + span + (roleOn ? ', como ' + esc((ROLE[p.group] || p.group).toLowerCase()) : '')) : 'sem score na passagem',
-          'Percentil do score mundo entre jogadores da mesma liga e função com valor de mercado parecido com o que foi pago (e idade parecida), na média das temporadas da passagem até esta (peso = minutos). 50 = produziu o esperado de quem vale o que foi pago') +
-      kpi('Valor hoje ÷ valor pago', fin(rv) ? xCell(rv) : '—', fin(rv) ? (rv >= 1.05 ? 'vale mais hoje do que o clube pagou' : rv > 0.95 ? 'vale hoje o que o clube pagou' : 'vale menos hoje do que o clube pagou') : 'sem valor de mercado',
-          'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor pago na contratação') +
-      (fin(ra) ? kpi('Valor hoje ÷ valor na chegada', xCell(ra), eur2(arr) + ' na chegada → ' + eur2(cur) + ' hoje',
-          'Valor de mercado' + (fin(v[5]) ? ' estimado' : '') + ' na temporada ÷ valor de mercado da Transfermarkt na data da contratação (a coluna "Valor saída ÷ chegada" da tabela de transferências)') : '') +
-      '</div>';
-    if (fin(rp)) h += '<p class="read-lead">O ' + esc(p.team) + ' pagou <b>' + eur2(b[0]) + '</b>. Jogadores que valem isso, da mesma função e com idade parecida, costumam ter score mundo <b>' + NF[0].format(st.paidExp) + '</b>; ' +
-      (many ? 'na passagem (' + span + ') ele teve em média <b>' + NF[0].format(st.score) + '</b>' : 'nesta temporada ele teve <b>' + NF[0].format(p.scoreAdj) + '</b>') + ': percentil <b>' + NF[0].format(rp) + '</b>, ' +
-      (rp >= 60 ? 'a compra entregou mais produção do que o preço costuma comprar.' : rp > 40 ? 'a produção ficou no que o preço costuma comprar.' : 'a produção ficou abaixo do que o preço costuma comprar (a compra pode ter apostado em potencial, liderança ou revenda, que a temporada não mede).') +
-      (many && fin(rs) ? ' Só nesta temporada' + (roleOn ? ', nos jogos como ' + esc((ROLE[p.group] || p.group).toLowerCase()) : '') + ', percentil ' + NF[0].format(rs) + '.' : '') + '</p>';
-    return h;
+    var v = fairAt(model, score, age, id);
+    return v ? [v, +id] : null;
   }
   // Produção pelo preço no navegador, igual a value.price_peers: os 60 jogadores da mesma liga e função (todas as
   // temporadas, com o mínimo de minutos) mais perto no ln(valor) e na idade, regressão local ponderada (tricúbica)
@@ -1654,178 +1620,101 @@
     if (!pv._view || pv._view === 'all' || !fin(seasonAdj(pv))) return pv;
     var q = Object.assign({}, pv), v = pv.val && pv.val.slice(), mods = D.market && D.market.models && D.market.models[pv.group];
     var age = ageAt(pv);
-    if (v && mods) { v[2] = fairAt(mods.liga, seasonAdj(pv), age, String(pv.comp)); v[3] = fairAt(mods.mundo, seasonAdj(pv), age, String(pv.comp)); }
+    if (v && mods) {
+      var home = homeFair(mods.liga, seasonAdj(pv), age, pv.comp);
+      v[2] = home && home[1] === pv.comp ? home[0] : null; v[3] = fairAt(mods.mundo, seasonAdj(pv), age, String(pv.comp));
+    }
     q.val = v;
-    var price = v && (fin(v[5]) ? v[5] : v[0]), fee = pv.buy && pv.buy[3] === 'compra' ? pv.buy[0] : null, pool = pricePeerPool(pv.comp, pv.group);
-    var a = fin(price) && price > 0 && fin(age) ? peerLocal(pool, Math.log(price), age, seasonAdj(pv), pv.id) : null;
-    var b = fin(fee) && fee > 0 && fin(age) ? peerLocal(pool, Math.log(fee), age, seasonAdj(pv), pv.id) : null;
-    q.vp = a || b ? [a ? a[0] : null, a ? a[1] : null, a ? a[2] : null, b ? b[0] : null, b ? b[1] : null] : null;
+    var price = v && priceOf(q);
+    var a = fin(price) && price > 0 && fin(age) ? peerLocal(pricePeerPool(pv.comp, pv.group), Math.log(price), age, seasonAdj(pv), pv.id) : null;
+    q.vp = a;
     return q;
   }
+  // preço do jogador na temporada: o estimado de hoje, se houver, ou o último oficial
+  function priceOf(q) { return q.val ? (fin(q.val[5]) ? q.val[5] : q.val[0]) : null; }
+  function ppBlock(p) {
+    var vp = p.vp;
+    if (!vp || !fin(vp[0])) return '';
+    var x = vp[0], role = (GROUPS[p.group] || p.group).toLowerCase(), score = seasonAdj(p);
+    var title = x >= 75 ? 'Rende bem mais do que custa' : x >= 60 ? 'Rende mais do que custa' : x > 40 ? 'Rende o esperado pelo preço' : x > 25 ? 'Rende menos do que custa' : 'Rende bem menos do que custa';
+    var cls = x >= 60 ? 'hi' : x > 40 ? '' : 'lo';
+    return '<div class="ppb"><h3 class="sub">Produção pelo preço</h3><p class="ppt ' + cls + '">' + title + '</p>' +
+      '<p class="pps">Supera <b>' + NF[0].format(x) + '%</b> dos ' + esc(role) + ' da liga com preço e idade parecidos.</p>' +
+      '<div class="ppg" role="img" aria-label="Percentil ' + NF[0].format(x) + ' de 100"><i class="' + cls + '" style="left:' + Math.max(1.5, Math.min(98.5, x)).toFixed(1) + '%"></i></div>' +
+      '<div class="ppl"><span>rende menos</span><span>esperado</span><span>rende mais</span></div>' +
+      '<p class="ppv"><span>Score na temporada <b>' + NF[0].format(score) + '</b></span><span>Esperado por esse preço <b>' + NF[0].format(vp[1]) + '</b></span></p></div>';
+  }
   function renderValue(p) {
-    var el = $('pValue'), mk = D.market || {}, v = p.val;
+    var el = $('pValue'), mk = D.market || {}, v = p.val || [], c = compOf(p), cur = priceOf(p), est = fin(v[5]), hasPrice = fin(cur) && cur > 0;
     $('pValueCard').hidden = !mk.linked;
     if (!mk.linked) return;
-    if (!v || !fin(v[0])) {
-      el.innerHTML = '<p class="read-lead">Sem valor de mercado nesta temporada: o jogador não foi encontrado na base aberta da Transfermarkt ' +
-        '(ela cobre o Brasileirão Série A e as ligas europeias, não a Série B) ou não tem valor perto do fim da temporada.</p>' + buyBlock(p);
-      $('pValueLegend').innerHTML = ''; $('pValueNote').textContent = '';
+    $('pValueLegend').innerHTML = '';
+    var mods = mk.models && mk.models[p.group], score = seasonAdj(p), age = ageAt(p), home = c ? c.name : 'mercado da liga', fair = v[2];
+    if (!fin(fair) && fin(v[3]) && mods) {
+      var h0 = homeFair(mods.liga, score, age, p.comp), hc = h0 && D.competitions.filter(function (x) { return x.id === h0[1]; })[0];
+      if (h0) { fair = h0[0]; home = hc.name; }
+    }
+    if (!hasPrice && !fin(v[3]) && !fin(fair)) {
+      el.innerHTML = '<p class="hint">Sem score suficiente nesta temporada (ou sem a idade) para calcular o valor.</p>';
       return;
     }
-    var role = (GROUPS[p.group] || p.group).toLowerCase(), role1 = (ROLE[p.group] || GROUPS[p.group] || p.group).toLowerCase(), c = compOf(p);
-    var d = v[1] ? v[1].slice(8, 10) + '/' + v[1].slice(5, 7) + '/' + v[1].slice(0, 4) : '';
-    function kpi(k, val, sub, title) { return '<div class="kpi"' + (title ? ' title="' + esc(title) + '"' : '') + '><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
-    var est = fin(v[5]), cur = est ? v[5] : v[0], vp = p.vp;
+    function kpi(k, val, sub, title) { return '<div class="kpi" title="' + esc(title) + '"><div class="k">' + k + '</div><div class="v">' + val + '</div><div class="s">' + sub + '</div></div>'; }
+    var sameHome = !c || home === c.name;
     var h = '<div class="kpis games-kpis">' +
-      (est ? kpi('Valor estimado hoje', eur2(v[5]), (fin(v[9]) && fin(v[10]) ? 'faixa ' + eurRange(v[9], v[10]) + ' · ' : '') + 'oficial ' + eur2(v[7]) + ' em ' + fdate(v[8]),
-                 'O último valor oficial da Transfermarkt é de ' + fdate(v[8]) + ' (a base aberta parou de atualizar). A estimativa parte dele e aplica o que o mercado costuma fazer depois com jogadores parecidos (produção, valor pela produção, idade, minutos, evolução sobre a temporada anterior). A faixa provável cobre 8 em cada 10 casos no teste com temporadas passadas: saltos grandes, como uma valorização de 5× em seis meses, ficam no topo dela ou acima') :
-       kpi('Valor de mercado', eur2(v[0]), d ? 'em ' + d : '', 'Último valor da Transfermarkt até 30 dias depois do fim da temporada')) +
-      kpi('Valor pela produção', fin(v[2]) ? eur2(v[2]) : '—', (c ? esc(c.name) : 'mercado da liga'),
-          'Quanto o mercado desta liga paga, em média, por um jogador da mesma função, com a mesma idade e o mesmo score mundo') +
-      kpi('No mercado de todas as ligas', fin(v[3]) ? eur2(v[3]) : '—', 'mesma produção e idade',
-          'Quanto valeria a mesma produção no mercado de todas as ligas carregadas; a diferença para o anterior é o desconto ou prêmio da liga') +
-      kpi('Produção pelo preço', vp && fin(vp[0]) ? ppCell(vp[0]) : '—', vp && fin(vp[0]) ? ppVerdict(vp[0]) : (fin(p.scoreAdj) ? 'poucos jogadores desta liga têm valor na base: sem comparação justa' : 'sem score nesta temporada'),
-          'Percentil do score mundo dele entre os ' + (vp && vp[2] || 60) + ' jogadores da mesma liga e função com valor de mercado e idade mais parecidos (todas as temporadas carregadas), descontado o que o preço e a idade já explicam. 50 = produz o esperado pelo que custa') +
-      '</div>';
-    var lead = '';
-    if (vp && fin(vp[0])) {
-      lead = 'Quem custa o mesmo que ele (' + eur2(cur) + (est ? ', estimado' + (fin(v[9]) && fin(v[10]) ? ', provavelmente entre ' + eur2(v[9]) + ' e ' + eur2(v[10]) : '') + '; o oficial de ' + fdate(v[8]) + ' é ' + eur2(v[7]) : '') + ')' +
-        ', jogando de ' + esc(role1) + (fin(p.age) ? ' com idade parecida' : '') + (c ? ' no ' + esc(c.name) : '') + ', costuma ter score mundo <b>' + NF[0].format(vp[1]) + '</b>; ele teve <b>' + NF[0].format(p.scoreAdj) + '</b>. ' +
-        'Produção pelo preço: percentil <b>' + NF[0].format(vp[0]) + '</b>, ' + ppVerdict(vp[0]) + '.' +
-        (fin(v[2]) ? ' Pelo outro lado da conta: um ' + esc(role1) + ' com esse score e essa idade vale em média ' + eur2(v[2]) + ' nesta liga' +
-          (v[2] < cur * 0.67 ? '; o preço dele está acima do típico para a produção, o que é comum em clube grande e em quem tem histórico ou potencial que a temporada não mostra.' : v[2] > cur * 1.5 ? '; o preço dele está abaixo do típico para a produção.' : '.') : '');
-      if (fin(v[3]) && fin(v[2]) && v[3] / v[2] >= 1.3) lead += ' No mercado de todas as ligas a mesma produção valeria ' + eur2(v[3]) + ': a liga dele paga menos pelo mesmo rendimento.';
+      (est ? kpi('Valor de mercado estimado', eur2(cur), (fin(v[9]) && fin(v[10]) ? 'entre ' + eurRange(v[9], v[10]).replace(' a ', ' e ') + '<br>' : '') + 'oficial: ' + eur2(v[7]) + ' em ' + fdate(v[8]),
+                 'Estimado a partir do último valor oficial da Transfermarkt; a faixa cobre 8 em cada 10 casos no teste')
+        : hasPrice ? kpi('Valor de mercado', eur2(cur), v[1] ? 'em ' + fdate(v[1]) : '', 'Último valor da Transfermarkt até 30 dias depois do fim da temporada')
+        : kpi('Valor de mercado', '—', 'sem preço na base', 'O jogador não tem valor da Transfermarkt perto desta temporada')) +
+      kpi('Valor pela produção', fin(fair) ? eur2(fair) : '—', 'mercado: ' + esc(home),
+          'Quanto esse mercado paga, em média, pela mesma função, idade e score' + (sameHome ? '' : '. A liga dele não tem preços suficientes na base, então a referência é ' + home)) +
+      kpi('Valor em todas as ligas', fin(v[3]) ? eur2(v[3]) : '—', 'mesma produção e idade', 'Quanto vale, em média, a mesma produção no mercado de todas as ligas carregadas') + '</div>';
+    if (!hasPrice && mods && (fin(fair) || fin(v[3]))) {
+      var m = fin(fair) ? mods.liga : mods.mundo, mid = fin(fair) ? fair : v[3], k = Math.exp(1.28 * m.sd);
+      if (fin(m.sd)) h += '<p class="hint">Estimativa só pela produção, com margem larga: ' + eurRange(mid / k, mid * k) + '.</p>';
     }
-    h += lead ? '<p class="read-lead">' + lead + '</p>' : '';
-    h += '<div class="chart value-chart" id="pValueChart"></div>';
-    h += buyBlock(p);
+    h += ppBlock(p);
+    if (hasPrice) h += '<div class="chart value-chart" id="pValueChart"></div>';
     el.innerHTML = h;
-    valueChart(p);
+    if (hasPrice) valueChart(p);
   }
+  // score da temporada × preço. A linha é o score esperado em cada preço, na idade do jogador: a mesma conta da
+  // produção pelo preço, então quem está acima dela produz mais do que custa.
   function valueChart(p) {
     var el = $('pValueChart'); if (!el) return;
-    function cv(q) { return fin(q.val[5]) ? q.val[5] : q.val[0]; }
-    var peers = D.players.filter(function (q) { return q.comp === p.comp && q.season === p.season && q.group === p.group && q.val && fin(cv(q)) && cv(q) > 0 && fin(q.scoreAdj); });
-    if (peers.length < 3) { el.innerHTML = '<p class="hint">Poucos ' + esc((GROUPS[p.group] || '').toLowerCase()) + ' com valor de mercado nesta competição para comparar.</p>'; return; }
-    var W = Math.max(320, el.clientWidth || 700), H = 300, m = { l: 40, r: 14, t: 12, b: 34 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
-    var vs = peers.map(cv), lo = Math.log10(Math.min.apply(null, vs)), hi = Math.log10(Math.max.apply(null, vs));
+    var ok = function (q) { return fin(priceOf(q)) && priceOf(q) > 0 && fin(seasonAdj(q)); };
+    var others = D.players.filter(function (q) { return q.id !== p.id && q.comp === p.comp && q.season === p.season && q.group === p.group && ok(q); });
+    if (others.length < 3 || !ok(p)) { el.innerHTML = ''; return; }
+    var W = Math.max(320, el.clientWidth || 700), H = 300, m = { l: 30, r: 14, t: 22, b: 34 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var vs = others.concat([p]).map(priceOf), lo = Math.log10(Math.min.apply(null, vs)), hi = Math.log10(Math.max.apply(null, vs));
     if (hi - lo < 0.5) { lo -= 0.25; hi += 0.25; }
     var pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
     var sx = function (v) { return m.l + (Math.log10(v) - lo) / (hi - lo) * iw; }, sy = function (s) { return m.t + (1 - s / 100) * ih; };
-    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Score mundo × valor de mercado dos ' + esc((GROUPS[p.group] || '').toLowerCase()) + '">';
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Score da temporada × valor de mercado dos ' + esc((GROUPS[p.group] || '').toLowerCase()) + '">';
     [0, 25, 50, 75, 100].forEach(function (y) { s += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + sy(y) + '" y2="' + sy(y) + '"/><text x="' + (m.l - 6) + '" y="' + (sy(y) + 4) + '" text-anchor="end">' + y + '</text>'; });
-    for (var e = Math.ceil(lo * 2) / 2; e <= hi; e += 0.5) {
-      var vv = Math.pow(10, e);
-      s += '<line class="gl" x1="' + sx(vv) + '" x2="' + sx(vv) + '" y1="' + m.t + '" y2="' + (H - m.b) + '"/><text x="' + sx(vv) + '" y="' + (H - m.b + 16) + '" text-anchor="middle">' + money(vv, 'EUR').replace(/^\S+ /, '') + '</text>';
-    }
-    s += '<text x="' + (m.l + iw / 2) + '" y="' + (H - 2) + '" text-anchor="middle">Valor de mercado (€, escala log) →</text>';
-    // curva: valor pela produção do mercado da liga, na idade do jogador
-    var model = D.market.models && D.market.models[p.group] && D.market.models[p.group].liga, age = p.val && p.age;
-    if (model && fin(p.age)) {
-      var path = '';
-      for (var sc = 0; sc <= 100; sc += 2) {
-        var f = fairAt(model, sc, p.age, String(p.comp));
-        if (f && Math.log10(f) >= lo && Math.log10(f) <= hi) path += (path ? 'L' : 'M') + sx(f).toFixed(1) + ' ' + sy(sc).toFixed(1);
-      }
-      if (path) s += '<path class="vfair" d="' + path + '"/>';
-    }
-    el._pts = [];
-    peers.forEach(function (q) {
-      if (q === p) return;
-      el._pts.push(q);
-      s += '<circle class="vpt" cx="' + sx(cv(q)).toFixed(1) + '" cy="' + sy(q.scoreAdj).toFixed(1) + '" r="4"/><circle class="hit" data-v="' + (el._pts.length - 1) + '" cx="' + sx(cv(q)).toFixed(1) + '" cy="' + sy(q.scoreAdj).toFixed(1) + '" r="9"/>';
+    [1e4, 3e4, 1e5, 3e5, 1e6, 3e6, 1e7, 3e7, 1e8, 3e8].forEach(function (vv) {
+      if (Math.log10(vv) < lo || Math.log10(vv) > hi) return;
+      s += '<line class="gl" x1="' + sx(vv) + '" x2="' + sx(vv) + '" y1="' + m.t + '" y2="' + (H - m.b) + '"/><text x="' + sx(vv) + '" y="' + (H - m.b + 16) + '" text-anchor="middle">' + (vv >= 1e6 ? vv / 1e6 + ' mi' : vv / 1e3 + ' mil') + '</text>';
     });
-    if (fin(p.scoreAdj)) {
-      el._pts.push(p);
-      s += '<circle class="vme" cx="' + sx(cv(p)).toFixed(1) + '" cy="' + sy(p.scoreAdj).toFixed(1) + '" r="7"/><circle class="hit" data-v="' + (el._pts.length - 1) + '" cx="' + sx(cv(p)).toFixed(1) + '" cy="' + sy(p.scoreAdj).toFixed(1) + '" r="11"/>';
+    s += '<text x="' + m.l + '" y="12">Score da temporada</text><text x="' + (W - m.r) + '" y="' + (H - 2) + '" text-anchor="end">Valor de mercado (€) →</text>';
+    var pool = pricePeerPool(p.comp, p.group), age = ageAt(p), path = '';
+    if (fin(age)) for (var i = 0; i <= 24; i++) {
+      var lv = lo + (hi - lo) * i / 24, e = peerLocal(pool, lv * Math.LN10, age, 0, p.id);
+      if (e) path += (path ? 'L' : 'M') + sx(Math.pow(10, lv)).toFixed(1) + ' ' + sy(Math.max(0, Math.min(100, e[1]))).toFixed(1);
     }
+    if (path) s += '<path class="vfair" d="' + path + '"/>';
+    el._pts = others.concat([p]);
+    el._pts.forEach(function (q, j) {
+      var me = q === p, at = '" cx="' + sx(priceOf(q)).toFixed(1) + '" cy="' + sy(seasonAdj(q)).toFixed(1) + '" r="';
+      s += '<circle class="' + (me ? 'vme' : 'vpt') + at + (me ? 7 : 4) + '"/><circle data-v="' + j + '" class="hit' + at + (me ? 11 : 9) + '"/>';
+    });
     el.innerHTML = s + '</svg>';
-    $('pValueLegend').innerHTML = '<span><i style="background:var(--s1)"></i>' + esc(p.name) + '</span><span><i style="background:var(--muted)"></i>' + esc((GROUPS[p.group] || '').toLowerCase()) + ' da competição</span>' +
-      (model ? '<span><i class="ln" style="border-top-color:var(--s2)"></i>Valor pela produção (' + (fin(p.age) ? p.age + ' anos' : '') + ')</span>' : '');
-    var pc = (D.predictive || []).filter(function (x) { return x.key === 'custo_beneficio'; })[0], pe = pc && pc.extra;
-    $('pValueNote').textContent = 'Cada ponto é um jogador da mesma função na mesma competição e temporada; a linha é o valor pela produção na idade dele. ' +
-      'Produção pelo preço: os ' + (p.vp && p.vp[2] || 60) + ' jogadores da mesma liga e função (temporadas desde 2022, ' + 900 + '+ min) mais perto dele no valor de mercado e na idade; uma regressão local do score contra preço e idade dá o score esperado no preço dele, e o percentil é o da diferença dele entre as diferenças dos vizinhos. ' +
-      'Não é mais a razão entre valor pela produção e valor de mercado: dentro de uma liga o score explica pouco do preço, então a razão saía baixa para quase todo jogador caro e alta para quase todo barato' +
-      (pe && pe.razao_antiga_por_quinto ? ' (de ' + NF[1].format(pe.razao_antiga_por_quinto[0]) + '× nos 20% mais baratos a ' + NF[1].format(pe.razao_antiga_por_quinto[4]) + '× nos 20% mais caros)' : '') +
-      (pe && pe.mediana_por_quinto_de_preco ? '; o percentil novo fica perto de 50 em todas as faixas de preço (medianas de ' + NF[0].format(Math.min.apply(null, pe.mediana_por_quinto_de_preco)) + ' a ' + NF[0].format(Math.max.apply(null, pe.mediana_por_quinto_de_preco)) + ')' : '') + '. ' +
-      'Valor pela produção: regressão por função, com todos os jogadores com valor de mercado e ' + 900 + '+ min, de ln(valor) contra score mundo, idade e liga' +
-      (model ? ' (explica ' + NF[0].format(100 * model.r2) + '% da variação do valor entre ' + model.n + ' temporadas de ' + esc((GROUPS[p.group] || '').toLowerCase()) + ', quase tudo pela diferença entre as ligas)' : '') +
-      '. Valor de mercado: Transfermarkt, pela base aberta dcaribou/transfermarkt-datasets (CC0), com valores até ' + (D.market.lastValue ? D.market.lastValue.slice(8, 10) + '/' + D.market.lastValue.slice(5, 7) + '/' + D.market.lastValue.slice(0, 4) : '—') +
-      (D.market.estimate && D.market.estimate.publicado ? '; na temporada em andamento, valor estimado a partir do último oficial (no teste com as temporadas ' + D.market.estimate.temporadas_teste.join(' e ') + ', erro típico de ' + NF[0].format(100 * D.market.estimate.err) + '% contra ' + NF[0].format(100 * D.market.estimate.errRepeat) + '% repetindo o valor antigo; a faixa provável é calibrada para cobrir 8 em cada 10 casos)' : '') +
-      '.';
+    $('pValueLegend').innerHTML = '<span><i style="background:var(--s1)"></i>' + esc(p.name) + '</span><span><i style="background:var(--muted)"></i>' + esc(cap1((GROUPS[p.group] || '').toLowerCase())) + ' da liga</span>' +
+      (path ? '<span><i class="ln" style="border-top-color:var(--s2)"></i>Esperado pelo preço (acima = rende mais)</span>' : '');
   }
   function valueTip(q) {
     return '<b>' + esc(q.name) + '</b> · ' + esc(q.team) + (fin(q.age) ? ' · ' + q.age + ' anos' : '') +
-      '<br>Valor ' + eur2(fin(q.val[5]) ? q.val[5] : q.val[0]) + (fin(q.val[5]) ? ' (estimado)' : '') + ' · score mundo ' + NF[0].format(q.scoreAdj) +
-      (q.vp && fin(q.vp[0]) ? '<br>Produção pelo preço ' + ppCell(q.vp[0]) + ' · esperado no preço ' + NF[0].format(q.vp[1]) : '');
-  }
-
-
-  // ---------- perfil: todas as transferências (arquivo m/<id>.json, campo t) ----------
-  // t = [data, de, para, valor pago em €, tipo, fonte, valor de mercado na chegada]
-  var KIND_TXT = { compra: '', 'sem custo': 'sem custo', emprestimo: 'empréstimo', 'nao divulgado': 'não divulgado' };
-  function dayDiff(a, b) { return Math.abs(new Date(a) - new Date(b)) / 864e5; }
-  // palavras do nome do clube sem acento nem siglas genéricas: "EC Bahia" e "Bahia" casam, "Botafogo" e "Bahia" não
-  var CLUB_STOP = { ec: 1, fc: 1, sc: 1, cf: 1, ac: 1, sd: 1, sl: 1, cd: 1, ca: 1, se: 1, rc: 1, as: 1, us: 1, ss: 1, afc: 1, club: 1, clube: 1, de: 1, do: 1, da: 1, the: 1, sport: 1, esporte: 1 };
-  function clubWords(n) {
-    return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w && !CLUB_STOP[w]; });
-  }
-  function sameClub(a, b) { var wb = clubWords(b); return clubWords(a).some(function (w) { return wb.indexOf(w) >= 0; }); }
-  function stintOf(p, t, rows) {
-    // temporadas carregadas em que a chegada ao time é esta transferência: a data bate com a chegada que o servidor
-    // achou para a temporada e o clube de origem também (os dois vêm das mesmas fontes de transferências). Assim uma
-    // volta de empréstimo na véspera da compra não leva a passagem do clube que comprou.
-    var rs = rows.filter(function (q) { return q.buy && dayDiff(q.buy[1], t[0]) <= 90 && (!t[1] || !q.buy[2] || sameClub(t[1], q.buy[2])); });
-    var mins = 0, sw = 0, ss = 0, fw = 0, fs = 0, bw = 0, bs = 0, be = 0, seasons = {};
-    rs.forEach(function (q) {
-      mins += q.mins; seasons[q.season] = 1;
-      if (fin(q.scoreAdj)) { sw += q.mins; ss += q.scoreAdj * q.mins; }
-      if (q.val && fin(q.val[2])) { fw += q.mins; fs += q.val[2] * q.mins; }
-      // produção pelo valor pago (value.py): percentil do score entre quem vale o que foi pago
-      if (q.vp && fin(q.vp[3])) { bw += q.mins; bs += q.vp[3] * q.mins; be += q.vp[4] * q.mins; }
-    });
-    var last = rs.slice().sort(function (a, b) { return b.season - a.season; })[0];
-    var lastVal = last && last.val ? (fin(last.val[5]) ? last.val[5] : last.val[0]) : null;
-    return { rows: rs, mins: mins, score: sw ? ss / sw : null, fair: fw ? fs / fw : null,
-             paidPct: bw ? bs / bw : null, paidExp: bw ? be / bw : null,
-             seasons: Object.keys(seasons).map(Number).sort(), lastVal: lastVal, lastEst: last && last.val && fin(last.val[5]) };
-  }
-  function renderTransfers(p) {
-    var card = $('pTransfersCard'), el = $('pTransfers'), d = GAMES[p.id];
-    if (!D.matchBase) { card.hidden = true; return; }
-    card.hidden = false;
-    if (d === 'loading' || d === undefined) { el.innerHTML = '<p class="hint">Carregando…</p>'; $('pTransfersNote').textContent = ''; return; }
-    var ts = (d && d.t) || [];
-    if (!ts.length) { el.innerHTML = '<p class="hint">Sem transferências registradas para ele nas fontes (desde 2010).</p>'; $('pTransfersNote').textContent = ''; return; }
-    var rows = D.players.filter(function (q) { return q.id === p.id; });
-    var paid = 0, nPaid = 0, sold = 0, nSold = 0;
-    var body = ts.map(function (t, i) {
-      var st = stintOf(p, t, rows), next = ts[i + 1], fee = t[4] === 'compra' && fin(t[3]) ? t[3] : null;
-      if (fee) { paid += fee; nPaid++; }
-      var exitVal = next ? next[6] : st.lastVal, exitTxt;
-      if (next) {
-        var nf = next[4] === 'compra' && fin(next[3]) ? next[3] : null;
-        exitTxt = 'para ' + esc(next[2]) + (nf ? ' por <b>' + eur2(nf) + '</b>' + (fee ? ' (' + xCell(nf / fee) + ' o pago)' : '') : KIND_TXT[next[4]] ? ' (' + KIND_TXT[next[4]] + ')' : '');
-        if (nf && fee) { sold += nf; nSold++; }
-      } else exitTxt = '<span class="dim">atual</span>';
-      var stTxt = st.rows.length ? st.seasons.join('–').replace(/(\d{4})–.*–(\d{4})/, '$1–$2') + ' · ' + fmt('mins', st.mins) + ' min' + (fin(st.score) ? ' · score ' + NF[0].format(st.score) : '')
-        : '<span class="dim">sem temporadas carregadas</span>';
-      var prodTxt = fee && fin(st.paidPct) ? ppCell(st.paidPct) : '<span class="dim">—</span>';
-      var gain = fin(exitVal) && fin(t[6]) && t[6] > 0 ? exitVal / t[6] : null;
-      return '<tr><td>' + fdate(t[0]) + '</td><td class="l">' + (t[1] ? esc(t[1]) + ' → ' : '') + '<b>' + esc(t[2]) + '</b></td>' +
-        '<td>' + (fee ? '<b>' + eur2(fee) + '</b>' : '<span class="dim">' + (KIND_TXT[t[4]] || '—') + '</span>') + '</td>' +
-        '<td>' + (fin(t[6]) ? eur2(t[6]) : '<span class="dim">—</span>') + '</td>' +
-        '<td class="l">' + stTxt + '</td><td title="Percentil da produção na passagem entre quem vale o que foi pago (média das temporadas, peso = minutos)">' + prodTxt + '</td>' +
-        '<td title="Valor de mercado na saída' + (next ? '' : ' (hoje' + (st.lastEst ? ', estimado' : '') + ')') + ' ÷ valor de mercado na chegada">' + (fin(gain) ? xCell(gain) : '<span class="dim">—</span>') + '</td>' +
-        '<td class="l">' + exitTxt + '</td></tr>';
-    }).reverse().join('');
-    var lead = nPaid ? '<p class="read-lead">' + nPaid + ' transferência' + (nPaid > 1 ? 's' : '') + ' com valor pago, somando <b>' + eur2(paid) + '</b>' +
-      (nSold ? (nSold > 1 ? '; nas ' + nSold + ' em que ele também saiu vendido, as revendas somaram <b>' : '; na que terminou em venda, a revenda foi de <b>') + eur2(sold) + '</b>' : '') + '.</p>' : '';
-    el.innerHTML = lead + '<div class="table-wrap"><table class="rank splits transfers"><thead><tr><th>Data</th><th class="l">Transferência</th><th>Pago</th><th title="Valor de mercado (Transfermarkt) na data da transferência">Valor na chegada</th>' +
-      '<th class="l">Passagem</th><th title="Percentil da produção na passagem entre jogadores da mesma liga, função e idade que valem o que foi pago">Produção pelo pago</th><th title="Valor de mercado na saída (ou hoje, na passagem atual) ÷ valor de mercado na chegada">Valor saída ÷ chegada</th><th class="l">Saída</th></tr></thead><tbody>' + body + '</tbody></table></div>';
-    $('pTransfersNote').textContent = 'Mais recente primeiro. Passagem: temporadas carregadas (Brasileirão, Série B e as ligas europeias, desde 2022) em que ele chegou ao clube por essa transferência; mudanças entre categorias de base ficam de fora. ' +
-      'Produção pelo pago: percentil do score dele na passagem entre jogadores da mesma liga, função e idade que valem o que foi pago (50 = o que esse preço costuma comprar; acima, a compra entregou mais). Valor saída ÷ chegada: valor de mercado na saída, ou hoje na passagem atual, sobre o valor de mercado na chegada (não sobre o valor pago). ' +
-      'Saída: a transferência seguinte, com o valor da revenda quando divulgado. Fontes: Transfermarkt (base aberta, até 07/2026) e API-Football (janelas seguintes); empréstimos e voltas de empréstimo aparecem como chegadas sem custo.';
+      '<br>Valor ' + eur2(priceOf(q)) + (fin(q.val[5]) ? ' (estimado)' : '') + ' · score da temporada ' + NF[0].format(seasonAdj(q)) +
+      (q.vp && fin(q.vp[0]) ? '<br>' + cap1(ppVerdict(q.vp[0])) + ' (esperado ' + NF[0].format(q.vp[1]) + ')' : '');
   }
 
   // ---------- perfil: jogo a jogo (arquivo m/<id>.json, baixado só quando o perfil abre) ----------
@@ -1931,9 +1820,7 @@
     gamesChart(p, rows, all.rating);
     $('pGamesLegend').innerHTML = '<span><i style="background:var(--s1)"></i>Nota no jogo (titular)</span><span><i style="background:var(--s1);opacity:.4"></i>Entrou do banco</span>' +
       '<span><i class="ln" style="border-top-color:var(--s2)"></i>Média dos últimos 5</span>';
-    $('pGamesNote').textContent = 'Terços: posição do adversário na tabela final da competição (pontos por jogo). Saldo em campo: a API dá os minutos jogados, não a hora da troca, ' +
-      'então o titular conta do início até os minutos jogados e o reserva dos (90 − minutos) até o fim; expulsões e lesões no meio do jogo bagunçam um pouco a conta. ' +
-      'O xG só existe por partida inteira, então não dá para separar o xG com ele em campo: o card mostra o xG do time nos jogos em que ele entrou.';
+    $('pGamesNote').textContent = 'Terços: posição do adversário na tabela final. xG do time nos jogos em que ele entrou.';
   }
   function gamesChart(p, rows, avg) {
     var el = $('pGamesChart'); if (!el) return;

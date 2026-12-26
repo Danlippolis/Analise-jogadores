@@ -540,7 +540,8 @@ def run(conn: psycopg.Connection, today: date | None = None) -> dict:
         for (group, kind), m in models.items():
             b = m["beta"]
             coef = {"a": b[0], "score": b[1] / 10, "age": b[2], "age2": b[3] / 10, "center": 25, "sd": m["sd"],
-                    "league": {str(c): b[3 + i] for i, c in enumerate(m["comps"][1:], start=1)} if m["comps"] else None}
+                    "league": {str(c): b[3 + i] for i, c in enumerate(m["comps"][1:], start=1)} if m["comps"] else None,
+                    "base": str(m["comps"][0]) if m["comps"] else None}   # liga de referência (desvio zero)
             conn.execute("""INSERT INTO mart.value_model (position_group, kind, n, r2, coef) VALUES (%s, %s, %s, %s, %s)""",
                          (group, kind, m["n"], round(m["r2"], 3), Jsonb(coef)))
         conn.execute("DELETE FROM mart.predictive_check WHERE check_key IN ('valor_mercado', 'valor_estimado', 'custo_beneficio')")
