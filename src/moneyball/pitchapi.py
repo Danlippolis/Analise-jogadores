@@ -41,6 +41,7 @@ from .market import name_score, words
 
 log = logging.getLogger(__name__)
 BASE_URL = "https://api.pitchapi.dev/v1"
+MAX_PAUSE = 120         # Retry-After maior que isto (s) não é o limite por minuto, é a cota do dia: para a rodada
 SOURCE = "pitchapi"
 RETRY_DAYS = 7          # partida sem análise: tenta de novo até 7 dias depois do jogo
 NAME_MIN = 0.5          # metade das palavras do nome em comum (a menor das duas listas)
@@ -62,7 +63,7 @@ class PitchError(RuntimeError):
 
 
 class Budget(PitchError):
-    """Acabou o teto de pedidos desta rodada."""
+    """Acabou o teto de pedidos desta rodada ou a cota do dia."""
 
 
 @dataclass
@@ -73,6 +74,7 @@ class PitchApi:
     timeout: float = 30.0
     requests_used: int = 0
     transport: httpx.BaseTransport | None = field(default=None, repr=False)   # para testes
+    _over: str | None = field(default=None, repr=False)     # cota do dia esgotada: nenhum pedido a mais
     _last: float = field(default=0.0, repr=False)
     _client: httpx.Client | None = field(default=None, repr=False)
 
@@ -92,6 +94,8 @@ class PitchApi:
 
     def get(self, path: str, **params: Any) -> Any:
         """GET com ritmo, até 4 tentativas em 429/5xx/rede (respeita Retry-After) e o envelope {"data"|"error"}."""
+        if self._over:
+            raise Budget(self._over)
         if self.requests_used >= self.max_requests:
             raise Budget(f"teto de {self.max_requests} pedidos desta rodada")
         for attempt in range(4):
@@ -109,8 +113,12 @@ class PitchApi:
             if r.status_code == 429 or r.status_code >= 500:
                 ra = r.headers.get("Retry-After")
                 pause = float(ra) if ra and ra.replace(".", "", 1).isdigit() else 2.0 * (attempt + 1)
+                if r.status_code == 429 and pause > MAX_PAUSE:
+                    self._over = f"cota do dia esgotada, volta em {pause / 3600:.1f} h"
+                    log.warning("PitchAPI: %s; o que falta fica para a próxima rodada", self._over)
+                    raise Budget(self._over)
                 log.warning("%s: HTTP %s, espera %.0f s", path, r.status_code, pause)
-                time.sleep(min(pause, 120))
+                time.sleep(min(pause, MAX_PAUSE))
                 continue
             try:
                 body = r.json()

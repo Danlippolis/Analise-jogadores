@@ -120,6 +120,22 @@ def test_client_envelope_retry_and_budget(monkeypatch):
         api.get("/leagues")
 
 
+def test_client_stops_when_the_daily_quota_is_over(monkeypatch):
+    """Cota do dia: a espera pedida é de horas. Para na hora e não gasta a rodada insistindo partida a partida."""
+    slept, calls = [], []
+    monkeypatch.setattr(pa.time, "sleep", slept.append)
+
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(429, headers={"Retry-After": "26319"}, json={"error": {"code": "DAILY_QUOTA_EXCEEDED"}})
+
+    api = _client(handler)
+    for _ in range(3):
+        with pytest.raises(pa.Budget):
+            api.get("/matches/m_1/players")
+    assert len(calls) == 1 and api.requests_used == 1 and not [s for s in slept if s > 1]
+
+
 # ---------------------------------------------------------------- ponta a ponta no Postgres
 
 URL = os.environ.get("TEST_DATABASE_URL")
