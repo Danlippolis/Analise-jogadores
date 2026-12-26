@@ -869,6 +869,9 @@ def test_value_for_production(conn, monkeypatch):
         if fair and ratio:
             assert abs(ratio - fair / v) < 0.01
     assert count(conn, "SELECT count(*) FROM mart.value_model") >= 1
+    # a página usa a liga de referência (sem desvio) para achar em que mercado calcular o valor
+    bases = conn.execute("SELECT coef->>'base', coef->'league' FROM mart.value_model WHERE kind = 'liga'").fetchall()
+    assert bases and all(b and b not in lg for b, lg in bases)
 
 
 def test_value_regression_recovers_slope():
