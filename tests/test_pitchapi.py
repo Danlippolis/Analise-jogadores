@@ -336,15 +336,16 @@ def test_sync_end_to_end(conn, tmp_path):
         res4 = pa.sync(conn, api)
     assert "blocked_since" in res4["shots"] and not any(c.endswith("/shots") for c in fake.calls)
     out = tmp_path / "data.json"
-    # característica de jogo chega à página (a base falsa é pequena demais para ter alguma)
-    who = conn.execute("SELECT player_id, competition_id, season FROM mart.player_season LIMIT 1").fetchone()
-    conn.execute("""INSERT INTO mart.player_trait VALUES (%s, %s, %s, 'passador', 91.2, '[["passes90", 62.4, 41.2]]')""", who)
     export.write(conn, out)
     data = json.loads(out.read_text())
     assert "prog_passes90" in [m["key"] for m in data["metrics"]] and "npxg90" in [m["key"] for m in data["metrics"]]
     assert any(v[3] for v in data["teamStyle"].values())
     assert sum(p["flt"][2] for p in data["players"] if p.get("flt")) == len(full)
-    assert [p["tr"] for p in data["players"] if (p["id"], p["comp"], p["season"]) == who] == [[["passador", 91, [["passes90", 62.4, 41.2]]]]]
+    # característica de jogo chega à página (a base falsa é pequena demais para ter alguma: entra à mão, sem recalcular)
+    who = conn.execute("SELECT player_id, competition_id, season FROM mart.player_season LIMIT 1").fetchone()
+    conn.execute("""INSERT INTO mart.player_trait VALUES (%s, %s, %s, 'passador', 91.2, '[["passes90", 62.4, 41.2]]')""", who)
+    page = export.pack(export.build(conn, refresh=False))
+    assert [p["tr"] for p in page["players"] if (p["id"], p["comp"], p["season"]) == who] == [[["passador", 91, [["passes90", 62.4, 41.2]]]]]
     assert data["traits"]["list"]["passador"][0] == "Passador" and "offsides90" in data["traits"]["extra"]
     # nível: o score passa a ser o nível (level.py); a temporada fica em ss
     assert conn.execute("SELECT count(*) FROM mart.player_level").fetchone()[0] > 0
