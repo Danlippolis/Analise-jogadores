@@ -1,7 +1,7 @@
 -- Ensaio (workflow probe): cobertura, repetição e exemplos das características de jogo (traits.py).
 \echo repeticao de um ano para o outro
-SELECT key AS traco, value->>'pares' AS pares, value->>'corr' AS corr, value->>'mantem_pct' AS mantem_pct, value->>'publica' AS publica
-FROM etl.setting s CROSS JOIN LATERAL jsonb_each(s.value::jsonb) WHERE s.key = 'trait_test' ORDER BY (value->>'corr')::numeric DESC NULLS LAST;
+SELECT t.key AS traco, t.value->>'pares' AS pares, t.value->>'corr' AS corr, t.value->>'mantem_pct' AS mantem_pct, t.value->>'publica' AS publica
+FROM etl.setting s CROSS JOIN LATERAL jsonb_each(s.value::jsonb) t WHERE s.key = 'trait_test' ORDER BY (t.value->>'corr')::numeric DESC NULLS LAST;
 \echo campos detalhados por jogo
 SELECT c.name, c.country, f.season, count(DISTINCT fixture_id) AS jogos,
        round(sum(offsides)::numeric / count(DISTINCT fixture_id), 1) AS imped, round(sum(touches_box)::numeric / count(DISTINCT fixture_id), 1) AS toques_area,

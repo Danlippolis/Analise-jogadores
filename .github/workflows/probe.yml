@@ -95,3 +95,14 @@ jobs:
           PITCHAPI_MAX_REQUESTS: "5000"
       - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -x -f scripts/rehearse_adv.sql
       - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/rehearse_traits.sql
+      - run: |
+          python -m moneyball export --out /tmp/data.json
+          ls -l /tmp/data.json && gzip -c /tmp/data.json | wc -c
+          python - <<'PY'
+          import json
+          d = json.load(open('/tmp/data.json'))
+          comp = {(c['id'], c['season']): c['name'] + ' ' + str(c['country']) for c in d['competitions']}
+          ps = sorted((p for p in d['players'] if p['season'] == 2026 and 'Brazil' in comp[(p['comp'], 2026)]), key=lambda p: -(p.get('score') or 0))
+          for p in ps[:60]:
+              print(p['name'], '|', p['team'], '|', comp[(p['comp'], 2026)], '|', p['group'], '|', ', '.join(f"{t[0]} {t[1]}" for t in p.get('tr', [])))
+          PY
