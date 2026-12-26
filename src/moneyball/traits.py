@@ -35,22 +35,23 @@ MIN_GROUP = 5
 
 FIELD = ("cb", "fb", "dm", "b2b", "am", "w", "st")
 ATT = ("am", "w", "st")
+NOT_CB = tuple(r for r in FIELD if r != "cb")   # "Criativo" num zagueiro seria só passar um pouco dos outros zagueiros
 
 # chave: (nome, frase, funções, {medida: peso}, medida obrigatória)
 TRAITS: dict[str, tuple] = {
-    "profundidade": ("Ataca a profundidade", "Corre nas costas da defesa (indício: impedimentos e contra-ataques)", ATT,
+    "profundidade": ("Ataca a profundidade", "Corre nas costas da defesa (indício: impedimentos e contra-ataques)", ("w", "st"),
                      {"offsides90": .7, "fast_shots90": .3}, "offsides90"),
     "area": ("Presença de área", "Recebe e finaliza muito dentro da área", ("b2b", *ATT),
              {"touches_box90": .6, "box_shots90": .4}, None),
-    "finaliza": ("Finaliza muito", "Busca o chute mais que os outros da função", FIELD, {"shots90": .6, "npxg90": .4}, None),
-    "chute_fora": ("Chuta de fora", "Arrisca de fora da área", FIELD, {"out_shots90": 1}, None),
-    "criativo": ("Criativo", "Cria chances para os companheiros", FIELD,
+    "finaliza": ("Finaliza muito", "Busca o chute mais que os outros da função", NOT_CB, {"shots90": .6, "npxg90": .4}, None),
+    "chute_fora": ("Chuta de fora", "Arrisca de fora da área", NOT_CB, {"out_shots90": 1}, None),
+    "criativo": ("Criativo", "Cria chances para os companheiros", NOT_CB,
                  {"key_passes90": .5, "sca_open90": .2, "xag90": .2, "through90": .1}, None),
     "passador": ("Passador", "Participa muito da construção, com passes para a frente", FIELD,
-                 {"passes90": .5, "prog_passes90": .3, "line_breaking90": .2}, None),
-    "bola_longa": ("Bola longa", "Acerta muitos lançamentos", FIELD, {"long_balls90": 1}, None),
+                 {"passes90": .6, "prog_passes90": .4}, None),
+    "bola_longa": ("Bola longa", "Acerta muitos lançamentos", ("cb", "fb", "dm", "b2b", "am"), {"long_balls90": 1}, None),
     "cruzador": ("Cruzador", "Cruza muito para a área", ("fb", "b2b", "am", "w"), {"crosses90": 1}, None),
-    "driblador": ("Driblador", "Vai para cima e passa pelo marcador", FIELD, {"dribbles90": .7, "dribble_pct": .3}, None),
+    "driblador": ("Driblador", "Vai para cima e passa pelo marcador", NOT_CB, {"dribbles90": .7, "dribble_pct": .3}, None),
     "conduz": ("Conduz a bola", "Leva o time à frente com a bola no pé", FIELD,
                {"prog_carries90": .4, "carries_final3_90": .4, "carries_box90": .2}, None),
     "aereo": ("Forte pelo alto", "Disputa e ganha muitas bolas aéreas", FIELD, {"aerials_won90": .6, "aerial_pct": .4}, None),
@@ -70,7 +71,7 @@ EXTRA = {
     "offsides90": ("Impedimentos /90", "per90"), "fast_shots90": ("Finalizações em contra-ataque /90", "per90"),
     "touches_box90": ("Toques na área adversária /90", "per90"), "box_shots90": ("Finalizações na área /90", "per90"),
     "out_shots90": ("Finalizações de fora da área /90", "per90"), "through90": ("Passes em profundidade /90", "per90"),
-    "line_breaking90": ("Passes que quebram linhas /90", "per90"), "long_balls90": ("Bolas longas certas /90", "per90"),
+    "long_balls90": ("Bolas longas certas /90", "per90"),
     "crosses90": ("Cruzamentos /90", "per90"), "carries_box90": ("Conduções até a área /90", "per90"),
     "gk_claims90": ("Saídas em bolas aéreas /90", "per90"), "gk_launch_pct": ("Reposições longas (%)", "rate"),
 }
@@ -118,12 +119,11 @@ def _load(conn: psycopg.Connection) -> tuple[dict, dict]:
                   sum(gk_claims), sum(minutes) FILTER (WHERE gk_claims IS NOT NULL)
            FROM core.player_match_advanced a JOIN core.fixture f USING (fixture_id)
            WHERE a.minutes > 0 GROUP BY 1, 2, 3"""))
-    per90(("offsides90", "touches_box90", "long_balls90", "line_breaking90"), conn.execute(
+    per90(("offsides90", "touches_box90", "long_balls90"), conn.execute(
         """SELECT d.player_id, f.competition_id, f.season,
                   sum(offsides), sum(a.minutes) FILTER (WHERE offsides IS NOT NULL),
                   sum(touches_box), sum(a.minutes) FILTER (WHERE touches_box IS NOT NULL),
-                  sum(long_balls), sum(a.minutes) FILTER (WHERE long_balls IS NOT NULL),
-                  sum(line_breaking), sum(a.minutes) FILTER (WHERE line_breaking IS NOT NULL)
+                  sum(long_balls), sum(a.minutes) FILTER (WHERE long_balls IS NOT NULL)
            FROM core.player_match_detail d JOIN core.player_match_advanced a USING (fixture_id, player_id)
            JOIN core.fixture f USING (fixture_id) WHERE a.minutes > 0 GROUP BY 1, 2, 3"""))
     per90(("box_shots90", "out_shots90", "fast_shots90"), conn.execute(

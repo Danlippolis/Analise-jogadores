@@ -34,6 +34,13 @@ def test_depth_needs_offsides():
     assert traits.score(roles, feats)[((19, 1, 2026), "profundidade")][0] == 100
 
 
+def test_center_back_is_not_called_creative():
+    roles, feats = _base(role="cb")
+    for k in feats:
+        feats[k]["key_passes90"] = (k[0], k[0])
+    assert {k[1] for k in traits.score(roles, feats)} == {"passador"}
+
+
 def test_only_repeatable_traits_are_published():
     n = 80
     roles = {(i, 1, s): "dm" for i in range(n) for s in (2025, 2026)}

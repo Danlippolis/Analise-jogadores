@@ -3,10 +3,7 @@
 ALTER TABLE core.player_match_detail
   ADD COLUMN offsides      smallint,
   ADD COLUMN touches_box   smallint,   -- toques na área adversária
-  ADD COLUMN long_balls    smallint,   -- bolas longas certas
-  ADD COLUMN line_breaking smallint,   -- passes que quebram linhas
-  ADD COLUMN recoveries    smallint,
-  ADD COLUMN sprints       smallint;
+  ADD COLUMN long_balls    smallint;   -- bolas longas certas
 
 -- baixa de novo só as partidas que têm a estatística detalhada (a Série B não tem)
 UPDATE core.pitch_match SET detail_status = NULL

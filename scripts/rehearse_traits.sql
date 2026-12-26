@@ -5,8 +5,7 @@ FROM etl.setting s CROSS JOIN LATERAL jsonb_each(s.value::jsonb) t WHERE s.key =
 \echo campos detalhados por jogo
 SELECT c.name, c.country, f.season, count(DISTINCT fixture_id) AS jogos,
        round(sum(offsides)::numeric / count(DISTINCT fixture_id), 1) AS imped, round(sum(touches_box)::numeric / count(DISTINCT fixture_id), 1) AS toques_area,
-       round(sum(long_balls)::numeric / count(DISTINCT fixture_id), 1) AS longas, round(sum(line_breaking)::numeric / count(DISTINCT fixture_id), 1) AS quebra_linha,
-       round(sum(recoveries)::numeric / count(DISTINCT fixture_id), 1) AS recup, round(sum(sprints)::numeric / count(DISTINCT fixture_id), 1) AS sprints
+       round(sum(long_balls)::numeric / count(DISTINCT fixture_id), 1) AS longas
 FROM core.player_match_detail d JOIN core.fixture f USING (fixture_id) JOIN core.competition c USING (competition_id) GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 \echo tracos por jogador (quem tem o minimo de minutos)
 SELECT s.season, c.name, c.country, count(*) AS jogadores, round(avg(coalesce(t.n, 0)), 1) AS media, round(100.0 * avg((t.n IS NULL)::int)) AS pct_sem_traco

@@ -342,9 +342,7 @@ DETAIL = {"dribbled_past": "dribbled_past", "errors_goal": "errors_led_to_goal",
           "own_goals": "owngoal"}
 # campos das características de jogo -> (chave, chave que prova que a partida traz o campo): sem a prova fica NULL
 DETAIL_STYLE = {"offsides": ("Offsides", "touches_opp_box"), "touches_box": ("touches_opp_box", "touches_opp_box"),
-                "long_balls": ("long_balls_accurate", "long_balls_accurate"),
-                "line_breaking": ("line_breaking_passes", "line_breaking_passes"), "recoveries": ("recoveries", "recoveries"),
-                "sprints": ("physical_metrics_number_of_sprints", "physical_metrics_number_of_sprints")}
+                "long_balls": ("long_balls_accurate", "long_balls_accurate")}
 
 
 def team_row(t: dict) -> dict:

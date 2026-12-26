@@ -290,8 +290,8 @@ def test_sync_end_to_end(conn, tmp_path):
         (len(full), len(full), 0)
     assert conn.execute("SELECT count(*) FROM raw.api_response WHERE endpoint = 'detail'").fetchone()[0] == 0
     # campo que a partida traz: ausente é zero (impedimentos); que ela não traz: NULL (bolas longas)
-    assert conn.execute("""SELECT sum(offsides), count(offsides) = count(*), max(touches_box) > 0, count(long_balls), count(sprints)
-                           FROM core.player_match_detail""").fetchone() == (2 * len(full), True, True, 0, 0)
+    assert conn.execute("""SELECT sum(offsides), count(offsides) = count(*), max(touches_box) > 0, count(long_balls)
+                           FROM core.player_match_detail""").fetchone() == (2 * len(full), True, True, 0)
     db.refresh_mart(conn)
     row = conn.execute("""SELECT pm.value, d.dribbled_past * 90.0 / d.minutes FROM mart.player_metric pm
                           JOIN mart.player_detail d USING (player_id, competition_id, season)

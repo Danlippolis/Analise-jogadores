@@ -100,7 +100,7 @@ Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`,
 
 - **Teste:** traço de estilo se repete. Só é publicada a característica com correlação de pelo menos 0,4 de um ano para o outro no mesmo jogador, competição e função (`etl.setting` → `trait_test`).
 - **Limite:** nenhuma das fontes dá a movimentação sem bola. "Ataca a profundidade" é um indício, por impedimentos e finalizações em contra-ataque.
-- **Cobertura:** cruzamentos, conduções, finalizações por zona e campos detalhados só existem nas temporadas da PitchAPI (2025 em diante); impedimentos, toques na área, bolas longas e passes que quebram linhas não existem na Série B. Sem dado, a característica não é avaliada.
+- **Cobertura:** cruzamentos, conduções, finalizações por zona e campos detalhados só existem nas temporadas da PitchAPI (2025 em diante); impedimentos, toques na área e bolas longas não existem na Série B. Sem dado, a característica não é avaliada.
 
 ### Leitura da temporada (perfil)
 
