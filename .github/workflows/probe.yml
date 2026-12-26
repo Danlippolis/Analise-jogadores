@@ -6,7 +6,7 @@ on:
       probe:
         description: "o que sondar"
         type: choice
-        options: [transfers, erros, ensaio]
+        options: [transfers, erros, tracos, ensaio]
         default: transfers
       leagues:
         description: "ligas para sondar o /transfers"
@@ -40,6 +40,26 @@ jobs:
         env:
           PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
+  # só consulta uma cópia do banco
+  tracos:
+    if: inputs.probe == 'tracos'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: pg, POSTGRES_DB: moneyball }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:pg@localhost:5432/moneyball
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/dbbackup.sh restore
+        env:
+          DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
+          GH_TOKEN: ${{ github.token }}
+      - run: psql "$DATABASE_URL" -f scripts/probe_traits.sql
   # roda a carga da PitchAPI e o recálculo numa cópia do banco: não salva a cópia nem publica a página
   ensaio:
     if: inputs.probe == 'ensaio'
