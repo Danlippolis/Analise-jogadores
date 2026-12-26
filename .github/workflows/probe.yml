@@ -3,6 +3,11 @@ name: probe
 on:
   workflow_dispatch:
     inputs:
+      probe:
+        description: "o que sondar"
+        type: choice
+        options: [transfers, erros]
+        default: transfers
       leagues:
         description: "ligas para sondar o /transfers"
         default: "71 72 39 140"
@@ -10,6 +15,7 @@ permissions:
   contents: read
 jobs:
   transfers:
+    if: inputs.probe == 'transfers'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,4 +26,17 @@ jobs:
       - run: python scripts/probe_transfers.py ${{ inputs.leagues }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
+  erros:
+    if: inputs.probe == 'erros'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python scripts/probe_errors.py 20
+        env:
+          PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
