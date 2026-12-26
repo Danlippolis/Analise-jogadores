@@ -1418,7 +1418,7 @@
     if (!fin(p.scoreAdj)) {
       el.innerHTML = '<p class="read-lead">Sem score nesta temporada: com ' + fmt('mins', p.mins) + ' min a amostra é pequena demais para o score ser confiável. ' +
         'O score só aparece a partir de <b>' + D.settings.scoreMinMinutes + ' min</b>, a minutagem em que ele se mostrou estável de um ano para o outro ' +
-        '(o card "O score prevê o ano seguinte?" no fim do ranking mostra o teste). Os números da temporada continuam na tabela de métricas.</p>';
+        '(o teste está na documentação do score, no repositório). Os números da temporada continuam na tabela de métricas.</p>';
       return;
     }
     var ws = D.weights[p.group] || [], tot = ws.reduce(function (a, w) { return a + w[1]; }, 0);
@@ -1457,7 +1457,7 @@
         ? '<p class="read-lead">Ele jogou em mais de uma função, então o score junta a nota de cada uma, pesada pelos minutos: ' + list + '. ' +
           (p.base && fin(p.base[0]) ? 'Julgado só como ' + esc(ROLE[(p._orig || p).group] || (p._orig || p).group).toLowerCase() + ' na temporada inteira, ficaria em ' + NF[0].format(p.base[0]) + '. ' : '') +
           'Cada função é comparada com os jogadores dela e usa os pesos dela. Nos jogos em que entrou do banco a escalação não diz a casa, então eles contam na função principal.</p>'
-        : '<p class="hint">Por função de cada jogo: ' + list + '. É só informativo: o score combinado ainda não entra na conta porque não previu o ano seguinte tão bem quanto o de uma função só (card "O score prevê o ano seguinte?").</p>';
+        : '<p class="hint">Por função de cada jogo: ' + list + '. É só informativo: o score combinado ainda não entra na conta porque não previu o ano seguinte tão bem quanto o de uma função só (documentação do score, no repositório).</p>';
     }
     var up = parts.filter(function (x) { return x.c > 0.5; }), down = parts.filter(function (x) { return x.c < -0.5; }).reverse();
     if (up.length) lead += 'O que mais puxou para cima: ' + up.slice(0, 3).map(function (x) { return esc(label(x.k).toLowerCase()) + ' (' + sgn(x.c, 1) + ')'; }).join(', ') + '. ';
@@ -1907,145 +1907,9 @@
       (fin(r[11]) && fin(r[12]) ? '<br><span class="m">xG do jogo ' + NF[2].format(r[11]) + ' × ' + NF[2].format(r[12]) + '</span>' : '');
   }
 
-  // ---------- validação preditiva: o score de um ano prevê o seguinte? ----------
-  function renderPredictive() {
-    var v = (D.predictive || []).filter(function (x) { return fin(x.value); });
-    $('predCard').hidden = !v.length;
-    if (!v.length) return;
-    function bar(label, val, main, n) {
-      return '<div class="bar-row"><span>' + esc(label) + (n ? ' <small>(' + NF[0].format(n) + ')</small>' : '') + '</span><span class="track">' + (fin(val) ? '<i class="fill" style="width:' + (100 * Math.max(0, val)).toFixed(0) +
-        '%;background:' + (main ? 'var(--s1)' : 'var(--neutral)') + '"></i>' : '') + '</span><span class="num"><b>' + (fin(val) ? NF[2].format(val) : '—') + '</b></span></div>';
-    }
-    var by = {}; v.forEach(function (x) { by[x.key] = x; });
-    var h = '';
-    var a = by.ano_a_ano;
-    if (a) h += '<h3 class="sub">Mesmo jogador, ano t × ano t+1</h3>' + bar('Score mundo', a.value, true, a.n) +
-      (a.extra && fin(a.extra.score_liga) ? bar('Score liga', a.extra.score_liga, false) : '') + bar(a.baselineLabel.replace(', t × t+1', ''), a.baseline, false, a.extra && a.extra.n_rating);
-    var nv = by.nivel;
-    if (nv) {
-      var nx = nv.extra || {};
-      h += '<h3 class="sub">Nível: as três últimas temporadas prevendo a seguinte</h3>' + bar('Nível (o score de agora)', nv.value, true, nv.n) + bar(nv.baselineLabel, nv.baseline, false) +
-        '<p class="hint">Correlação com o desempenho da temporada seguinte (desvios-padrão no mundo), de quem jogou 900+ minutos nela. ' +
-        'O nível junta até três temporadas, com peso minutos/900 × ' + NF[2].format(nx.decay) + ' por ano para trás, puxadas para a média da liga e função com peso ' + NF[2].format(nx.k) +
-        ' (os dois escolhidos por essa previsão). Desconta a força dos adversários enfrentados (' + (nx.beta < 0 ? NF[2].format(nx.beta) + ' σ por desvio de força acima da média da liga' : 'sem efeito medido') + ') e a variação típica da idade.</p>';
-    }
-    var t = by.trocou_liga;
-    if (t) {
-      h += '<h3 class="sub">Quem trocou de liga</h3>' + bar('Score mundo', t.value, true, t.n) + bar('Score liga', t.baseline, false);
-      var G = [['subiu', 'Foi para liga mais forte'], ['mesmo_nivel', 'Liga de nível parecido'], ['desceu', 'Foi para liga mais fraca'], ['ficou', 'Ficou na mesma liga']]
-        .filter(function (g) { return t.extra && t.extra[g[0]]; });
-      if (G.length) h += '<div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">De um ano para o outro</th><th>Jogadores</th><th title="Variação média do score dentro da liga">Δ score liga</th><th title="Variação média do score mundo, ajustado ao nível de cada liga">Δ score mundo</th></tr></thead><tbody>' +
-        G.map(function (g) { var x = t.extra[g[0]]; return '<tr><td class="l">' + g[1] + '</td><td>' + x.n + '</td><td>' + sgn(x.delta_liga, 1) + '</td><td>' + sgn(x.delta_mundo, 1) + '</td></tr>'; }).join('') + '</tbody></table></div>';
-    }
-    var tm = by.times;
-    if (tm) h += '<h3 class="sub">Times: elenco do ano seguinte avaliado pelo score do ano anterior</h3>' + bar('Score do elenco (todos os times)', tm.value, true, tm.n) +
-      (tm.extra && fin(tm.extra.score_no_mesmo_grupo) ? bar('Score do elenco (times com saldo do ano anterior)', tm.extra.score_no_mesmo_grupo, true, tm.extra.n_comparavel) : '') +
-      bar(tm.baselineLabel, tm.baseline, false, tm.extra && tm.extra.n_comparavel);
-    var pm = by.poucos_minutos;
-    if (pm && pm.extra) {
-      var F = [['180-449', D.settings.scoreMinMinutes + ' a 449 min (amostra pequena)'], ['450-899', '450 a 899 min'], ['900+', '900 min ou mais']]
-        .filter(function (f) { return pm.extra[f[0]]; });
-      h += '<h3 class="sub">Score de quem jogou pouco está inflado?</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Minutos no ano t</th><th>Jogadores</th><th>Score médio em t</th><th title="Média de (score em t+1 − score em t), na mesma competição, para quem jogou 900+ min em t+1">Variação em t+1</th></tr></thead><tbody>' +
-        F.map(function (f) { var x = pm.extra[f[0]]; return '<tr><td class="l">' + f[1] + '</td><td>' + x.n + '</td><td>' + NF[1].format(x.media) + '</td><td>' + sgn(x.queda, 1) + '</td></tr>'; }).join('') + '</tbody></table></div>';
-    }
-    var fm = by.funcao_mista;
-    if (fm && fm.extra) {
-      var e = fm.extra;
-      h += '<h3 class="sub">Quem jogou em mais de uma função: score combinado × score de uma função só</h3>' +
-        '<div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Score no ano t</th><th title="Correlação com o score de uma função só no ano t+1">Prevê o de uma função</th><th title="Correlação com o score combinado no ano t+1">Prevê o combinado</th></tr></thead><tbody>' +
-        '<tr><td class="l">Combinado pela função de cada jogo</td><td>' + (fin(e.combinado_alvo_uma) ? NF[2].format(e.combinado_alvo_uma) : '—') + '</td><td>' + (fin(e.combinado_alvo_combinado) ? NF[2].format(e.combinado_alvo_combinado) : '—') + '</td></tr>' +
-        '<tr><td class="l">Uma função só (a principal)</td><td>' + (fin(e.uma_funcao_alvo_uma) ? NF[2].format(e.uma_funcao_alvo_uma) : '—') + '</td><td>' + (fin(e.uma_funcao_alvo_combinado) ? NF[2].format(e.uma_funcao_alvo_combinado) : '—') + '</td></tr>' +
-        '</tbody></table></div><p class="hint">' + NF[0].format(e.n_mista) + ' pares de temporadas de jogadores que fizeram ' + D.settings.minMinutes + '+ min nos dois anos e jogaram em mais de uma função no ano t. ' +
-        (e.ligado ? 'O combinado previu o ano seguinte pelo menos tão bem nos dois alvos, então é o score que vale.' : 'O combinado não previu o ano seguinte tão bem, então o score que vale continua o de uma função só.') + '</p>';
-    }
-    var cb = by.custo_beneficio;
-    if (cb && cb.extra && cb.extra.mediana_por_quinto_de_preco) {
-      var Q = ['20% mais baratos', '2º quinto', '3º quinto', '4º quinto', '20% mais caros'];
-      h += '<h3 class="sub">Custo-benefício: a régua pende para o caro ou para o barato?</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Faixa de preço (dentro de cada liga)</th>' +
-        '<th title="Mediana do percentil de produção pelo preço">Produção pelo preço (mediana)</th><th title="Mediana da razão antiga, valor pela produção ÷ valor de mercado">Razão antiga (mediana)</th></tr></thead><tbody>' +
-        Q.map(function (q, i) { var o = cb.extra.razao_antiga_por_quinto && cb.extra.razao_antiga_por_quinto[i]; return '<tr><td class="l">' + q + '</td><td>' + NF[0].format(cb.extra.mediana_por_quinto_de_preco[i]) + '</td><td>' + (fin(o) ? NF[1].format(o) + '×' : '—') + '</td></tr>'; }).join('') +
-        '</tbody></table></div><p class="hint">' + NF[0].format(cb.n) + ' temporadas com ' + D.settings.minMinutes + '+ min e valor de mercado. Uma régua justa fica perto de 50 em todas as faixas; a razão antiga caía junto com o preço. ' +
-        'Correlação com o ln(valor): ' + NF[2].format(cb.value) + ' na régua nova, ' + (fin(cb.baseline) ? NF[2].format(cb.baseline) : '—') + ' na antiga.</p>';
-    }
-    var es = by.estilo;
-    if (es && es.extra && es.extra.roles) {
-      var R = es.extra.roles, rows = [];
-      Object.keys(R).forEach(function (role) {
-        var x = R[role];
-        rows.push('<tr><td class="l"><b>' + esc(GROUPS[role] || role) + '</b>: com todas</td><td>' + NF[2].format(x.com_todas.time) + '</td><td>' + NF[2].format(x.com_todas.estabilidade) + '</td><td></td></tr>');
-        Object.keys(x.sem_cada).forEach(function (m) {
-          var y = x.sem_cada[m], out = x.fora.indexOf(m) >= 0;
-          rows.push('<tr><td class="l">sem ' + esc(MET[m] ? MET[m].label : m) + '</td><td>' + (fin(y.time) ? NF[2].format(y.time) : '—') + '</td><td>' + (fin(y.estabilidade) ? NF[2].format(y.estabilidade) : '—') + '</td><td>' + (out ? 'saiu do score' : 'ficou') + '</td></tr>');
-        });
-      });
-      h += '<h3 class="sub">Métricas de estilo no score de volante e meia central</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Pesos</th>' +
-        '<th title="Correlação entre o score médio dos jogadores da função no time e o saldo de gols do time, na temporada de teste (fora do ajuste)">Acompanha o saldo do time</th>' +
-        '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro">Estável de um ano para o outro</th><th>Decisão</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>' +
-        '<p class="hint">Duelos, dribles e faltas sofridas podem medir estilo, não rendimento: quem organiza e solta a bola rápido quase não entra em duelo. Cada uma sai do score se, sem ela, o score da função continua acompanhando o saldo de gols do time em ' + es.extra.test_season +
-        ' (temporada fora do ajuste) e continua estável de um ano para o outro, com folga de 0,005. As que saem seguem visíveis nas métricas e nas skills; só deixam de pesar no score. O teste roda de novo a cada carga.</p>';
-    }
-    var av = by.avancadas;
-    if (av && av.extra && av.extra.roles) {
-      var A = av.extra.roles, alvo = ((A.cb || A[Object.keys(A)[0]]) || {}).alvo || 'saldo de gols', arows = [], f2 = function (v) { return fin(v) ? NF[2].format(v) : '—'; }, hasNext = false;
-      Object.keys(A).forEach(function (role) { if (A[role].times_seguinte) hasNext = true; });
-      Object.keys(A).forEach(function (role) {
-        var x = A[role];
-        arows.push('<tr><td class="l"><b>' + esc(GROUPS[role] || role) + '</b>: sem as novas</td><td>' + f2(x.sem.time) + '</td>' + (hasNext ? '<td>' + f2(x.sem.seguinte) + '</td>' : '') + '<td></td><td></td><td></td></tr>');
-        Object.keys(x.com_cada).sort(function (a, b) { return (x.com_cada[b].time || -9) - (x.com_cada[a].time || -9); }).forEach(function (m) {
-          var y = x.com_cada[m], inn = x.entram.indexOf(m) >= 0;
-          arows.push('<tr><td class="l">+ ' + esc(MET[m] ? MET[m].label : m) + '</td><td>' + f2(y.time) + '</td>' + (hasNext ? '<td>' + f2(y.seguinte) + '</td>' : '') +
-            '<td>' + f2(y.estab) + ' <small class="dim">sem: ' + f2(y.estab_sem) + '</small></td>' +
-            '<td>' + (y.pares_mudou >= 20 ? f2(y.estab_mudou) + ' <small class="dim">sem: ' + f2(y.estab_mudou_sem) + ' · ' + y.pares_mudou + '</small>' : '<span class="dim">poucos</span>') + '</td>' +
-            '<td>' + (inn ? '<b>entrou</b>' : 'ficou fora') + '</td></tr>');
-        });
-        Object.keys(x.quase_iguais || {}).forEach(function (m) {
-          var o = x.quase_iguais[m];
-          arows.push('<tr><td class="l">+ ' + esc(MET[m] ? MET[m].label : m) + '</td><td colspan="' + (hasNext ? 4 : 3) + '" class="dim">quase igual a ' + esc(MET[o] ? MET[o].label : o) + ', que já pesa</td><td>ficou fora</td></tr>');
-        });
-        if (x.entram.length > 1) arows.push('<tr><td class="l">com as ' + x.entram.length + ' que entraram</td><td>' + f2(x.com_as_que_entraram.time) + '</td>' + (hasNext ? '<td>' + f2(x.com_as_que_entraram.seguinte) + '</td>' : '') + '<td></td><td></td><td></td></tr>');
-      });
-      h += '<h3 class="sub">Métricas da PitchAPI no score</h3><div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Pesos</th>' +
-        '<th title="Correlação entre o score médio dos jogadores da função no time e o ' + alvo + ' do time, na temporada de teste">Acompanha o ' + alvo + ' (' + av.extra.test_season + ')</th>' +
-        (hasNext ? '<th title="O mesmo, na temporada seguinte (confirmação)">Confirmação (' + (av.extra.test_season + 1) + ')</th>' : '') +
-        '<th title="Correlação do score do mesmo jogador, na mesma função, de um ano para o outro, com a métrica e sem ela (mesmos pares)">Estável de um ano para o outro</th>' +
-        '<th title="O mesmo, só entre quem trocou de time: o que se repete aí é do jogador, não do time (depois do · quantos pares)">Estável trocando de time</th><th>Decisão</th></tr></thead><tbody>' + arows.join('') + '</tbody></table></div>' +
-        '<p class="hint">Cada métrica da PitchAPI entra no score de uma função com o peso médio das métricas dela, sem ajuste nenhum nos dados de teste. Fica se o score da função passa a acompanhar melhor o ' + alvo + ' do time (por jogo, padronizado na liga' + (alvo === 'saldo de xG' ? '; o xG tem menos sorte que o placar. Goleiro fica com o saldo de gols, porque o xG não enxerga as defesas' : '') + ') em ' + av.extra.test_season +
-        ' (+0,01 ou mais), também na temporada seguinte (+0,005 ou mais), não fica menos estável e não fica menos estável entre quem trocou de time (se forem 20+ pares). ' +
-        'Métrica quase igual (correlação de 0,85 ou mais) a uma que já pesa na função também não entra, para não contar a mesma coisa duas vezes. ' +
-        'O xG na construção não concorre: ele soma o xG das jogadas do time em que o jogador tocou, então mede o ataque do time tanto quanto o jogador e acompanharia o saldo de gols por construção. A melhor entra primeiro e as outras são testadas de novo em cima dela. O plano grátis da PitchAPI cobre só duas temporadas, então o teste tem pouca história; ele roda de novo a cada carga.</p>';
-    }
-    $('pred').innerHTML = h;
-    $('predHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre uma temporada e a seguinte; entre parênteses, quantos pares entraram. Jogadores: só quem tem ' +
-      D.settings.minMinutes + '+ min nos dois anos, sem goleiros. Se o score mede habilidade, ele se repete de um ano para o outro mais que a nota da API, que carrega sorte e resultado. ' +
-      'Quem sobe de liga deve cair no score da liga (a concorrência ficou mais forte) bem mais que no score mundo, que já desconta o nível. ' +
-      'Times: o elenco do ano seguinte, pesado pelos minutos que cada um jogou nele, avaliado pelo score que cada jogador teve no ano anterior (precisa cobrir metade dos minutos), contra o saldo de gols por jogo padronizado dentro da liga. ' +
-      'A comparação é o saldo do próprio time no ano anterior. Os pesos do score foram ajustados com saldos de anos passados, então há um pouco de vazamento: leia como indício, não como prova. ' +
-      'Amostra pequena: mesmo jogador e competição; se o score de quem jogou pouco estivesse inflado, ele cairia bem mais no ano seguinte que o de quem jogou muito. ' +
-      'O nível das ligas entra no score com ' + NF[0].format(100 * (D.settings.levelScale == null ? 1 : D.settings.levelScale)) + '% da diferença de produção medida, a parte que faz o score mundo de quem troca de liga não mudar só por causa da troca.';
-  }
-
-  // validação dos pesos: correlação entre o score médio do elenco e o saldo de gols por jogo, numa temporada fora do ajuste
-  function renderValidation() {
-    var v = (D.validation || []).filter(function (x) { return fin(x.corr); });
-    $('validCard').hidden = !v.length;
-    if (!v.length) return;
-    var max = Math.max.apply(null, v.map(function (x) { return Math.abs(x.corr); }).concat([0.5]));
-    $('valid').innerHTML = v.map(function (x) {
-      var main = x.variant === 'ajustado';
-      return '<div class="bar-row"><span>' + esc(x.label) + '</span><span class="track"><i class="fill" style="width:' + (100 * Math.max(0, x.corr) / max).toFixed(0) +
-        '%;background:' + (main ? 'var(--s1)' : 'var(--neutral)') + '"></i></span><span class="num"><b>' + NF[2].format(x.corr) + '</b></span></div>';
-    }).join('');
-    var t = v[0];
-    $('validHint').textContent = 'Correlação (0 = nenhuma, 1 = perfeita) entre o score médio do elenco, ponderado por minutos, e o saldo de gols por jogo do time ' +
-      '(padronizado dentro da liga), em ' + t.test + ', com ' + t.teams + ' times. Os pesos ajustados foram calculados só com ' + t.train +
-      ', então ' + t.test + ' é um teste fora da amostra. Os pesos em uso hoje são os ajustados, recalculados com todas as temporadas completas.';
-  }
-
   function render() {
     slice();
     renderControls();
-    renderValidation();
-    renderPredictive();
     renderKpis();
     renderScatter();
     renderCompare();
