@@ -327,4 +327,5 @@ table.transfers td.l { max-width: 260px; white-space: normal; }
 small.sig { color: var(--muted, #888); font-size: .72em; margin-left: .25em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .scorebox .bigsig { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 6px; letter-spacing: 0; vertical-align: middle; }
 
-.rank-by { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 10px; }
+/* score geral ao lado do jogador no ranking */
+.ovr { flex: none; min-width: 32px; padding: 3px 5px; border-radius: 7px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 700; line-height: 1.3; text-align: center; font-variant-numeric: tabular-nums; }

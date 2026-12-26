@@ -43,7 +43,7 @@ A página mostra:
 - **Times** (`#times`): mesmos filtros do ranking mais o time da competição. Lista quem entrou em campo pelo time, por função, com jogos, minutos, gols e assistências por aquele time (da carreira), o score do jogador na competição (liga, país, mundo) e as skills na escala do mundo. No topo, o score médio do elenco ponderado pelos minutos e a posição entre os elencos da competição. Um botão troca as skills pelas estatísticas por 90 minutos (gols, assistências, finalizações, passes decisivos, passes, dribles, desarmes, interceptações, duelos, faltas; no goleiro, defesas, gols sofridos e % de defesas), coloridas pelo percentil na liga.
 - **Perfil · Comparar estatísticas**: as temporadas do jogador lado a lado, ou o jogador contra até 3 outros (busca por nome, temporada escolhida em cada coluna). Valor por 90 e percentil no mundo, a escala comparável entre ligas e anos.
 
-- KPIs da competição e do grupo;
+- data da última carga, no topo;
 - dispersão com eixos escolhidos. Com salário carregado, o eixo de custo ganha a linha do esperado e marca barganhas;
 - radar de percentis comparando até 3 jogadores;
 - busca de jogadores parecidos;
@@ -96,7 +96,7 @@ Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`,
 
 Gerada pela página a partir dos números exportados, sem intervenção: o score mundo, a posição entre os da mesma função na competição, a contribuição de cada métrica do perfil (peso × (percentil no mundo − 50); somadas, mais 50, dão o score) e os pontos fortes e fracos (skills a partir de 65 / até 35 e métricas a partir do percentil 70 / até 30 no mundo, com as do perfil primeiro).
 
-> O site mostra o **nível** (histórico, réguas liga/país/mundo) e o **desempenho na temporada** (só aquele ano, naquela competição); o ranking ordena por qualquer um dos dois. Resumo de como o score é calculado e dos testes que o validam: [`docs/score.md`](docs/score.md).
+> O site mostra o **nível** (histórico, réguas liga/país/mundo) e o **desempenho na temporada** (só aquele ano, naquela competição); o ranking usa só o desempenho, com o nível mundo como selo ao lado do jogador. Resumo de como o score é calculado e dos testes que o validam: [`docs/score.md`](docs/score.md).
 
 ### Pesos do score: ajustados e validados contra resultado
 
