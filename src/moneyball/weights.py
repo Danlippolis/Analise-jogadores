@@ -32,7 +32,7 @@ ROLES = ("gk", "cb", "fb", "dm", "b2b", "am", "w", "st")
 ADV_METRICS = ("prog_passes90", "passes_box90", "prog_carries90", "carries_final3_90", "sca90", "xag90",
                "xg_buildup90", "xt90", "clearances90", "aerials_won90", "aerial_pct",
                "sca_open90", "losses90", "vaep_off90", "vaep_def90", "npxg90", "npxg_shot", "goals_xg90",
-               "gk_prevented90", "gk_sweeper90", "gk_claim_pct")
+               "gk_prevented90", "gk_sweeper90", "gk_claim_pct", "dribbled_past90")
 ADV_GK = ("gk_prevented90", "gk_sweeper90", "gk_claim_pct")   # só concorrem no goleiro (e o goleiro só a elas)
 ADV_GAIN = 0.01      # ganho mínimo na correlação com o saldo do time na temporada de teste
 ADV_CONFIRM = 0.005  # ganho mínimo na temporada seguinte (confirmação)

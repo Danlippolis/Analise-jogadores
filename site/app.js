@@ -607,7 +607,7 @@
   ];
   // métricas que vêm da PitchAPI: por 90 só dos jogos que ela cobre (p.adv = [minutos, jogos])
   var PITCH = ['prog_passes90', 'passes_box90', 'prog_carries90', 'carries_final3_90', 'sca90', 'xag90', 'xg_buildup90', 'xt90', 'clearances90', 'aerials_won90', 'aerial_pct',
-    'sca_open90', 'losses90', 'vaep_off90', 'vaep_def90', 'gk_sweeper90', 'gk_claim_pct', 'npxg90', 'npxg_shot', 'goals_xg90', 'gk_prevented90'];
+    'sca_open90', 'losses90', 'vaep_off90', 'vaep_def90', 'gk_sweeper90', 'gk_claim_pct', 'npxg90', 'npxg_shot', 'goals_xg90', 'gk_prevented90', 'dribbled_past90'];
   function metricPhases(p) {
     return isGK(p.group) ? PHASES : PHASES.filter(function (g) { return g.phase !== 'Gol'; }).concat(PHASES.filter(function (g) { return g.phase === 'Gol'; }));
   }
@@ -1417,6 +1417,26 @@
       ? 'Combinado: valor = número real da temporada inteira; percentis = os de cada função que ele fez (contra os jogadores dela), pesados pelos minutos. '
       : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + ': valor = número real desses jogos; percentis contra os ' + (GROUPS[p.group] || p.group).toLowerCase() + '. ' : '');
     renderRead(p);
+    renderFaults(p._orig || p);
+  }
+
+  // falhas graves (PitchAPI): p.flt = [minutos, jogos, erros que levaram a gol, pênaltis cometidos, gols contra]
+  function renderFaults(p) {
+    var f = p.flt, el = $('pFaults');
+    if (!f || !f[0]) {
+      el.innerHTML = '<p class="hint">Sem esse dado aqui: a fonte só tem as temporadas mais recentes e não cobre a Série B.</p>';
+      return;
+    }
+    var total = function (x) { return x[2] + x[3] + x[4]; }, mins = 0, sum = 0;
+    D.players.forEach(function (q) {
+      if (q.flt && q.id !== p.id && q.comp === p.comp && q.season === p.season && q.group === p.group) { mins += q.flt[0]; sum += total(q.flt); }
+    });
+    var tile = function (k, v, s) { return '<div class="kpi"><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; };
+    var n = total(f), exp = mins ? sum / mins * f[0] : null;
+    el.innerHTML = '<div class="kpis games-kpis">' +
+      tile('Total', n, exp == null ? 'na temporada' : 'média da função na liga, nos mesmos minutos: ' + NF[1].format(exp)) +
+      tile('Erros que levaram a gol', f[2], 'do adversário') + tile('Pênaltis cometidos', f[3], 'convertidos ou não') + tile('Gols contra', f[4], 'na temporada') + '</div>' +
+      '<p class="hint">Em ' + f[1] + ' jogo' + (f[1] > 1 ? 's' : '') + ' (' + fmt('mins', f[0]) + ' min) com esse dado, em todas as funções. Fora do score: são eventos raros, e uma ou duas falhas a mais podem ser só acaso. Evite comparar entre ligas.</p>';
   }
 
   function renderRead(p) {

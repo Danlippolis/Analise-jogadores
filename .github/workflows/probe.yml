@@ -3,6 +3,11 @@ name: probe
 on:
   workflow_dispatch:
     inputs:
+      probe:
+        description: "o que sondar"
+        type: choice
+        options: [transfers, erros, ensaio]
+        default: transfers
       leagues:
         description: "ligas para sondar o /transfers"
         default: "71 72 39 140"
@@ -10,6 +15,7 @@ permissions:
   contents: read
 jobs:
   transfers:
+    if: inputs.probe == 'transfers'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,3 +27,50 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
+  erros:
+    if: inputs.probe == 'erros'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python scripts/probe_errors.py 20
+        env:
+          PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
+          APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
+  # roda a carga da PitchAPI e o recálculo numa cópia do banco: não salva a cópia nem publica a página
+  ensaio:
+    if: inputs.probe == 'ensaio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: pg, POSTGRES_DB: moneyball }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:pg@localhost:5432/moneyball
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: scripts/dbbackup.sh restore
+        env:
+          DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
+          GH_TOKEN: ${{ github.token }}
+      - run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE SCHEMA ensaio" \
+            -c "CREATE TABLE ensaio.antes_score AS SELECT * FROM mart.player_score" \
+            -c "CREATE TABLE ensaio.antes_teste AS SELECT value::jsonb AS v FROM etl.setting WHERE key = 'adv_test'"
+          python -m moneyball migrate
+      - run: python -m moneyball pitch --refresh
+        env:
+          PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
+          PITCHAPI_MAX_REQUESTS: "5000"
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -x -f scripts/rehearse_adv.sql
