@@ -66,7 +66,7 @@
         <div class="grid">
           <section class="card wide">
             <div class="card-head">
-              <h2>Score por temporada</h2>
+              <h2>Nível por temporada</h2>
               <div class="legend" id="pHistLegend"></div>
             </div>
             <div class="chart" id="pHist"></div>
@@ -194,6 +194,10 @@
 
       <section class="card wide">
         <h2>Ranking <span class="hint inline" id="tableHint"></span></h2>
+        <div class="rank-by"><div class="seg" role="group" aria-label="Ranquear por" id="rankBy">
+          <button type="button" data-by="level" aria-pressed="true">Nível</button>
+          <button type="button" data-by="perf" aria-pressed="false">Desempenho na temporada</button>
+        </div><span class="hint inline" id="rankByHint"></span></div>
         <div class="table-wrap"><table class="rank" id="table"></table></div>
         <p class="hint">Clique numa linha para comparar (até 3). Cores: percentil no grupo, azul acima da mediana e vermelho abaixo. A régua do score e dos percentis é quem tem o mínimo de minutos definido no banco (<span id="dbMin"></span>). Quem tem de <span class="js-smin"></span> até esse mínimo também ganha score, posicionado contra a régua, mas aparece com o selo "amostra pequena" e sem posição no ranking (baixe o filtro de minutos para vê-los).</p>
       </section>

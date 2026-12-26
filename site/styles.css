@@ -326,3 +326,5 @@ table.transfers td.l { max-width: 260px; white-space: normal; }
 /* desvios-padrão ao lado do score */
 small.sig { color: var(--muted, #888); font-size: .72em; margin-left: .25em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .scorebox .bigsig { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 6px; letter-spacing: 0; vertical-align: middle; }
+
+.rank-by { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 10px; }

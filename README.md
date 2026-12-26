@@ -96,7 +96,7 @@ Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`,
 
 Gerada pela página a partir dos números exportados, sem intervenção: o score mundo, a posição entre os da mesma função na competição, a contribuição de cada métrica do perfil (peso × (percentil no mundo − 50); somadas, mais 50, dão o score) e os pontos fortes e fracos (skills a partir de 65 / até 35 e métricas a partir do percentil 70 / até 30 no mundo, com as do perfil primeiro).
 
-> Resumo de como o score é calculado e dos testes que o validam: [`docs/score.md`](docs/score.md).
+> O site mostra o **nível** (histórico, réguas liga/país/mundo) e o **desempenho na temporada** (só aquele ano, naquela competição); o ranking ordena por qualquer um dos dois. Resumo de como o score é calculado e dos testes que o validam: [`docs/score.md`](docs/score.md).
 
 ### Pesos do score: ajustados e validados contra resultado
 
