@@ -170,13 +170,13 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         p = players.get((pid, comp, season))
         if p is not None:
             p["flt"] = [int(v) for v in vals]
-    # características de jogo (traits.py), da mais marcante para a menos (o percentil e as medidas ficam no banco)
-    for pid, comp, season, trait in conn.execute(
-            """SELECT player_id, competition_id, season, trait FROM mart.player_trait
+    # características de jogo (traits.py), do maior percentil para o menor: [chave, percentil] (as medidas ficam no banco)
+    for pid, comp, season, trait, tpct in conn.execute(
+            """SELECT player_id, competition_id, season, trait, pct FROM mart.player_trait
                ORDER BY pct DESC, trait"""):
         p = players.get((pid, comp, season))
         if p is not None:
-            p.setdefault("tr", []).append(trait)
+            p.setdefault("tr", []).append([trait, _int(tpct)])
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
     for (pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi, bf, bd, bfrom, bk, bs,
          ppct, pexp, pn, bpct, bexp) in conn.execute(

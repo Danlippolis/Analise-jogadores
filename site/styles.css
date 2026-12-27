@@ -297,8 +297,9 @@ h3.sub:first-child { margin-top: 2px; }
 .chart.value-chart .vfair { stroke: var(--s2); stroke-width: 2; fill: none; }
 .chart.value-chart .hit { fill: transparent; }
 
-.traits { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.traits { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .traits li { border: 1px solid var(--accent); border-radius: 999px; background: var(--panel-2); padding: 6px 14px; font-weight: 600; }
+.traits b { margin-left: 4px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .ppb { margin: 16px 0 4px; }
 .ppb .ppt { margin: 0; font-size: 20px; font-weight: 650; }
 .ppt.hi { color: rgb(var(--pos)); } .ppt.lo { color: rgb(var(--neg)); }

@@ -1453,13 +1453,14 @@
         : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + '. ' : '');
   }
 
-  // características de jogo (traits.py): p.tr = [chave, ...], da mais marcante para a menos
+  // características de jogo (traits.py): p.tr = [[chave, percentil], ...], do maior para o menor
   var TRAITS_MAX = 6;
   function renderTraits(p) {
-    var T = D.traits || {}, list = (p.tr || []).filter(function (k) { return T[k]; }).slice(0, TRAITS_MAX);
+    var T = D.traits || {}, list = (p.tr || []).filter(function (t) { return T[t[0]]; }).slice(0, TRAITS_MAX);
     $('pTraitsCard').hidden = !D.traits;
     $('pTraits').innerHTML = list.length
-      ? '<ul class="traits">' + list.map(function (k) { return '<li>' + esc(T[k]) + '</li>'; }).join('') + '</ul>'
+      ? '<ul class="traits">' + list.map(function (t) { return '<li>' + esc(T[t[0]]) + ' <b>' + t[1] + '</b></li>'; }).join('') + '</ul>' +
+        '<p class="hint">Percentil entre os jogadores da mesma função na temporada.</p>'
       : '<p class="hint">' + (p.mins < D.settings.minMinutes ? 'Poucos minutos nesta temporada para definir o estilo.' : 'Nenhuma característica se destaca: joga perto do padrão da função.') + '</p>';
   }
 

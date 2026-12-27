@@ -96,7 +96,7 @@ Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`,
 
 ### Características de jogo (`035_player_traits.sql`, `traits.py`)
 
-"Passador", "Criativo", "Ataca a profundidade"...: o que o jogador faz muito mais que os da mesma função na temporada, em todas as ligas carregadas. Descreve o estilo e **não entra no score**. Cada característica é uma média pesada de percentis (lista em `TRAITS`); aparece para quem fica entre os 20% de cima. A página mostra só o nome, até 6 por jogador, da mais marcante para a menos; o percentil e as medidas ficam em `mart.player_trait`.
+"Passador", "Criativo", "Ataca a profundidade"...: o que o jogador faz muito mais que os da mesma função na temporada, em todas as ligas carregadas. Descreve o estilo e **não entra no score**. Cada característica é uma média pesada de percentis (lista em `TRAITS`); aparece para quem fica entre os 20% de cima. A página mostra o nome e o percentil, até 6 por jogador, do maior para o menor; as medidas ficam em `mart.player_trait`.
 
 - **Teste:** traço de estilo se repete. Só é publicada a característica com correlação de pelo menos 0,4 de um ano para o outro no mesmo jogador, competição e função (`etl.setting` → `trait_test`).
 - **Limite:** nenhuma das fontes dá a movimentação sem bola. "Ataca a profundidade" é um indício, por impedimentos e finalizações em contra-ataque.
