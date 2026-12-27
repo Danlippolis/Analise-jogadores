@@ -1842,10 +1842,10 @@
       .concat([1, 2, 3].map(function (t) { return [(narrow() ? 'vs ' + ['', 'cima', 'meio', 'baixo'][t] : 'Contra o ' + TIER[t].toLowerCase()), rows.filter(function (x) { return x.r[3] === t; })]; }));
     if (cupRows.length) splits.push([esc(cupRows[0].cup), cupRows]);
     var sm = narrow();
-    h += '<div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Recorte</th><th>Jogos</th><th>Min</th><th>Nota</th><th title="' + esc(ACTS_HELP) + '">Ações' + (sm ? '' : ' /jogo') + '</th><th title="Gols + assistências por 90 min">G+A' + (sm ? '' : ' /90') + '</th><th title="Saldo de gols do time por 90 min com ele em campo">' + (sm ? 'Saldo' : 'Saldo em campo /90') + '</th></tr></thead><tbody>' +
+    h += '<div class="table-wrap"><table class="rank splits"><thead><tr><th class="l">Recorte</th><th>Jogos</th>' + (sm ? '' : '<th>Min</th>') + '<th>Nota</th><th title="' + esc(ACTS_HELP) + '">Ações' + (sm ? '' : ' /jogo') + '</th><th title="Gols + assistências por 90 min">G+A' + (sm ? '' : ' /90') + '</th><th title="Saldo de gols do time por 90 min com ele em campo">' + (sm ? 'Saldo' : 'Saldo em campo /90') + '</th></tr></thead><tbody>' +
       splits.filter(function (sp) { return sp[1].length; }).map(function (sp) {
         var x = gameSplit(sp[1]);
-        return '<tr><td class="l">' + sp[0] + '</td><td>' + x.n + '</td><td>' + NF[0].format(x.mins) + '</td><td>' + (fin(x.rating) ? NF[2].format(x.rating) : '—') +
+        return '<tr><td class="l">' + sp[0] + '</td><td>' + x.n + '</td>' + (sm ? '' : '<td>' + NF[0].format(x.mins) + '</td>') + '<td>' + (fin(x.rating) ? NF[2].format(x.rating) : '—') +
           '</td><td>' + (fin(x.acts) ? NF[0].format(x.acts) : '—') + '</td><td>' + (fin(x.ga90) ? NF[2].format(x.ga90) : '—') + '</td><td>' + (fin(x.on90) ? sgn(x.on90) : '—') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     el.innerHTML = h;

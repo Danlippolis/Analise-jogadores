@@ -127,7 +127,7 @@ def test_cup_in_match_files(leagues):
     db.refresh_mart(conn)
     out = matches.build(conn)
     cups = [(pid, s) for pid, d in out.items() for s in d["s"] if s.get("cup")]
-    assert cups and {s["cup"] for _, s in cups} == {"Copa Do Brasil"}
+    assert cups and {s["cup"] for _, s in cups} == {"Copa do Brasil"}
     assert all(r[3] is None and r[16] >= 20 for _, s in cups for r in s["rows"])
     assert {s["team"] for _, s in cups} == {"Time A", "B1"}      # time sem liga não gera arquivo
     assert all(any(x["season"] == s["season"] and x["team"] == s["team"] and "cup" not in x for x in out[pid]["s"]) for pid, s in cups)

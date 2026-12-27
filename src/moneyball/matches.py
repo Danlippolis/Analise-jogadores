@@ -62,7 +62,8 @@ def _on_pitch(minutes: int, start: bool, length: int) -> tuple[int, int]:
 
 def build(conn: psycopg.Connection) -> dict[int, dict]:
     team_name = dict(conn.execute("SELECT team_id, name FROM core.team"))
-    cups = dict(conn.execute("SELECT competition_id, name FROM core.competition WHERE kind = 'Cup'"))
+    cups = {c: re.sub(r"\b(D[aeo]s?)\b", lambda m: m[0].lower(), name)      # a API escreve "Copa Do Brasil"
+            for c, name in conn.execute("SELECT competition_id, name FROM core.competition WHERE kind = 'Cup'")}
     tier = {}
     by_cs = defaultdict(list)
     for team, comp, season, games, points in conn.execute(
