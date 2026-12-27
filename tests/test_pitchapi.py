@@ -359,9 +359,9 @@ def test_sync_end_to_end(conn, tmp_path):
     assert sum(p["flt"][2] for p in data["players"] if p.get("flt")) == len(full)
     # característica de jogo chega à página (a base falsa é pequena demais para ter alguma: entra à mão, sem recalcular)
     who = conn.execute("SELECT player_id, competition_id, season FROM mart.player_season LIMIT 1").fetchone()
-    conn.execute("""INSERT INTO mart.player_trait VALUES (%s, %s, %s, 'passador', 91.2, '[["passes90", 62.4, 41.2]]')""", who)
+    conn.execute("""INSERT INTO mart.player_trait VALUES (%s, %s, %s, 'criativo', 83.6, '[]'), (%s, %s, %s, 'passador', 91.2, '[]')""", who * 2)
     page = export.pack(export.build(conn, refresh=False))
-    assert [p["tr"] for p in page["players"] if (p["id"], p["comp"], p["season"]) == who] == [["passador"]]
+    assert [p["tr"] for p in page["players"] if (p["id"], p["comp"], p["season"]) == who] == [[["passador", 91], ["criativo", 84]]]
     assert data["traits"]["passador"] == "Passador"
     # nível: o score passa a ser o nível (level.py); a temporada fica em ss
     assert conn.execute("SELECT count(*) FROM mart.player_level").fetchone()[0] > 0
