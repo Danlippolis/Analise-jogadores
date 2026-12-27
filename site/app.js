@@ -1086,17 +1086,19 @@
 
   function route() {
     var h = location.hash.replace('#', ''), m = h.match(/^perfil(?:-(\d+))?$/);
-    var prof = !!m, team = !prof && /^times/.test(h);
-    VIEW = prof ? 'profile' : team ? 'team' : 'rank';
+    var prof = !!m, team = !prof && /^times/.test(h), find = !prof && /^pesquisa/.test(h);
+    VIEW = prof ? 'profile' : team ? 'team' : find ? 'search' : 'rank';
     $('viewProfile').hidden = !prof;
     $('viewRank').hidden = VIEW !== 'rank';
     $('viewTeam').hidden = !team;
-    $('filters').hidden = prof;
+    $('viewSearch').hidden = !find;
+    $('filters').hidden = prof || find;
+    $('navSearch').setAttribute('aria-current', find ? 'page' : 'false');
     $('navProfile').setAttribute('aria-current', prof ? 'page' : 'false');
     $('navTeam').setAttribute('aria-current', team ? 'page' : 'false');
     $('navRank').setAttribute('aria-current', VIEW === 'rank' ? 'page' : 'false');
     untip();
-    if (!prof) renderControls();
+    if (!prof && !find) renderControls();
     if (prof) {
       if (m[1]) { var id = +m[1]; if (P.id !== id) { P.id = id; P.key = null; } }
       else if (P.id == null && ui.sel[0] && C.byKey[ui.sel[0]]) { P.id = C.byKey[ui.sel[0]].id; }
@@ -1104,6 +1106,9 @@
       var cur = pIndex.filter(function (x) { return x.id === P.id; })[0];
       $('pSearch').value = cur ? cur.label : '';
       window.scrollTo(0, 0);
+    } else if (find) {
+      renderSearch();
+      document.title = 'Pesquisa · Moneyball';
     } else if (team) {
       renderTeam();
       document.title = ui.team + ' · Times · Moneyball';
@@ -1877,6 +1882,332 @@
       (fin(r[11]) && fin(r[12]) ? '<br><span class="m">xG do jogo ' + NF[2].format(r[11]) + ' × ' + NF[2].format(r[12]) + '</span>' : '');
   }
 
+  // ---------- pesquisa de jogadores: filtros à esquerda, resultados à direita ----------
+  // Uma linha por jogador, competição e temporada (D.players). Um limite no fim da barra não filtra; com o limite
+  // ativo, quem não tem o dado sai. Característica e fraqueza vêm de traits.py: só existem a partir do percentil 80.
+  var ABBR = { gk: 'GOL', cb: 'ZAG', fb: 'LAT', dm: 'VOL', b2b: 'MC', am: 'MEI', w: 'PON', st: 'CA', GK: 'GOL', DEF: 'DEF', MID: 'MEI', ATT: 'ATA', UNK: '—' };
+  // zonas do campo (ataque para a direita): [x, y, largura, altura]
+  var ZONES = { gk: [[2, 42, 28, 71]], cb: [[32, 42, 42, 71]], fb: [[32, 2, 104, 38], [32, 115, 104, 38]], dm: [[76, 42, 32, 71]], b2b: [[110, 42, 32, 71]],
+    am: [[144, 42, 38, 71]], w: [[138, 2, 100, 38], [138, 115, 100, 38]], st: [[184, 42, 54, 71]] };
+  var TR_FLOOR = 80;
+  var STOPS = [0, .1, .25, .5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 40, 60, 80, 120, 200].map(function (x) { return x * 1e6; });
+  var Q = null, QX = { open: null, tot: null, mr: {} };
+
+  function qDefaults() {
+    return { comp: '', season: 0, groups: [], r: { mins: [D.settings.minMinutes, null] }, tr: [], trMin: TR_FLOOR, wk: [], mets: [], text: '', sort: 'scoreAdj', dir: -1, page: 0, per: 30, view: 'geral', tab: 'all' };
+  }
+  function qInit() {
+    if (Q) return;
+    Q = ui.q = Object.assign(qDefaults(), ui.q || {});
+    ui.pins = ui.pins || [];
+    var T = D.traits || {}, ss = qSeasons();
+    if (ss.indexOf(Q.season) < 0) Q.season = ss[0];
+    Q.tr = Q.tr.filter(function (k) { return T[k]; }); Q.wk = Q.wk.filter(function (k) { return T[k]; });
+    Q.mets = Q.mets.filter(function (k) { return MET[k]; });
+    // gols e assistências da temporada: soma das linhas da carreira (uma por time)
+    QX.tot = {};
+    Object.keys(D.career || {}).forEach(function (id) {
+      D.career[id].forEach(function (c) {
+        var t = QX.tot[c[1] + '|' + c[0] + '|' + id] = QX.tot[c[1] + '|' + c[0] + '|' + id] || [0, 0];
+        t[0] += c[5] || 0; t[1] += c[6] || 0;
+      });
+    });
+  }
+  function qSeasons() {
+    var seen = {};
+    D.competitions.forEach(function (c) { if (!Q || !Q.comp || String(c.id) === Q.comp) seen[c.season] = 1; });
+    return Object.keys(seen).map(Number).sort(function (a, b) { return b - a; });
+  }
+  function qTot(p, i) { var t = QX.tot[p.comp + '|' + p.season + '|' + p.id]; return t ? t[i] : null; }
+  function qTrait(p, k) { var a = (p.tr || []).concat(p.wk || []).filter(function (t) { return t[0] === k; })[0]; return a ? a[1] : null; }
+
+  // barras de intervalo: valores possíveis, texto e como ler do jogador
+  function qRange(id) {
+    var seq = function (a, b, s) { var o = []; for (var v = a; v <= b + s / 1e3; v += s) o.push(Math.round(v * 1e4) / 1e4); return o; };
+    if (id === 'age') return { l: 'Idade', v: seq(16, 42, 1), get: function (p) { return p.age; }, f: String };
+    if (id === 'height') return { l: 'Altura (cm)', v: seq(160, 206, 1), get: function (p) { return p.height; }, f: String };
+    if (id === 'mins') return { l: 'Minutos', v: seq(0, 3420, 90), get: function (p) { return p.mins; }, f: function (v) { return NF[0].format(v); } };
+    if (id === 'score') return { l: 'Score geral', v: seq(0, 100, 1), get: function (p) { return p.scoreAdj; }, f: String };
+    if (id === 'value') return { l: 'Valor de mercado', v: STOPS, get: function (p) { return p.value; }, f: function (v) { return v ? eur2(v) : '€ 0'; } };
+    var k = id.slice(2), ck = Q.season + '|' + k;
+    if (!QX.mr[ck]) {   // métrica: do 1º ao 99º percentil da temporada, para um caso extremo não esticar a barra
+      var xs = D.players.filter(function (p) { return p.season === Q.season && p.mins >= D.settings.minMinutes && fin(val(p, k)); }).map(function (p) { return val(p, k); }).sort(function (a, b) { return a - b; });
+      var lo = xs.length ? xs[Math.floor(xs.length * .01)] : 0, hi = xs.length ? xs[Math.ceil(xs.length * .99) - 1] : 1;
+      if (MET[k].kind !== 'diff' && k !== 'rating') lo = Math.min(lo, 0);
+      var raw = Math.max(hi - lo, 1e-3) / 40, mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), step = [1, 2, 5, 10].filter(function (m) { return m * mag >= raw * .999; })[0] * mag;
+      step = Math.max(step, .01);
+      QX.mr[ck] = seq(Math.floor(lo / step) * step, Math.ceil(hi / step) * step, step);
+    }
+    return { l: label(k), v: QX.mr[ck], get: function (p) { return val(p, k); }, f: function (v) { return fmt(k, v); } };
+  }
+  function qRangeIds() { return ['age', 'height', 'value', 'score', 'mins'].concat(Q.mets.map(function (k) { return 'm:' + k; })); }
+  // índices dos dois limites na lista de valores
+  function qEnds(id, R) {
+    var b = Q.r[id] || [null, null], n = R.v.length - 1, lo = 0, hi = n;
+    if (b[0] != null) while (lo < n && R.v[lo] < b[0] - 1e-9) lo++;
+    if (b[1] != null) while (hi > 0 && R.v[hi] > b[1] + 1e-9) hi--;
+    return [Math.min(lo, hi), hi];
+  }
+  function qRangeText(R, e) {
+    var n = R.v.length - 1;
+    if (e[0] === 0 && e[1] === n) return 'Todos';
+    if (e[1] === n) return R.f(R.v[e[0]]) + ' ou mais';
+    if (e[0] === 0) return 'até ' + R.f(R.v[e[1]]);
+    return R.f(R.v[e[0]]) + ' a ' + R.f(R.v[e[1]]);
+  }
+
+  // base do recorte: temporada, competição e função (é dela que saem os histogramas)
+  function qPool() {
+    return D.players.filter(function (p) {
+      return p.season === Q.season && (!Q.comp || String(p.comp) === Q.comp) && (!Q.groups.length || Q.groups.indexOf(p.group) >= 0);
+    });
+  }
+  function qRows() {
+    var words = norm(Q.text).trim().split(/\s+/).filter(Boolean);
+    var hit = function (p) { if (!words.length) return true; var t = norm(p.name + ' ' + p.team + ' ' + (p.nat || '') + ' ' + countryName(p.nat)); return words.every(function (w) { return t.indexOf(w) >= 0; }); };
+    if (Q.tab === 'pins') return D.players.filter(function (p) { return ui.pins.indexOf(key(p)) >= 0 && hit(p); });
+    var rs = qRangeIds().map(function (id) { var R = qRange(id), e = qEnds(id, R), n = R.v.length - 1; return { get: R.get, lo: e[0] > 0 ? R.v[e[0]] : null, hi: e[1] < n ? R.v[e[1]] : null }; })
+      .filter(function (r) { return r.lo != null || r.hi != null; });
+    return qPool().filter(function (p) {
+      return rs.every(function (r) { var v = r.get(p); return fin(v) && (r.lo == null || v >= r.lo) && (r.hi == null || v <= r.hi); }) &&
+        Q.tr.every(function (k) { return qTrait(p, k) >= Q.trMin && qTrait(p, k) != null; }) &&
+        Q.wk.every(function (k) { return qTrait(p, k) == null; }) && hit(p);
+    });
+  }
+
+  // campo com as funções: na barra lateral as zonas são botões; no detalhe, a cor é a parcela dos jogos como titular
+  function pitchSvg(on, share) {
+    var h = '<svg viewBox="0 0 240 155" class="qpitch" ' + (share ? 'role="img" aria-label="Funções em que jogou"' : 'role="group" aria-label="Funções no campo"') + '>' +
+      '<rect class="fld" x="0.5" y="0.5" width="239" height="154" rx="4"/>' +
+      '<g class="ln"><line x1="120" y1="0" x2="120" y2="155"/><circle cx="120" cy="77.5" r="20"/><rect x="0.5" y="40" width="34" height="75"/><rect x="205.5" y="40" width="34" height="75"/></g>';
+    Object.keys(ZONES).forEach(function (g) {
+      var s = share ? share[g] || 0 : 0, act = share ? s > 0 : on.indexOf(g) >= 0;
+      h += '<g class="z' + (act ? (share && s < .5 ? ' on lt' : ' on') : '') + '" ' + (share ? '' : 'role="button" tabindex="0" data-zone="' + g + '" aria-pressed="' + act + '" aria-label="' + esc(GROUPS[g]) + '"') + '>' +
+        ZONES[g].map(function (z, i) {
+          return '<rect x="' + z[0] + '" y="' + z[1] + '" width="' + z[2] + '" height="' + z[3] + '" rx="3"' + (share && act ? ' style="fill-opacity:' + (.25 + .7 * s).toFixed(2) + '"' : '') + '/>' +
+            '<text x="' + (z[0] + z[2] / 2) + '" y="' + (z[1] + z[3] / 2 + (share && act && !i ? -1 : 4)) + '">' + ABBR[g] + (share && act && !i ? '</text><text x="' + (z[0] + z[2] / 2) + '" y="' + (z[1] + z[3] / 2 + 12) + '">' + NF[0].format(100 * s) + '%' : '') + '</text>';
+        }).join('') + (share ? '' : '<title>' + esc(GROUPS[g]) + '</title>') + '</g>';
+    });
+    return h + '</svg>';
+  }
+
+  function qRangeHtml(id, pool) {
+    var R = qRange(id), n = R.v.length - 1, e = qEnds(id, R), B = Math.min(26, n), bins = [], i;
+    for (i = 0; i < B; i++) bins.push(0);
+    pool.forEach(function (p) {
+      var v = R.get(p); if (!fin(v)) return;
+      var a = 0, b = n; while (a < b) { var m = (a + b + 1) >> 1; if (R.v[m] <= v) a = m; else b = m - 1; }
+      bins[Math.min(B - 1, Math.floor(a / n * B))]++;
+    });
+    var top = Math.max.apply(null, bins.concat([1])), met = id.indexOf('m:') === 0;
+    return '<div class="rg" data-r="' + esc(id) + '"><div class="rgh"><span>' + esc(R.l) + '</span><b>' + esc(qRangeText(R, e)) + '</b>' +
+      (met ? '<button type="button" class="qx" data-delmet="' + esc(id.slice(2)) + '" aria-label="Tirar o filtro ' + esc(R.l) + '">✕</button>' : '') + '</div>' +
+      '<svg class="rgs" viewBox="0 0 ' + B * 10 + ' 30" preserveAspectRatio="none" aria-hidden="true">' + bins.map(function (c, j) {
+        var h = c ? Math.max(1.5, 30 * c / top) : 0; return '<rect data-b="' + j / B + '" x="' + (j * 10 + .5) + '" y="' + (30 - h).toFixed(1) + '" width="9" height="' + h.toFixed(1) + '"/>';
+      }).join('') + '</svg><div class="rgt"><i></i>' +
+      ['Mínimo', 'Máximo'].map(function (t, j) { return '<input type="range" min="0" max="' + n + '" step="1" value="' + e[j] + '" data-e="' + j + '" aria-label="' + esc(R.l + ': ' + t.toLowerCase()) + '" aria-valuetext="' + esc(R.f(R.v[e[j]])) + '">'; }).join('') +
+      '</div></div>';
+  }
+  function qPaintRange(el) {
+    var id = el.getAttribute('data-r'), R = qRange(id), n = R.v.length - 1, e = qEnds(id, R), fill = el.querySelector('.rgt i');
+    el.querySelector('.rgh b').textContent = qRangeText(R, e);
+    fill.style.left = 'calc(8px + (100% - 16px) * ' + e[0] / n + ')'; fill.style.right = 'calc(8px + (100% - 16px) * ' + (1 - e[1] / n) + ')';
+    Array.prototype.forEach.call(el.querySelectorAll('.rgs rect'), function (r) { var x = +r.getAttribute('data-b'); r.setAttribute('class', x >= e[0] / n - 1e-6 && x <= e[1] / n ? 'in' : ''); });
+    // com os dois pontos juntos no fim, o de baixo precisa ficar por cima para poder voltar
+    el.querySelector('[data-e="0"]').style.zIndex = e[0] > n / 2 ? 3 : 2;
+  }
+
+  function renderSearchFilters() {
+    var a = document.activeElement, fk = a && $('qFilters').contains(a) ? ['data-zone', 'data-tr', 'data-wk', 'id'].filter(function (k) { return a.getAttribute(k); }).map(function (k) { return '[' + k + '="' + a.getAttribute(k) + '"]'; })[0] : null;
+    var pool = qPool(), T = D.traits || {}, seasons = qSeasons(), one = Q.comp && D.competitions.filter(function (c) { return String(c.id) === Q.comp; })[0];
+    var used = function (f) { return Object.keys(T).filter(function (k) { return Q[f].indexOf(k) >= 0 || pool.some(function (p) { return (p[f] || []).some(function (t) { return t[0] === k; }); }); }); };
+    var chips = function (f, at) { return '<div class="qchips">' + used(f).map(function (k) { return '<button type="button" ' + at + '="' + k + '" aria-pressed="' + (Q[f].indexOf(k) >= 0) + '">' + esc(T[k]) + ' <small></small></button>'; }).join('') + '</div>'; };
+    $('qFilters').innerHTML =
+      '<div class="qsec"><label>Competição<select id="qComp"><option value="">Todas as ligas</option>' + countryList().map(function (ct) {
+        return '<optgroup label="' + esc(countryName(ct)) + '">' + compsOf(ct).map(function (c) { return '<option value="' + c.id + '">' + esc(c.name) + '</option>'; }).join('') + '</optgroup>';
+      }).join('') + '</select></label><label>Temporada<select id="qSeason">' + seasons.map(function (y) {
+        return '<option value="' + y + '">' + (one ? seasonLabel(one, y) : y + ' e ' + y + '/' + String(y + 1).slice(2)) + '</option>';
+      }).join('') + '</select></label></div>' +
+      '<div class="qsec"><h3>Posição <small>' + (Q.groups.length ? esc(Q.groups.slice().sort(byOrder).map(function (g) { return GROUPS[g]; }).join(', ')) : 'clique no campo') + '</small></h3>' + pitchSvg(Q.groups) + '</div>' +
+      '<div class="qsec">' + qRangeHtml('age', pool) + '</div>' +
+      '<div class="qsec"><h3>Características de jogo</h3>' + chips('tr', 'data-tr') +
+      '<label class="qmin">Percentil mínimo: <b id="qTrOut">' + Q.trMin + '</b><input type="range" id="qTrMin" min="' + TR_FLOOR + '" max="99" value="' + Q.trMin + '"></label></div>' +
+      '<div class="qsec"><h3>Evitar fraquezas</h3>' + chips('wk', 'data-wk') + '</div>' +
+      '<div class="qsec">' + qRangeIds().slice(1).map(function (id) { return qRangeHtml(id, pool); }).join('') +
+      '<label>Adicionar estatística<select id="qMet"><option value="">Escolha…</option>' + D.metrics.filter(function (m) { return Q.mets.indexOf(m.key) < 0; }).sort(function (x, y) { return x.label.localeCompare(y.label, 'pt-BR'); })
+        .map(function (m) { return '<option value="' + m.key + '">' + esc(m.label) + '</option>'; }).join('') + '</select></label></div>';
+    $('qComp').value = Q.comp; $('qSeason').value = String(Q.season);
+    Array.prototype.forEach.call($('qFilters').querySelectorAll('.rg'), qPaintRange);
+    var f = fk && $('qFilters').querySelector(fk); if (f) f.focus();
+  }
+
+  function qTags(list, cls, max) {
+    var T = D.traits || {}, l = (list || []).filter(function (t) { return T[t[0]]; });
+    return l.slice(0, max).map(function (t) { return '<span class="qt' + cls + (Q.tr.indexOf(t[0]) >= 0 ? ' on' : '') + '">' + esc(T[t[0]]) + ' <b>' + t[1] + '</b></span>'; }).join('') +
+      (l.length > max ? '<span class="qt more">+' + (l.length - max) + '</span>' : '');
+  }
+  function qRoles(p) {
+    var r = p.roles || {}, other = Object.keys(r).filter(function (g) { return g !== p.group && r[g] >= 3; }).sort(function (a, b) { return r[b] - r[a]; });
+    return [p.group].concat(other.slice(0, 2));
+  }
+  function qCols() {
+    var T = D.traits || {}, many = !Q.comp || Q.tab === 'pins';
+    var num = function (v) { return fin(v) ? NF[0].format(v) : '<span class="dim">—</span>'; };
+    var cols = [
+      { k: 'team', l: 'Time', cls: 'l', t: function (p) { return p.team || ''; }, h: function (p) { var c = compOf(p); return esc(p.team) + (many && c ? '<span class="pc">' + esc(c.name) + (Q.tab === 'pins' ? ' ' + seasonLabel(c, p.season) : '') + '</span>' : ''); } },
+      { k: 'group', l: 'Posição', cls: 'l', t: function (p) { return String(100 + ORDER.indexOf(p.group)); }, h: function (p) { var r = qRoles(p); return '<abbr title="' + esc(r.map(function (g) { return ROLE[g]; }).join(', ')) + '"><b>' + ABBR[r[0]] + '</b>' + r.slice(1).map(function (g) { return ', ' + ABBR[g]; }).join('') + '</abbr>'; } },
+      { k: 'age', l: 'Idade', t: function (p) { return p.age; }, h: function (p) { return num(p.age); } },
+      { k: 'value', l: 'Valor', t: function (p) { return p.value; }, h: function (p) { return fin(p.value) ? eur2(p.value) : '<span class="dim">—</span>'; } },
+      { k: 'scoreAdj', l: 'Score geral', t: function (p) { return p.scoreAdj; }, h: function (p) { return fin(p.scoreAdj) ? '<span class="ovr">' + NF[0].format(p.scoreAdj) + '</span>' : '<span class="dim">—</span>'; } }
+    ];
+    if (Q.view === 'geral') cols = cols.concat([
+      { k: 'apps', l: 'Jogos', t: function (p) { return p.apps; }, h: function (p) { return num(p.apps); } },
+      { k: 'mins', l: 'Minutos', t: function (p) { return p.mins; }, h: function (p) { return num(p.mins); } },
+      { k: 'goals', l: 'Gols', t: function (p) { return qTot(p, 0); }, h: function (p) { return num(qTot(p, 0)); } },
+      { k: 'assists', l: 'Assist.', t: function (p) { return qTot(p, 1); }, h: function (p) { return num(qTot(p, 1)); } },
+      { k: 'nat', l: 'País', cls: 'l', t: function (p) { return countryName(p.nat) || ''; }, h: function (p) { return esc(countryName(p.nat)) || '<span class="dim">—</span>'; } },
+      { k: 'height', l: 'Altura', t: function (p) { return p.height; }, h: function (p) { return num(p.height); } }
+    ]);
+    // o que foi filtrado aparece como coluna
+    Q.tr.forEach(function (k) { cols.push({ k: 't:' + k, l: T[k], t: function (p) { return qTrait(p, k); }, h: function (p) { var v = qTrait(p, k); return v == null ? '<span class="dim">—</span>' : '<b class="qv">' + v + '</b>'; } }); });
+    Q.mets.forEach(function (k) { cols.push({ k: 'm:' + k, l: label(k), t: function (p) { return val(p, k); }, h: function (p) { return fmt(k, val(p, k)); } }); });
+    if (Q.view === 'jogo') cols = cols.concat([
+      { k: 'tr', l: 'Características', cls: 'l tg', t: function (p) { return (p.tr || []).length; }, h: function (p) { return qTags(p.tr, '', 4) || '<span class="dim">—</span>'; } },
+      { k: 'wk', l: 'Fraquezas', cls: 'l tg', t: function (p) { return (p.wk || []).length; }, h: function (p) { return qTags(p.wk, ' weak', 3) || '<span class="dim">—</span>'; } }
+    ]);
+    return [{ k: 'name', l: 'Jogador', cls: 'l', t: function (p) { return p.name || ''; } }].concat(cols);
+  }
+  function qSorted() {
+    var cols = qCols(), sc = cols.filter(function (c) { return c.k === Q.sort; })[0] || cols.filter(function (c) { return c.k === 'scoreAdj'; })[0];
+    return qRows().sort(function (a, b) {
+      var x = sc.t(a), y = sc.t(b), fx = x != null && x !== '', fy = y != null && y !== '';
+      if (fx !== fy) return fx ? -1 : 1;
+      var d = !fx ? 0 : typeof x === 'string' ? x.localeCompare(y, 'pt-BR') : x - y;
+      return d * Q.dir || (b.scoreAdj || 0) - (a.scoreAdj || 0) || b.mins - a.mins;
+    });
+  }
+
+  function qDetail(p) {
+    var c = compOf(p), k = key(p), pin = ui.pins.indexOf(k) >= 0, r = p.roles || {}, tot = Object.keys(r).reduce(function (a, g) { return a + r[g]; }, 0), share = {};
+    Object.keys(r).forEach(function (g) { share[g] = r[g] / tot; });
+    var line = function (a, b) { return b ? '<p>' + a + ': <b>' + b + '</b></p>' : ''; };
+    var keys = (D.weights[p.group] || []).map(function (w) { return w[0]; });
+    return '<div class="qd"><div class="qd-id">' + avatar(p, 'xl') + '<b>' + esc(p.name) + '</b><a class="qbtn pri" href="#perfil-' + p.id + '" data-pk="' + esc(k) + '">Abrir perfil</a>' +
+      '<button type="button" class="qbtn" data-pin="' + esc(k) + '">' + (pin ? '★ Fixado' : '☆ Fixar jogador') + '</button></div>' +
+      '<div class="qd-info"><h3 class="sub">Informações</h3>' + line('Time', esc(p.team)) + line('Competição', c ? esc(c.name) + ' ' + seasonLabel(c, p.season) : '') +
+      line('Idade', fin(p.age) ? p.age + (p.birth ? ' (' + fdate(p.birth) + ')' : '') : '') + line('País', esc(countryName(p.nat))) +
+      line('Altura e peso', [fin(p.height) ? p.height + ' cm' : '', fin(p.weight) ? p.weight + ' kg' : ''].filter(Boolean).join(' · ')) +
+      line('Jogos e minutos', (fin(p.apps) ? p.apps + ' · ' : '') + fmt('mins', p.mins) + ' min') + line('Valor de mercado', fin(p.value) ? eur2(p.value) + (p.valEst ? ' (estimado)' : '') : '') + '</div>' +
+      '<div class="qd-tr"><h3 class="sub">Características</h3><div class="qts">' + (qTags(p.tr, '', 6) || '<span class="dim">Nenhuma se destaca</span>') + '</div>' +
+      '<h3 class="sub">Maiores fraquezas</h3><div class="qts">' + (qTags(p.wk, ' weak', 4) || '<span class="dim">' + (isGK(p.group) ? 'Não avaliadas em goleiros' : 'Nenhuma se destaca') + '</span>') + '</div></div>' +
+      '<div class="qd-pos"><h3 class="sub">Posição</h3>' + (tot ? pitchSvg([], share) + '<p class="hint">Parcela dos ' + tot + ' jogos como titular. Lateral e ponta: os dados não dizem o lado.</p>' : '<p class="hint">Sem jogos como titular com escalação.</p>') + '</div>' +
+      '<div class="qd-rad"><h3 class="sub">Percentil na liga</h3><div class="chart radar">' + radarSvg([p], keys) + '</div></div></div>';
+  }
+
+  function renderSearchResults() {
+    var cols = qCols(), rows = qSorted(), n = rows.length, last = Math.max(0, Math.ceil(n / Q.per) - 1);
+    Q.page = Math.min(Q.page, last);
+    var from = Q.page * Q.per, page = rows.slice(from, from + Q.per), all = Q.tab === 'pins' ? null : rows;
+    $('qTabs').innerHTML = [['all', 'Todos os resultados', all ? NF[0].format(n) : ''], ['pins', 'Fixados', ui.pins.length]].map(function (t) {
+      return '<button type="button" data-tab="' + t[0] + '" aria-pressed="' + (Q.tab === t[0]) + '">' + t[1] + (t[2] === '' ? '' : ' <span class="qn">' + t[2] + '</span>') + '</button>';
+    }).join('');
+    var h = '<thead><tr>' + cols.map(function (c) {
+      var s = c.k === Q.sort ? (Q.dir < 0 ? 'descending' : 'ascending') : null;
+      return '<th class="' + (c.cls || '') + '"' + (s ? ' aria-sort="' + s + '"' : '') + ' data-sort="' + esc(c.k) + '" tabindex="0">' + esc(c.l) + '</th>';
+    }).join('') + '</tr></thead><tbody>';
+    page.forEach(function (p) {
+      var k = key(p), open = QX.open === k, pin = ui.pins.indexOf(k) >= 0;
+      h += '<tr data-k="' + esc(k) + '" class="' + (open ? 'on' : '') + '"><td class="l"><div class="who"><button type="button" class="qpin" data-pin="' + esc(k) + '" aria-pressed="' + pin + '" aria-label="Fixar ' + esc(p.name) + '" title="Fixar jogador">' + (pin ? '★' : '☆') + '</button>' +
+        avatar(p, 'sm') + '<button type="button" class="qname" aria-expanded="' + open + '">' + esc(p.name) + '</button>' + smallTag(p) + '</div></td>' +
+        cols.slice(1).map(function (c) { return '<td class="' + (c.cls || '') + '">' + c.h(p) + '</td>'; }).join('') + '</tr>' +
+        (open ? '<tr class="qdr"><td colspan="' + cols.length + '">' + qDetail(p) + '</td></tr>' : '');
+    });
+    $('qTable').innerHTML = h + '</tbody>';
+    $('qEmpty').hidden = n > 0;
+    $('qEmpty').textContent = Q.tab === 'pins' ? 'Nenhum jogador fixado. Clique na estrela ao lado do nome para guardar aqui.' : 'Nenhum jogador com esses filtros. Afrouxe um deles ou limpe tudo.';
+    $('qCount').textContent = n ? (from + 1) + '–' + Math.min(n, from + Q.per) + ' de ' + NF[0].format(n) : '0';
+    $('qPrev').disabled = Q.page === 0; $('qNext').disabled = Q.page >= last;
+    $('qPer').value = String(Q.per); $('qText').value = Q.text; $('qCsv').disabled = !n;
+    Array.prototype.forEach.call($('qView').children, function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-view') === Q.view)); });
+    var act = qActive(); $('qClear').disabled = !act; $('qOpenN').textContent = act ? '(' + act + ')' : '';
+    // quantos dos resultados têm cada característica (com o percentil mínimo) ou fraqueza
+    if (all) Array.prototype.forEach.call($('qFilters').querySelectorAll('[data-tr],[data-wk]'), function (b) {
+      var tr = b.getAttribute('data-tr'), k2 = tr || b.getAttribute('data-wk'), on = b.getAttribute('aria-pressed') === 'true';
+      var c = on ? null : rows.filter(function (p) { var v = qTrait(p, k2); return v != null && (!tr || v >= Q.trMin); }).length;
+      b.querySelector('small').textContent = on ? '' : NF[0].format(c);
+      b.classList.toggle('zero', c === 0);
+    });
+    save();
+  }
+  function qActive() {
+    return (Q.comp ? 1 : 0) + (Q.groups.length ? 1 : 0) + Q.tr.length + Q.wk.length + qRangeIds().filter(function (id) { var R = qRange(id), e = qEnds(id, R); return e[0] > 0 || e[1] < R.v.length - 1; }).length;
+  }
+  function renderSearch() { qInit(); renderSearchFilters(); renderSearchResults(); }
+
+  function qCsv() {
+    var T = D.traits || {}, cell = function (v) { var s = v == null ? '' : typeof v === 'number' ? String(Math.round(v * 1000) / 1000).replace('.', ',') : String(v).replace(/^[=+@-]/, "'$&"); return '"' + s.replace(/"/g, '""') + '"'; };
+    var names = function (l) { return (l || []).filter(function (t) { return T[t[0]]; }).map(function (t) { return T[t[0]] + ' ' + t[1]; }).join(', '); };
+    var head = ['Jogador', 'Time', 'Competição', 'Temporada', 'Posição', 'Idade', 'Valor (EUR)', 'Score geral', 'Jogos', 'Minutos', 'Gols', 'Assistências', 'País', 'Altura (cm)', 'Características', 'Fraquezas'].concat(Q.mets.map(label));
+    var out = [head].concat(qSorted().map(function (p) {
+      var c = compOf(p);
+      return [p.name, p.team, c ? c.name : '', c ? seasonLabel(c, p.season) : p.season, ROLE[p.group], p.age, p.value, p.scoreAdj, p.apps, p.mins, qTot(p, 0), qTot(p, 1), countryName(p.nat), p.height, names(p.tr), names(p.wk)].concat(Q.mets.map(function (k) { return val(p, k); }));
+    }));
+    var a = document.createElement('a'), u = URL.createObjectURL(new Blob(['\ufeff' + out.map(function (r) { return r.map(cell).join(';'); }).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    a.href = u; a.download = 'jogadores.csv'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(u); }, 1000);
+  }
+
+  function bindSearch() {
+    var F = $('qFilters'), flip = function (a, x) { var i = a.indexOf(x); if (i >= 0) a.splice(i, 1); else a.push(x); };
+    var redo = function () { Q.page = 0; Q.tab = 'all'; renderSearch(); };
+    F.addEventListener('click', function (e) {
+      var z = e.target.closest('[data-zone]'), t = e.target.closest('[data-tr]'), w = e.target.closest('[data-wk]'), x = e.target.closest('[data-delmet]');
+      if (z) flip(Q.groups, z.getAttribute('data-zone'));
+      else if (t) flip(Q.tr, t.getAttribute('data-tr'));
+      else if (w) flip(Q.wk, w.getAttribute('data-wk'));
+      else if (x) { var k = x.getAttribute('data-delmet'); flip(Q.mets, k); delete Q.r['m:' + k]; }
+      else return;
+      redo();
+    });
+    F.addEventListener('keydown', function (e) { var z = e.target.closest('[data-zone]'); if (z && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); flip(Q.groups, z.getAttribute('data-zone')); redo(); } });
+    F.addEventListener('change', function (e) {
+      if (e.target.id === 'qComp') { Q.comp = e.target.value; var ss = qSeasons(); if (ss.indexOf(Q.season) < 0) Q.season = ss[0]; redo(); }
+      if (e.target.id === 'qSeason') { Q.season = +e.target.value; redo(); }
+      if (e.target.id === 'qMet' && e.target.value) { Q.mets.push(e.target.value); redo(); }
+    });
+    F.addEventListener('input', function (e) {
+      if (e.target.id === 'qTrMin') { Q.trMin = +e.target.value; $('qTrOut').textContent = Q.trMin; }
+      else {
+        var g = e.target.closest('.rg'); if (!g) return;
+        var id = g.getAttribute('data-r'), R = qRange(id), n = R.v.length - 1, j = +e.target.getAttribute('data-e'), o = +g.querySelector('[data-e="' + (1 - j) + '"]').value, v = +e.target.value;
+        v = j ? Math.max(v, o) : Math.min(v, o); e.target.value = v;
+        e.target.setAttribute('aria-valuetext', R.f(R.v[v]));
+        var lo = j ? o : v, hi = j ? v : o;
+        Q.r[id] = [lo > 0 ? R.v[lo] : null, hi < n ? R.v[hi] : null];
+        qPaintRange(g);
+      }
+      Q.page = 0; Q.tab = 'all'; renderSearchResults();
+    });
+    $('qClear').addEventListener('click', function () { var d = qDefaults(), keep = { season: Q.season, view: Q.view, per: Q.per }; Object.assign(Q, d, keep, { r: {} }); renderSearch(); });
+    $('qToggle').addEventListener('click', function () { var o = $('viewSearch').classList.toggle('open'); $('qToggle').setAttribute('aria-expanded', String(o)); });
+    $('qTabs').addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (b) { Q.tab = b.getAttribute('data-tab'); Q.page = 0; renderSearchResults(); } });
+    $('qView').addEventListener('click', function (e) { var b = e.target.closest('[data-view]'); if (b) { Q.view = b.getAttribute('data-view'); renderSearchResults(); } });
+    $('qText').addEventListener('input', function (e) { Q.text = e.target.value; Q.page = 0; renderSearchResults(); });
+    $('qPer').addEventListener('change', function (e) { Q.per = +e.target.value; Q.page = 0; renderSearchResults(); });
+    $('qPrev').addEventListener('click', function () { Q.page--; renderSearchResults(); });
+    $('qNext').addEventListener('click', function () { Q.page++; renderSearchResults(); });
+    $('qCsv').addEventListener('click', qCsv);
+    var sortBy = function (k) { if (Q.sort === k) Q.dir = -Q.dir; else { Q.sort = k; Q.dir = ['name', 'team', 'group', 'nat', 'age'].indexOf(k) >= 0 ? 1 : -1; } Q.page = 0; renderSearchResults(); };
+    $('qTable').addEventListener('keydown', function (e) { var h = e.target.closest('[data-sort]'); if (h && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); var k = h.getAttribute('data-sort'); sortBy(k); $('qTable').querySelector('[data-sort="' + k + '"]').focus(); } });
+    $('qTable').addEventListener('click', function (e) {
+      var h = e.target.closest('[data-sort]'), pin = e.target.closest('[data-pin]'), a = e.target.closest('a[data-pk]'), tr = e.target.closest('tr[data-k]'), k;
+      if (h) return sortBy(h.getAttribute('data-sort'));
+      if (a) { P.id = +a.getAttribute('data-pk').split('|')[2]; P.key = a.getAttribute('data-pk'); return; }   // abre o perfil já nesta temporada
+      if (pin) { flip(ui.pins, pin.getAttribute('data-pin')); return renderSearchResults(); }
+      if (tr) { k = tr.getAttribute('data-k'); QX.open = QX.open === k ? null : k; renderSearchResults(); var b = $('qTable').querySelector('tr[data-k="' + k + '"] .qname'); if (b) b.focus({ preventScroll: true }); }
+    });
+  }
+
   function render() {
     slice();
     renderControls();
@@ -1906,6 +2237,7 @@
     if (!D.competitions.some(function (c) { return c.id + '|' + c.season === ui.comp; })) { var d0 = D.competitions.filter(function (c) { return c.ext === '71'; })[0] || D.competitions[0]; ui.comp = d0.id + '|' + d0.season; }
     bind();
     bindProfile();
+    bindSearch();
     render();
     route();
   }).catch(function (e) {

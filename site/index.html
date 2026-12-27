@@ -17,6 +17,7 @@
       </div>
       <nav class="views" aria-label="Seção">
         <a href="#ranking" id="navRank" aria-current="page">Ranking</a>
+        <a href="#pesquisa" id="navSearch">Pesquisa</a>
         <a href="#times" id="navTeam">Times</a>
         <a href="#perfil" id="navProfile">Perfil do jogador</a>
       </nav>
@@ -150,6 +151,32 @@
             <p class="hint">Mesma função; 100 = idêntico.</p>
             <div id="pSimilar"></div>
           </section>
+        </div>
+      </div>
+    </section>
+
+    <section id="viewSearch" class="qs" aria-label="Pesquisa de jogadores" hidden>
+      <aside class="card qside">
+        <div class="qside-h"><h2>Filtros</h2><button type="button" id="qClear">Limpar</button></div>
+        <div id="qFilters"></div>
+      </aside>
+      <div class="card qmain">
+        <div class="qbar">
+          <div class="qtabs" id="qTabs" role="group" aria-label="Lista"></div>
+          <button type="button" class="qbtn" id="qToggle" aria-expanded="false">Filtros <span id="qOpenN"></span></button>
+          <input type="search" id="qText" placeholder="Filtrar por nome, time ou país" aria-label="Filtrar os resultados">
+          <div class="seg" id="qView" role="group" aria-label="O que mostrar">
+            <button type="button" data-view="geral">Geral</button>
+            <button type="button" data-view="jogo">Características</button>
+          </div>
+        </div>
+        <div class="table-wrap qwrap"><table class="rank" id="qTable"></table></div>
+        <p class="qempty" id="qEmpty" hidden></p>
+        <div class="qfoot">
+          <button type="button" class="qbtn" id="qCsv">Exportar para Excel (CSV)</button>
+          <label>Por página <select id="qPer"><option>30</option><option>50</option><option>100</option></select></label>
+          <span id="qCount" aria-live="polite"></span>
+          <span class="qpg"><button type="button" class="qbtn" id="qPrev" aria-label="Página anterior">‹</button><button type="button" class="qbtn" id="qNext" aria-label="Próxima página">›</button></span>
         </div>
       </div>
     </section>
