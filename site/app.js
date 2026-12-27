@@ -1453,25 +1453,14 @@
         : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + '. ' : '');
   }
 
-  // características de jogo (traits.py): p.tr = [[chave, percentil, [[medida, valor, média da função], ...]], ...]
+  // características de jogo (traits.py): p.tr = [chave, ...], da mais marcante para a menos
   var TRAITS_MAX = 6;
   function renderTraits(p) {
-    var T = D.traits || { list: {}, extra: {} }, el = $('pTraits'), role = (GROUPS[p.group] || p.group).toLowerCase();
+    var T = D.traits || {}, list = (p.tr || []).filter(function (k) { return T[k]; }).slice(0, TRAITS_MAX);
     $('pTraitsCard').hidden = !D.traits;
-    var list = (p.tr || []).filter(function (t) { return T.list[t[0]]; }).slice(0, TRAITS_MAX);
-    if (!list.length) {
-      el.innerHTML = '<p class="hint">' + (p.mins < D.settings.minMinutes ? 'Poucos minutos nesta temporada para definir o estilo.' : 'Nenhum traço se destaca: joga perto do padrão da função.') + '</p>';
-      return;
-    }
-    var num = function (k, v) {
-      return T.extra[k] && T.extra[k][1] === 'rate' ? NF[0].format(v * 100) + '%' : fmt(k, v);
-    };
-    el.innerHTML = '<ul class="traits">' + list.map(function (t) {
-      return '<li><b>' + esc(T.list[t[0]][0]) + '</b><span>' + esc(T.list[t[0]][1]) + '</span>' + t[2].map(function (e) {
-        var name = T.extra[e[0]] ? T.extra[e[0]][0] : (MET[e[0]] || {}).label || e[0];
-        return '<small>' + esc(name) + ' <b>' + num(e[0], e[1]) + '</b> · média ' + num(e[0], e[2]) + '</small>';
-      }).join('') + '</li>';
-    }).join('') + '</ul><p class="hint">O que faz bem mais que os outros ' + esc(role) + ' da temporada. É estilo, não qualidade.</p>';
+    $('pTraits').innerHTML = list.length
+      ? '<ul class="traits">' + list.map(function (k) { return '<li>' + esc(T[k]) + '</li>'; }).join('') + '</ul>'
+      : '<p class="hint">' + (p.mins < D.settings.minMinutes ? 'Poucos minutos nesta temporada para definir o estilo.' : 'Nenhuma característica se destaca: joga perto do padrão da função.') + '</p>';
   }
 
   // falhas graves (PitchAPI): p.flt = [minutos, jogos, erros que levaram a gol, pênaltis cometidos, gols contra]

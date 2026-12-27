@@ -66,15 +66,9 @@ TRAITS: dict[str, tuple] = {
     "gk_lanca": ("Lança longo", "Prefere a reposição longa", ("gk",), {"gk_launch_pct": 1}, None),
 }
 
-# medidas que não estão em mart.metric_def: nome e tipo, para a página
-EXTRA = {
-    "offsides90": ("Impedimentos /90", "per90"), "fast_shots90": ("Finalizações em contra-ataque /90", "per90"),
-    "touches_box90": ("Toques na área adversária /90", "per90"), "box_shots90": ("Finalizações na área /90", "per90"),
-    "out_shots90": ("Finalizações de fora da área /90", "per90"), "through90": ("Passes em profundidade /90", "per90"),
-    "long_balls90": ("Bolas longas certas /90", "per90"),
-    "crosses90": ("Cruzamentos /90", "per90"), "carries_box90": ("Conduções até a área /90", "per90"),
-    "gk_claims90": ("Saídas em bolas aéreas /90", "per90"), "gk_launch_pct": ("Reposições longas (%)", "rate"),
-}
+# medidas que não estão em mart.player_metric: calculadas aqui, das tabelas por jogo
+EXTRA = {"offsides90", "fast_shots90", "touches_box90", "box_shots90", "out_shots90", "through90", "long_balls90",
+         "crosses90", "carries_box90", "gk_claims90", "gk_launch_pct"}
 
 
 def ranks(vals: list[float]) -> list[float]:
@@ -94,7 +88,7 @@ def _load(conn: psycopg.Connection) -> tuple[dict, dict]:
            WHERE position_group = ANY(%s)
              AND minutes >= (SELECT value::int FROM etl.setting WHERE key = 'min_minutes')""", (["gk", *FIELD],))}
     feats: dict = defaultdict(dict)
-    used = sorted({m for t in TRAITS.values() for m in t[3]} - set(EXTRA))
+    used = sorted({m for t in TRAITS.values() for m in t[3]} - EXTRA)
     for p, c, s, m, v, vm in conn.execute(
             """SELECT player_id, competition_id, season, metric, value, value_model FROM mart.player_metric
                WHERE metric = ANY(%s) AND minutes >= %s AND value_model IS NOT NULL""", (used, MIN_BASIS)):

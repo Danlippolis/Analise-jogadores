@@ -104,5 +104,5 @@ jobs:
           comp = {(c['id'], c['season']): c['name'] + ' ' + str(c['country']) for c in d['competitions']}
           ps = sorted((p for p in d['players'] if p['season'] == 2026 and 'Brazil' in comp[(p['comp'], 2026)]), key=lambda p: -(p.get('score') or 0))
           for p in ps[:60]:
-              print(p['name'], '|', p['team'], '|', comp[(p['comp'], 2026)], '|', p['group'], '|', ', '.join(f"{t[0]} {t[1]}" for t in p.get('tr', [])))
+              print(p['name'], '|', p['team'], '|', comp[(p['comp'], 2026)], '|', p['group'], '|', ', '.join(p.get('tr', [])))
           PY
