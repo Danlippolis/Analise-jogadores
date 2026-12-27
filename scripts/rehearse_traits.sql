@@ -8,9 +8,11 @@ SELECT c.name, c.country, f.season, count(DISTINCT fixture_id) AS jogos,
        round(sum(long_balls)::numeric / count(DISTINCT fixture_id), 1) AS longas
 FROM core.player_match_detail d JOIN core.fixture f USING (fixture_id) JOIN core.competition c USING (competition_id) GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 \echo tracos por jogador (quem tem o minimo de minutos)
-SELECT s.season, c.name, c.country, count(*) AS jogadores, round(avg(coalesce(t.n, 0)), 1) AS media, round(100.0 * avg((t.n IS NULL)::int)) AS pct_sem_traco
+SELECT s.season, c.name, c.country, count(*) AS jogadores, round(avg(coalesce(t.n, 0)), 1) AS media, round(100.0 * avg((coalesce(t.n, 0) = 0)::int)) AS pct_sem_traco,
+       round(avg(coalesce(t.f, 0)), 1) AS fraquezas, round(100.0 * avg((coalesce(t.f, 0) = 0)::int)) AS pct_sem_fraqueza
 FROM mart.player_season s JOIN core.competition c USING (competition_id)
-LEFT JOIN (SELECT player_id, competition_id, season, count(*) AS n FROM mart.player_trait GROUP BY 1, 2, 3) t USING (player_id, competition_id, season)
+LEFT JOIN (SELECT player_id, competition_id, season, count(*) FILTER (WHERE trait !~ '^(gk_)?f_') AS n,
+                  count(*) FILTER (WHERE trait ~ '^(gk_)?f_') AS f FROM mart.player_trait GROUP BY 1, 2, 3) t USING (player_id, competition_id, season)
 WHERE s.minutes >= (SELECT value::int FROM etl.setting WHERE key = 'min_minutes') GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 \echo exemplos de 2026
 SELECT trait, position_group AS funcao, string_agg(name, ', ' ORDER BY pct DESC) AS jogadores
