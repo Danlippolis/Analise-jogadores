@@ -90,9 +90,8 @@ def evaluate(conn: psycopg.Connection) -> dict:
             mins = big["min"] + rest["min"]
             gap = big["z"] / big["min"] - (big["z"] + rest["z"]) / mins
             for w in WEIGHTS:
-                part = (w - 1) * big["min"] / (mins + (w - 1) * big["min"])
                 x = sc.pooled(key, big, w - 1) if w != 1 else base[key]
-                data[w].append((season + 1, x - beta * part * gap, base[nxt], sc.base[nxt][1]))
+                data[w].append((season + 1, x - beta * sc.share(key, big, w - 1) * gap, base[nxt], sc.base[nxt][1]))
         pairs = [(d, diff[(p, c, s + 1)]) for (p, c, s), d in diff.items() if (p, c, s + 1) in diff]
         err = {w: loso(d) for w, d in data.items()}
         tot = sum(err[1.0].values())

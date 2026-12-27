@@ -112,8 +112,7 @@ def evidence(conn: psycopg.Connection, strength: dict, rating: dict, spread: dic
         mins, dd = sc.base[key][1], a["z"] / a["min"]
         delta = {0.0: 0.0}
         for w in WEIGHTS[1:]:
-            part = w * a["min"] / (mins + w * a["min"])
-            delta[w] = sc.pooled(key, a, w) - s0 - beta * part * dd
+            delta[w] = sc.pooled(key, a, w) - s0 - beta * sc.share(key, a, w) * dd
         out[key] = {"min": a["min"], "n": a["n"], "dd": dd, "base_min": mins, "delta": delta}
     info = {"jogos": len(fixtures), "com_estatistica": len(seen), "contam": len(counted), "jogadores": len(out),
             "adversario": round(slope, 3), "adversario_erro": round(se, 3), "adversario_n": n,

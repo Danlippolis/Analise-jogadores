@@ -121,6 +121,26 @@ def test_scorer_rebuilds_the_season_score(leagues):
     assert len(diffs) > 30 and max(map(abs, diffs)) < 0.35       # sobra só o arredondamento das casas gravadas no mart
 
 
+def test_opponent_discount_follows_the_shrinkage(leagues):
+    """Se o grupo rende d a mais em toda métrica (em σ, sem puxada), o σ da temporada sobe share × d, não a fração
+    crua dos minutos."""
+    sc = blocks.Scorer(leagues)
+    key = next(k for k, b in sc.base.items() if b[0] != "gk" and b[1] > 900 and sc.sigma(k) is not None)
+    role, mins, ms = sc.base[key]
+    acc = blocks.empty()
+    acc["min"] = 450
+    mets = [m for m in ms if m in blocks.METRICS and sc.kind[m][1] == "per90" and sc.ref[(key[2], role, m)][1] > 1e-6]
+    for m in mets:
+        d, s = sc.kind[m][0], sc.strength[key[1]]
+        up = 0.05 * sc.ref[(key[2], role, m)][1] * d / (s if d == 1 else 1 / s)
+        acc["x"][m] = [(ms[m][0] + up) * 450, 450]
+    got, full = sc.pooled(key, acc, 1.0) - sc.sigma(key), sc.raw(key, acc) - sc.sigma(key)
+    lo, hi = (f(450 / (ms[m][1] + ms[m][2] + 450) for m in mets) for f in (min, max))
+    assert full > 0 and lo - 1e-9 <= got / full <= hi + 1e-9
+    assert lo <= sc.share(key, acc, 1.0) <= hi < 450 / (mins + 450) + 1e-9
+    assert math.isclose(got / full, sc.share(key, acc, 1.0), rel_tol=0.05)
+
+
 def test_cup_in_match_files(leagues):
     conn = leagues  # noqa: F811
     load_cup(conn)

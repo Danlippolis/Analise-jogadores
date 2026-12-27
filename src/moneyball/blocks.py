@@ -113,6 +113,18 @@ class Scorer:
                 vals[m] = (vm * (n + k) + w * x) / (n + k + w * nx)
         return self.sigma(key, vals)
 
+    def share(self, key: tuple, acc: dict, w: float) -> float:
+        """Quanto do rendimento do grupo chega ao σ de pooled, já com a puxada para a média: é nessa proporção que o
+        efeito da força do adversário (medido sem puxada, em raw) tem que ser descontado."""
+        role, _, ms = self.base[key]
+        num = den = 0.0
+        for m, (_, n, k) in ms.items():
+            if m in acc["x"]:
+                wm, nx = self.weights[role][m], acc["x"][m][1]
+                num += wm * w * nx / (n + k + w * nx)
+                den += wm
+        return num / den if den else 0.0
+
     def raw(self, key: tuple, acc: dict, other: dict | None = None) -> float | None:
         """σ só com os jogos do grupo, sem puxada (para comparar dois grupos do mesmo jogador). Métrica sem base num
         dos dois grupos fica com o valor da temporada nos dois."""
