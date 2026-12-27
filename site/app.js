@@ -1466,7 +1466,7 @@
     $('pTraitsCard').hidden = !D.traits;
     $('pTraits').innerHTML = few && !tr.length && !wk.length ? '<p class="hint">Poucos minutos nesta temporada para definir o estilo.</p>'
       : tags(tr, '', 'Nenhuma característica se destaca: joga perto do padrão da função.') +
-        '<h3 class="sub">Maiores fraquezas</h3>' + tags(wk, ' weak', 'Nenhuma fraqueza se destaca.') +
+        '<h3 class="sub">Maiores fraquezas</h3>' + tags(wk, ' weak', p.group === 'gk' ? 'Não avaliamos fraquezas de goleiro: os dados disponíveis variam demais de um ano para o outro.' : 'Nenhuma fraqueza se destaca.') +
         (tr.length || wk.length ? '<p class="hint">Percentil entre os jogadores da mesma função na temporada. Nas fraquezas, 90 = pior que 90% deles.</p>' : '');
   }
 
