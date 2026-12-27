@@ -99,6 +99,7 @@ Tudo em `012_method.sql`, `014_small_samples.sql`, `shrink.py` e `calibrate.py`,
 "Passador", "Criativo", "Ataca a profundidade"...: o que o jogador faz muito mais que os da mesma função na temporada, em todas as ligas carregadas. Descreve o estilo e **não entra no score**. Cada característica é uma média pesada de percentis (lista em `TRAITS`); aparece para quem fica entre os 20% de cima. A página mostra o nome e o percentil, até 6 por jogador, do maior para o menor; as medidas ficam em `mart.player_trait`.
 
 - **Teste:** traço de estilo se repete. Só é publicada a característica com correlação de pelo menos 0,4 de um ano para o outro no mesmo jogador, competição e função (`etl.setting` → `trait_test`).
+- **Fraquezas** (`WEAK`): a mesma conta ao contrário, só com o que se espera da função e é defeito, não estilo; até 4 por jogador, e 90 = pior que 90% dos da função. No teste de 27/12/2026 ficaram fora "Finaliza mal", "Erra muitos dribles" e as duas de goleiro. Passe errado fica de fora, porque a precisão de passe das fontes não é confiável.
 - **Limite:** nenhuma das fontes dá a movimentação sem bola. "Ataca a profundidade" é um indício, por impedimentos e finalizações em contra-ataque.
 - **Cobertura:** cruzamentos, conduções, finalizações por zona e campos detalhados só existem nas temporadas da PitchAPI (2025 em diante); impedimentos, toques na área e bolas longas não existem na Série B. Sem dado, a característica não é avaliada.
 

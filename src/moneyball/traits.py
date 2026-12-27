@@ -11,6 +11,10 @@ Descreve o estilo, não a qualidade, e fica fora do score. Por temporada:
 Teste (etl.setting 'trait_test'): característica de verdade se repete. Só é publicada a que tem correlação de um ano
 para o outro de pelo menos MIN_STABLE, no mesmo jogador e função.
 
+Fraquezas (WEAK): a mesma conta ao contrário, só com o que se espera da função e é defeito, não estilo (centroavante que
+não desarma não aparece). O percentil é o da fraqueza: 90 = pior que 90% dos da função. Passe errado fica de fora: a
+precisão de passe das fontes não é confiável.
+
 Limite: nenhuma fonte dá a movimentação sem bola. "Ataca a profundidade" é um indício pelos impedimentos e pelas
 finalizações em contra-ataque.
 """
@@ -66,9 +70,29 @@ TRAITS: dict[str, tuple] = {
     "gk_lanca": ("Lança longo", "Prefere a reposição longa", ("gk",), {"gk_launch_pct": 1}, None),
 }
 
+# fraquezas: (nome, funções, {medida: peso}); peso negativo = o ruim é ter pouco
+WEAK: dict[str, tuple] = {
+    "f_aereo": ("Fraco pelo alto", ("cb", "fb", "dm", "st"), {"aerial_pct": -.6, "aerials_won90": -.4}),
+    "f_duelos": ("Perde muitos duelos", FIELD, {"duel_pct": -1}),
+    "f_driblado": ("É muito driblado", ("cb", "fb", "dm", "b2b"), {"dribbled_past90": 1}),
+    "f_desarme": ("Rouba poucas bolas", ("fb", "dm", "b2b"), {"tackles90": -.5, "interceptions90": -.5}),
+    "f_perde_bola": ("Perde muito a bola", FIELD, {"loss_pct": .5, "losses90": .5}),
+    "f_drible": ("Erra muitos dribles", ("b2b", *ATT), {"dribble_pct": -1}),
+    "f_cria": ("Cria pouco", ("b2b", "am", "w"), {"key_passes90": -.5, "sca_open90": -.2, "xag90": -.3}),
+    "f_construcao": ("Participa pouco da construção", ("dm", "b2b", "am"), {"passes90": -.6, "prog_passes90": -.4}),
+    "f_chuta": ("Finaliza pouco", ("w", "st"), {"shots90": -.6, "npxg90": -.4}),
+    "f_pontaria": ("Finaliza mal", ATT, {"goals_xg90": -.5, "shot_on_pct": -.5}),
+    "f_cartoes": ("Leva muitos cartões", FIELD, {"cards90": 1}),
+    "gk_f_defesa": ("Defende menos que o esperado", ("gk",), {"gk_prevented90": -.6, "save_pct": -.4}),
+    "gk_f_alto": ("Inseguro no alto", ("gk",), {"gk_claim_pct": -1}),
+}
+
 # medidas que não estão em mart.player_metric: calculadas aqui, das tabelas por jogo
 EXTRA = {"offsides90", "fast_shots90", "touches_box90", "box_shots90", "out_shots90", "through90", "long_balls90",
-         "crosses90", "carries_box90", "gk_claims90", "gk_launch_pct"}
+         "crosses90", "carries_box90", "gk_claims90", "gk_launch_pct", "loss_pct"}
+
+# tudo o que é medido: (funções, {medida: peso}, medida obrigatória)
+RULES = {**{k: (t[2], t[3], t[4]) for k, t in TRAITS.items()}, **{k: (t[1], t[2], None) for k, t in WEAK.items()}}
 
 
 def ranks(vals: list[float]) -> list[float]:
@@ -88,7 +112,7 @@ def _load(conn: psycopg.Connection) -> tuple[dict, dict]:
            WHERE position_group = ANY(%s)
              AND minutes >= (SELECT value::int FROM etl.setting WHERE key = 'min_minutes')""", (["gk", *FIELD],))}
     feats: dict = defaultdict(dict)
-    used = sorted({m for t in TRAITS.values() for m in t[3]} - EXTRA)
+    used = sorted({m for _, ws, _ in RULES.values() for m in ws} - EXTRA)
     for p, c, s, m, v, vm in conn.execute(
             """SELECT player_id, competition_id, season, metric, value, value_model FROM mart.player_metric
                WHERE metric = ANY(%s) AND minutes >= %s AND value_model IS NOT NULL""", (used, MIN_BASIS)):
@@ -136,6 +160,13 @@ def _load(conn: psycopg.Connection) -> tuple[dict, dict]:
                WHERE gk_launches IS NOT NULL AND gk_distributions > 0 AND a.minutes > 0 GROUP BY 1, 2, 3"""):
         if roles.get((p, c, s)) == "gk" and mins >= MIN_BASIS:
             raw["gk_launch_pct"][(p, c, s)] = (min(1.0, float(launches) / float(dist)), float(mins))
+    for p, c, s, losses, actions, mins in conn.execute(
+            """SELECT a.player_id, f.competition_id, f.season, sum(coalesce(miscontrols, 0) + coalesce(dispossessed, 0)),
+                      sum(actions), sum(minutes)
+               FROM core.player_match_advanced a JOIN core.fixture f USING (fixture_id)
+               WHERE sca_dead IS NOT NULL AND actions > 0 AND a.minutes > 0 GROUP BY 1, 2, 3"""):
+        if (p, c, s) in roles and mins >= MIN_BASIS:
+            raw["loss_pct"][(p, c, s)] = (min(1.0, float(losses) / float(actions)), float(mins))
     for m, vals in raw.items():          # puxa para a média da função, liga e temporada
         tot: dict = defaultdict(lambda: [0.0, 0.0])
         for k, (v, w) in vals.items():
@@ -157,27 +188,31 @@ def score(roles: dict, feats: dict) -> dict:
     for (_, role), keys in groups.items():
         pct: dict = {}
         mean: dict = {}
-        for m in {m for t in TRAITS.values() if role in t[2] for m in t[3]}:
+        for m in {m for rs, ws, _ in RULES.values() if role in rs for m in ws}:
             have = [k for k in keys if m in feats.get(k, {})]
             if len(have) < MIN_GROUP:
                 continue
             pct[m] = dict(zip(have, ranks([feats[k][m][1] for k in have])))
             mean[m] = sum(feats[k][m][0] for k in have) / len(have)
-        for name, (_, _, rs, ws, need) in TRAITS.items():
+        for name, (rs, ws, need) in RULES.items():
             if role not in rs:
                 continue
-            idx, total = {}, sum(ws.values())
+            idx, total = {}, sum(map(abs, ws.values()))
+
+            def side(m: str, k: tuple, w: float) -> float:       # percentil no sentido da característica
+                return pct[m][k] if w > 0 else 100 - pct[m][k]
+
             for k in keys:
                 got = {m: w for m, w in ws.items() if k in pct.get(m, {})}
-                if sum(got.values()) < MIN_COVER * total or (need and need not in got):
+                if sum(map(abs, got.values())) < MIN_COVER * total or (need and need not in got):
                     continue
-                idx[k] = sum(w * pct[m][k] for m, w in got.items()) / sum(got.values())
+                idx[k] = sum(abs(w) * side(m, k, w) for m, w in got.items()) / sum(map(abs, got.values()))
             if len(idx) < MIN_GROUP:
                 continue
             for k, p in zip(idx, ranks(list(idx.values()))):
                 # as medidas em que ele mais passa da função vêm primeiro
-                ev = sorted((m for m in ws if k in pct.get(m, {}) and pct[m][k] >= 60 and feats[k][m][0] > mean[m]),
-                            key=lambda m: -ws[m] * pct[m][k])
+                ev = sorted((m for m, w in ws.items() if k in pct.get(m, {}) and side(m, k, w) >= 60
+                             and (feats[k][m][0] - mean[m]) * w > 0), key=lambda m: -abs(ws[m]) * side(m, k, ws[m]))
                 out[(k, name)] = (p, [[m, round(feats[k][m][0], 3), round(mean[m], 3)] for m in ev[:2]])
     return out
 
@@ -191,7 +226,7 @@ def stability(roles: dict, scored: dict) -> dict:
         if nxt and roles[(p, c, s)] == roles[(p, c, s + 1)]:
             pairs[name].append((v, nxt[0]))
     res = {}
-    for name in TRAITS:
+    for name in RULES:
         ps = pairs.get(name, [])
         r = kept = None
         if len(ps) >= 3:
@@ -218,7 +253,7 @@ def run(conn: psycopg.Connection) -> dict:
             cur.executemany("""INSERT INTO mart.player_trait (player_id, competition_id, season, trait, pct, evidence)
                                VALUES (%s, %s, %s, %s, %s, %s)""", rows)
         conn.execute("""INSERT INTO etl.setting (key, value, note)
-                        VALUES ('trait_test', %s, 'características de jogo: repetição de um ano para o outro (traits.py)')
+                        VALUES ('trait_test', %s, 'características de jogo e fraquezas: repetição de um ano para o outro (traits.py)')
                         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (json.dumps(test, ensure_ascii=False),))
     log.info("características de jogo: %s em %s temporadas de jogador; %s", len(rows), len(roles), test)
     return {"rows": len(rows), "evaluated": len(roles), "test": test}

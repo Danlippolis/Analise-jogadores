@@ -34,11 +34,25 @@ def test_depth_needs_offsides():
     assert traits.score(roles, feats)[((19, 1, 2026), "profundidade")][0] == 100
 
 
+def test_weakness_is_the_wrong_end_of_what_the_role_should_do():
+    roles, feats = _base(role="st")
+    for k in feats:
+        feats[k] |= {"cards90": (k[0], k[0]), "aerial_pct": (k[0] / 20, k[0] / 20), "aerials_won90": (k[0], k[0]),
+                     "tackles90": (k[0], k[0]), "interceptions90": (k[0], k[0])}
+    out = traits.score(roles, feats)
+    worst, best = (0, 1, 2026), (19, 1, 2026)
+    assert out[(worst, "f_aereo")][0] == 100 and out[(best, "f_aereo")][0] == 0          # peso negativo: ruim é ter pouco
+    assert out[(worst, "f_aereo")][1] == [["aerial_pct", 0.0, 0.475], ["aerials_won90", 0, 9.5]]
+    assert out[(best, "f_cartoes")][0] == 100 and out[(best, "f_chuta")][0] == 100
+    assert not [k for k in out if k[1] == "f_desarme"]                                   # não se cobra desarme de centroavante
+
+
 def test_center_back_is_not_called_creative():
     roles, feats = _base(role="cb")
     for k in feats:
         feats[k]["key_passes90"] = (k[0], k[0])
     assert {k[1] for k in traits.score(roles, feats)} == {"passador"}
+    assert not set(traits.TRAITS) & set(traits.WEAK)
 
 
 def test_only_repeatable_traits_are_published():

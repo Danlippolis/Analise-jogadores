@@ -359,10 +359,12 @@ def test_sync_end_to_end(conn, tmp_path):
     assert sum(p["flt"][2] for p in data["players"] if p.get("flt")) == len(full)
     # característica de jogo chega à página (a base falsa é pequena demais para ter alguma: entra à mão, sem recalcular)
     who = conn.execute("SELECT player_id, competition_id, season FROM mart.player_season LIMIT 1").fetchone()
-    conn.execute("""INSERT INTO mart.player_trait VALUES (%s, %s, %s, 'criativo', 83.6, '[]'), (%s, %s, %s, 'passador', 91.2, '[]')""", who * 2)
+    conn.execute("""INSERT INTO mart.player_trait VALUES (%s, %s, %s, 'criativo', 83.6, '[]'), (%s, %s, %s, 'passador', 91.2, '[]'),
+                    (%s, %s, %s, 'f_drible', 88.0, '[]')""", who * 3)
     page = export.pack(export.build(conn, refresh=False))
     assert [p["tr"] for p in page["players"] if (p["id"], p["comp"], p["season"]) == who] == [[["passador", 91], ["criativo", 84]]]
-    assert data["traits"]["passador"] == "Passador"
+    assert [p["wk"] for p in page["players"] if p.get("wk")] == [[["f_drible", 88]]]
+    assert data["traits"]["passador"] == "Passador" and data["traits"]["f_drible"] == "Erra muitos dribles"
     # nível: o score passa a ser o nível (level.py); a temporada fica em ss
     assert conn.execute("SELECT count(*) FROM mart.player_level").fetchone()[0] > 0
     with_ss = [p for p in data["players"] if p.get("ss")]

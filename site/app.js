@@ -1453,15 +1453,21 @@
         : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + '. ' : '');
   }
 
-  // características de jogo (traits.py): p.tr = [[chave, percentil], ...], do maior para o menor
-  var TRAITS_MAX = 6;
+  // características de jogo e fraquezas (traits.py): p.tr e p.wk = [[chave, percentil], ...], do maior para o menor
+  var TRAITS_MAX = 6, WEAK_MAX = 4;
   function renderTraits(p) {
-    var T = D.traits || {}, list = (p.tr || []).filter(function (t) { return T[t[0]]; }).slice(0, TRAITS_MAX);
+    var T = D.traits || {}, few = p.mins < D.settings.minMinutes;
+    var known = function (list, max) { return (list || []).filter(function (t) { return T[t[0]]; }).slice(0, max); };
+    var tags = function (list, cls, none) {
+      return list.length ? '<ul class="traits' + cls + '">' + list.map(function (t) { return '<li>' + esc(T[t[0]]) + ' <b>' + t[1] + '</b></li>'; }).join('') + '</ul>'
+        : '<p class="hint">' + none + '</p>';
+    };
+    var tr = known(p.tr, TRAITS_MAX), wk = known(p.wk, WEAK_MAX);
     $('pTraitsCard').hidden = !D.traits;
-    $('pTraits').innerHTML = list.length
-      ? '<ul class="traits">' + list.map(function (t) { return '<li>' + esc(T[t[0]]) + ' <b>' + t[1] + '</b></li>'; }).join('') + '</ul>' +
-        '<p class="hint">Percentil entre os jogadores da mesma função na temporada.</p>'
-      : '<p class="hint">' + (p.mins < D.settings.minMinutes ? 'Poucos minutos nesta temporada para definir o estilo.' : 'Nenhuma característica se destaca: joga perto do padrão da função.') + '</p>';
+    $('pTraits').innerHTML = few && !tr.length && !wk.length ? '<p class="hint">Poucos minutos nesta temporada para definir o estilo.</p>'
+      : tags(tr, '', 'Nenhuma característica se destaca: joga perto do padrão da função.') +
+        '<h3 class="sub">Maiores fraquezas</h3>' + tags(wk, ' weak', p.group === 'gk' ? 'Não avaliamos fraquezas de goleiro: os dados disponíveis variam demais de um ano para o outro.' : 'Nenhuma fraqueza se destaca.') +
+        (tr.length || wk.length ? '<p class="hint">Percentil entre os jogadores da mesma função na temporada. Nas fraquezas, 90 = pior que 90% deles.</p>' : '');
   }
 
   // falhas graves (PitchAPI): p.flt = [minutos, jogos, erros que levaram a gol, pênaltis cometidos, gols contra]
