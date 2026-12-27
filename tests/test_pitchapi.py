@@ -36,6 +36,11 @@ def test_pick_league():
     assert pa.pick_league("Premier League", "England", leagues)["id"] == "l_en"
     assert pa.pick_league("Ligue 1", "France", leagues)["id"] == "l_fr"
     assert pa.pick_league("Bundesliga", "Germany", leagues) is None
+    cup = [*leagues, {"id": "l_cdb", "name": "Copa do Brasil", "country_code": "BRA"},
+           {"id": "l_cdbw", "name": "Copa do Brasil Women", "country_code": "BRA"}]
+    assert pa.pick_league("Copa Do Brasil", "Brazil", leagues, cup=True) is None     # hoje a PitchAPI não tem
+    assert pa.pick_league("Copa Do Brasil", "Brazil", cup, cup=True)["id"] == "l_cdb"
+    assert pa.pick_league("Copa Do Brasil", "Brazil", cup) is None
 
 
 def test_match_fixtures_by_date_score_names_then_teams():

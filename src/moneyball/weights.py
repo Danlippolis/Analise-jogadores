@@ -100,7 +100,8 @@ class Data:
         # resultado: saldo de gols por jogo, padronizado dentro de cada competição e temporada
         res = defaultdict(dict)
         rows = conn.execute(
-            "SELECT team_id, competition_id, season, gd_per_game::float, games FROM mart.team_season_result").fetchall()
+            """SELECT team_id, competition_id, season, gd_per_game::float, games FROM mart.team_season_result
+               JOIN core.competition c USING (competition_id) WHERE c.kind IS DISTINCT FROM 'Cup'""").fetchall()
         most = defaultdict(int)
         for _, comp, season, _, games in rows:
             most[(comp, season)] = max(most[(comp, season)], games)
@@ -130,7 +131,8 @@ class Data:
         # competição-temporada completa: 95%+ das partidas encerradas
         self.complete = {(c, s) for c, s, share in conn.execute(
             """SELECT competition_id, season, avg((status IN ('FT', 'AET', 'PEN'))::int)
-               FROM core.fixture GROUP BY 1, 2""") if share >= 0.95}
+               FROM core.fixture JOIN core.competition c USING (competition_id)
+               WHERE c.kind IS DISTINCT FROM 'Cup' GROUP BY 1, 2""") if share >= 0.95}
         # percentis na própria liga (o resultado também está padronizado dentro da liga)
         # o que o score usa por métrica: pontos por desvio-padrão (score_method 'z') ou percentil ('pct')
         self.pct: dict[tuple, dict] = {}

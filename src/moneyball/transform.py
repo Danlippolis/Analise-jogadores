@@ -328,10 +328,12 @@ def match_player_rows(players: list[dict] | None) -> list[dict]:
 
 
 def goal_rows(events: list[dict] | None) -> list[dict]:
-    """Os gols de uma partida (evento 'Goal', menos pênalti perdido), em ordem, com o minuto e o time do evento."""
+    """Os gols de uma partida (evento 'Goal', menos pênalti perdido e disputa de pênaltis), em ordem, com o minuto e o time do evento."""
     out = []
     for ev in events or []:
         if (ev or {}).get("type") != "Goal" or "Missed" in str(ev.get("detail") or ""):
+            continue
+        if "shootout" in str(ev.get("comments") or "").lower():   # disputa de pênaltis (copa): não é gol do jogo
             continue
         out.append({"seq": len(out) + 1, "minute": _small(_get(ev, "time", "elapsed")), "extra": _small(_get(ev, "time", "extra")),
                     "team": _team(ev.get("team")), "own_goal": ev.get("detail") == "Own Goal",

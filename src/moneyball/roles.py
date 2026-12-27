@@ -49,12 +49,12 @@ def nearest(vec: list[float], centroids: dict[str, list[float]], allowed: tuple[
 
 
 def _season_data(conn: psycopg.Connection, season: int) -> tuple[dict[int, Counter], dict[int, tuple]]:
-    """Jogos como titular por função e números por 90 de cada jogador na temporada."""
+    """Jogos de liga (sem copas) como titular por função e números por 90 de cada jogador na temporada."""
     starts: dict[int, Counter] = {}
     for pid, role, n in conn.execute(
             """SELECT fl.player_id, fl.slot_role, count(*) FROM core.fixture_lineup fl
-               JOIN core.fixture f USING (fixture_id)
-               WHERE f.season = %s AND fl.starter AND fl.slot_role IS NOT NULL
+               JOIN core.fixture f USING (fixture_id) JOIN core.competition c USING (competition_id)
+               WHERE f.season = %s AND c.kind IS DISTINCT FROM 'Cup' AND fl.starter AND fl.slot_role IS NOT NULL
                GROUP BY 1, 2""", (season,)):
         starts.setdefault(pid, Counter())[role] = n
     stats = {}

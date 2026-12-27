@@ -93,3 +93,9 @@ def test_lineup_rows():
     assert set(by) == {"10", "11", "12"}
     assert by["10"]["slot_role"] == "gk" and by["11"]["slot_role"] == "cb" and by["11"]["starter"]  # titular vence
     assert by["12"]["slot_role"] is None and not by["12"]["starter"] and by["12"]["grid_row"] is None
+def test_shootout_penalties_are_not_goals():
+    from moneyball.transform import goal_rows
+    ev = lambda minute, detail="Penalty", comments=None: {"time": {"elapsed": minute}, "team": {"id": 1}, "type": "Goal",
+                                                           "detail": detail, "comments": comments}
+    rows = goal_rows([ev(30), ev(120, comments="Penalty Shootout"), ev(120, "Missed Penalty", "Penalty Shootout")])
+    assert len(rows) == 1

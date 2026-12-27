@@ -231,6 +231,36 @@ def ingest_lineups(conn: psycopg.Connection, api: ApiFootball, league_ext: int, 
         raise
 
 
+def cup_seasons(conn: psycopg.Connection, cup_ext: int, first: int, current: int) -> list[int]:
+    """Temporadas da copa a buscar: a atual, sempre, e as encerradas (desde first) sem carga completa feita depois
+    do último jogo delas."""
+    done = {int(r[0]) for r in conn.execute(
+        """SELECT DISTINCT r.params->>'season' FROM etl.load_run r
+           JOIN core.external_id x ON x.source = %s AND x.entity = 'competition' AND x.external_id = r.params->>'league'
+           JOIN core.season s ON s.competition_id = x.internal_id AND s.season = (r.params->>'season')::int
+           WHERE r.job = 'api_football.lineups' AND r.status = 'ok' AND r.params->>'league' = %s
+             AND r.finished_at::date > s.end_date""", (SOURCE, str(cup_ext)))}
+    return [s for s in range(first, current) if s not in done] + [current]
+
+
+def ingest_cups(conn: psycopg.Connection, api: ApiFootball, cups: list[int], first: int) -> list[dict]:
+    """Copas nacionais: só partidas, escalações e estatísticas jogo a jogo (~8 chamadas por temporada). Sem
+    /players: as médias, os pesos e as réguas do mart saem de core.player_season_stats e continuam só das ligas."""
+    out = []
+    for cup in cups:
+        try:
+            seasons = cup_seasons(conn, cup, first, current_season(api, cup))
+        except QuotaExhausted as e:
+            log.error("copa %s: parou por cota: %s", cup, e)
+            return out + [{"league": cup, "step": "cup", "status": "partial"}]
+        for season in reversed(seasons):      # a atual primeiro: se a cota acabar, falta a mais antiga
+            res = ingest_lineups(conn, api, cup, season)
+            out.append({"league": cup, "season": season, "step": "cup", **res})
+            if res["status"] != "ok":
+                return out
+    return out
+
+
 def backfill_matches(conn: psycopg.Connection, api: ApiFootball, max_calls: int | None = None) -> dict:
     """Estatísticas jogo a jogo das partidas já encerradas que ainda não as têm, em qualquer liga e temporada
     (1 chamada a cada 20 partidas). Serve para as temporadas antigas, que a carga diária não visita."""
@@ -269,7 +299,9 @@ def sync_api_transfers(conn: psycopg.Connection, api: ApiFootball, every_days: i
         if (date.today() - last).days < every_days:
             return {"skipped": True, "last": str(last)}
     teams = conn.execute(
-        """WITH cur AS (SELECT competition_id, max(season) AS season FROM core.fixture GROUP BY 1)
+        """WITH cur AS (SELECT competition_id, max(season) AS season FROM core.fixture
+                        JOIN core.competition c USING (competition_id)
+                        WHERE c.kind IS DISTINCT FROM 'Cup' GROUP BY 1)
            SELECT DISTINCT x.external_id, x.internal_id
            FROM core.fixture f JOIN cur USING (competition_id, season)
            JOIN core.external_id x ON x.source = %s AND x.entity = 'team' AND x.internal_id IN (f.home_team_id, f.away_team_id)

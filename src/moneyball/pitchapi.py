@@ -52,6 +52,7 @@ COUNTRY = {             # país da competição (core.competition.country) -> c�
 }
 NOT_MAIN = ("women", "femin", "u17", "u19", "u20", "u21", "u23", "youth", "cup", "copa", "coppa", "coupe",
             "playoff", "reserve", "primavera")
+CUP_WORDS = {"cup", "copa", "coppa", "coupe"}
 CLUB_STOP = {"fc", "ec", "sc", "ac", "cf", "afc", "cd", "ud", "sd", "ca", "se", "club", "clube", "de", "da", "do",
              "esporte", "futebol", "football", "calcio", "sport", "sporting", "rj", "sp", "mg", "pr", "rs", "ba"}
 
@@ -151,17 +152,18 @@ def team_sim(a: str | None, b: str | None) -> float:
     return name_score(club_words(a), club_words(b))
 
 
-def pick_league(comp_name: str, comp_country: str, leagues: list[dict]) -> dict | None:
+def pick_league(comp_name: str, comp_country: str, leagues: list[dict], cup: bool = False) -> dict | None:
     """A liga da PitchAPI de uma competição nossa: mesmo país e o nome de um contido no do outro (sem espaços nem
     acentos: "Serie A" ⊂ "Brasileirão Série A", "La Liga" = "LaLiga"). Ignora feminino, base e copas; entre
-    várias, a de nome mais parecido em tamanho."""
+    várias, a de nome mais parecido em tamanho. cup: a competição nossa é uma copa, então nome de copa vale."""
     codes = COUNTRY.get((comp_country or "").strip().lower(), set())
     mine = compact(comp_name)
+    skip = [w for w in NOT_MAIN if not (cup and w in CUP_WORDS)]
     found = []
     for lg in leagues:
         cc = (lg.get("country_code") or "").upper()
         name = compact(lg.get("name"))
-        if not mine or not name or cc not in codes or any(w in name for w in NOT_MAIN):
+        if not mine or not name or cc not in codes or any(w in name for w in skip):
             continue
         if mine in name or name in mine:
             found.append((abs(len(name) - len(mine)), name, lg))
@@ -395,13 +397,13 @@ def sync_leagues(conn: psycopg.Connection, api: PitchApi) -> dict[int, dict]:
                          or ["{}"])[0] or "{}")
     by_id = {lg.get("id"): lg for lg in leagues}
     out = {}
-    for comp_id, name, country, api_id in conn.execute(
-            """SELECT c.competition_id, c.name, c.country, x.external_id
+    for comp_id, name, country, api_id, cup in conn.execute(
+            """SELECT c.competition_id, c.name, c.country, x.external_id, c.kind = 'Cup'
                FROM core.competition c
                LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
                                            AND x.internal_id = c.competition_id
                WHERE EXISTS (SELECT 1 FROM core.fixture f WHERE f.competition_id = c.competition_id)"""):
-        lg = by_id.get(manual.get(str(api_id))) if api_id and manual.get(str(api_id)) else pick_league(name, country, leagues)
+        lg = by_id.get(manual.get(str(api_id))) if api_id and manual.get(str(api_id)) else pick_league(name, country, leagues, bool(cup))
         if lg:
             out[comp_id] = lg
             log.info("PitchAPI: %s (%s) = %s [%s]", name, country, lg.get("name"), lg.get("id"))

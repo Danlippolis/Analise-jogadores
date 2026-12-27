@@ -7,7 +7,9 @@ Formato: {"v": 1, "s": [{"comp", "season", "team", "games", "gf", "ga", "xgd", "
   rows: [data, adversário, mandante 0/1, terço do adversário 1-3 (1 = parte de cima da tabela), minutos,
          titular 0/1, nota, gols, assistências, gols do time com ele em campo, gols sofridos com ele em campo,
          xG a favor, xG contra, placar do time, placar do adversário, casa na escalação (só titular; o perfil
-         usa para separar os jogos por função)].
+         usa para separar os jogos por função), ações com a bola ou de defesa no jogo (ACTIONS; sem estatística: null)].
+Copa nacional: bloco com "cup" (nome da copa), só de quem jogou por aquele time numa liga na mesma temporada. Sem terço
+do adversário: copa não tem tabela.
 
 Gols com ele em campo: a API dá os minutos jogados, não a hora da entrada. O intervalo é estimado:
 titular joga de 0 até os minutos jogados; reserva joga dos (90 − minutos) até o fim. Expulsão ou
@@ -27,6 +29,11 @@ from pathlib import Path
 import psycopg
 
 log = logging.getLogger(__name__)
+
+
+# passes, finalizações, dribles tentados, desarmes, interceptações, bloqueios e defesas do goleiro: vêm da mesma fonte
+# em todas as competições e temporadas. Duelos ficam de fora porque repetem dribles e desarmes.
+ACTIONS = ("passes", "shots", "dribbles", "tackles", "interceptions", "blocks", "saves")
 
 
 def _goal_sides(score: tuple[int, int], home: int, goals: list[tuple]) -> list[tuple[int, int]] | None:
@@ -55,11 +62,13 @@ def _on_pitch(minutes: int, start: bool, length: int) -> tuple[int, int]:
 
 def build(conn: psycopg.Connection) -> dict[int, dict]:
     team_name = dict(conn.execute("SELECT team_id, name FROM core.team"))
+    cups = dict(conn.execute("SELECT competition_id, name FROM core.competition WHERE kind = 'Cup'"))
     tier = {}
     by_cs = defaultdict(list)
     for team, comp, season, games, points in conn.execute(
             "SELECT team_id, competition_id, season, games, points FROM mart.team_season_result WHERE games > 0"):
-        by_cs[(comp, season)].append((points / games, team))
+        if comp not in cups:
+            by_cs[(comp, season)].append((points / games, team))
     for cs, teams in by_cs.items():
         teams.sort(reverse=True)
         n = len(teams)
@@ -74,6 +83,9 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
     for fid, team, value in conn.execute("SELECT fixture_id, team_id, xg FROM core.fixture_team_stats WHERE xg IS NOT NULL"):
         xg[fid][team] = float(value)
 
+    # nos pênaltis sem prorrogação (Copa do Brasil) o jogo tem 90 minutos; só os minutos jogados mostram isso
+    extra_time = {f for (f,) in conn.execute(
+        "SELECT fixture_id FROM core.player_match_stats GROUP BY 1 HAVING max(minutes) > 90")}
     fixtures = {}
     team_valid = defaultdict(lambda: [0, 0, 0])      # (comp, season, team) -> partidas conferidas, gf, ga
     team_xg = defaultdict(lambda: [0, 0.0])          # (comp, season, team) -> partidas com xG, soma do saldo
@@ -82,7 +94,7 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
                       status, match_stats_loaded_at IS NOT NULL
                FROM core.fixture WHERE status IN ('FT', 'AET', 'PEN') AND home_goals IS NOT NULL"""):
         sides = _goal_sides((hg, ag), home, goals.get(fid, [])) if loaded else None
-        length = 120 if status in ("AET", "PEN") else 90
+        length = 120 if status == "AET" or (status == "PEN" and fid in extra_time) else 90
         fixtures[fid] = (comp, season, kickoff, home, away, hg, ag, sides, length)
         for team, gf, ga in ((home, hg, ag), (away, ag, hg)):
             if sides is not None:
@@ -97,9 +109,10 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
                 x[1] += xg[fid][team] - xg[fid][other]
 
     out: dict[int, dict] = {}
-    for pid, fid, team, minutes, rating, sub, g, a, slot in conn.execute(
-            """SELECT ms.player_id, ms.fixture_id, ms.team_id, ms.minutes, ms.rating, ms.substitute,
-                      coalesce(ms.goals, 0), coalesce(ms.assists, 0), CASE WHEN fl.starter THEN fl.slot_role END
+    for pid, fid, team, minutes, rating, sub, g, a, slot, actions in conn.execute(
+            f"""SELECT ms.player_id, ms.fixture_id, ms.team_id, ms.minutes, ms.rating, ms.substitute,
+                      coalesce(ms.goals, 0), coalesce(ms.assists, 0), CASE WHEN fl.starter THEN fl.slot_role END,
+                      CASE WHEN ms.passes IS NOT NULL THEN {" + ".join(f"coalesce(ms.{c}, 0)" for c in ACTIONS)} END
                FROM core.player_match_stats ms
                LEFT JOIN core.fixture_lineup fl USING (fixture_id, player_id)
                WHERE ms.minutes > 0 ORDER BY ms.player_id"""):
@@ -120,16 +133,23 @@ def build(conn: psycopg.Connection) -> dict[int, dict]:
         row = [kickoff.date().isoformat() if kickoff else None, team_name.get(opp), int(is_home),
                tier.get(((comp, season), opp)), minutes, int(not sub),
                None if rating is None else round(float(rating), 1), g, a, on_f, on_a,
-               fx.get(team), fx.get(opp), gf, ga, slot]
+               fx.get(team), fx.get(opp), gf, ga, slot, actions]
         key = (comp, season, team)
         seasons = out.setdefault(pid, {})
         if key not in seasons:
             valid, xgs = team_valid.get(key, [0, 0, 0]), team_xg.get(key, [0, 0.0])
             seasons[key] = {"comp": comp, "season": season, "team": team_name.get(team), "games": valid[0],
                             "gf": valid[1], "ga": valid[2],
-                            "xgd": round(xgs[1] / xgs[0], 3) if xgs[0] else None, "rows": []}
+                            "xgd": round(xgs[1] / xgs[0], 3) if xgs[0] else None, "rows": [],
+                            **({"cup": cups[comp]} if comp in cups else {})}
         seasons[key]["rows"].append(row)
-    for pid, seasons in out.items():
+    for pid, seasons in list(out.items()):
+        league = {(season, team) for comp, season, team in seasons if comp not in cups}
+        for key in [k for k in seasons if k[0] in cups and (k[1], k[2]) not in league]:
+            del seasons[key]
+        if not seasons:
+            del out[pid]
+            continue
         for s in seasons.values():
             s["rows"].sort(key=lambda r: r[0] or "")
         out[pid] = {"v": 1, "s": sorted(seasons.values(), key=lambda s: (-s["season"], s["comp"]))}

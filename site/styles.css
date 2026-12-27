@@ -266,6 +266,8 @@ table.pcmp td.hint { text-align: left; white-space: normal; }
 .games-kpis { margin-bottom: 10px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .games-kpis .kpi { box-shadow: none; background: var(--panel-2); }
 .chart.games .gbar { fill: var(--s1); }
+.chart.games .gbar.cup { fill: var(--s3); }
+.chart.games .gact { font-size: 10px; }
 .chart.games .gform { stroke: var(--s2); stroke-width: 2; fill: none; }
 .chart.games .hit { fill: transparent; }
 table.splits td, table.splits th { white-space: nowrap; }

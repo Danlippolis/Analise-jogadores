@@ -23,7 +23,7 @@ from pathlib import Path
 from . import db, export
 from .api_football import ApiFootball
 from . import roles
-from .pipeline import backfill_matches, current_season, ingest_lineups, ingest_players, sync_api_transfers
+from .pipeline import backfill_matches, current_season, ingest_cups, ingest_lineups, ingest_players, sync_api_transfers
 
 
 def _env(name: str) -> str:
@@ -69,6 +69,10 @@ def pending_seasons(conn, leagues: str, first: int, last: int) -> list[int]:
     return sorted({s for lg in lgs for s in range(first, last + 1) if (lg, s) not in done})
 
 
+def _ids(text: str) -> list[int]:
+    return [int(x) for x in str(text).replace(" ", "").split(",") if x]
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     ap = argparse.ArgumentParser(prog="moneyball")
@@ -83,6 +87,10 @@ def main(argv: list[str] | None = None) -> None:
     ing.add_argument("--season", default=os.environ.get("SEASON") or "current",
                      help="temporada(s), separadas por vírgula (ex.: 2022,2023,2024); 'current' = a temporada em "
                           "andamento de cada liga, pela API (Brasileirão 2026 e Premier League 2026/27 = 2026)")
+    ing.add_argument("--cup", default=os.environ.get("CUP_ID", ""),
+                     help="id(s) das copas nacionais (73 = Copa do Brasil): só jogo a jogo, desde --cup-from; entram no nível, "
+                          "não no ranking nem nas réguas")
+    ing.add_argument("--cup-from", type=int, default=int(os.environ.get("HISTORY_FROM", 2022)))
     ing.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
     ing.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)), help="segundos entre chamadas")
     ing.add_argument("--no-lineups", action="store_true", help="não baixa as escalações (funções ficam como estão)")
@@ -117,6 +125,13 @@ def main(argv: list[str] | None = None) -> None:
     mkt = sub.add_parser("market", help="valor de mercado (base aberta da Transfermarkt), câmbio do euro e o mart")
     mkt.add_argument("--force", action="store_true", help="baixa a base mesmo sem mudança de versão")
 
+    cop = sub.add_parser("cup", help="só as copas nacionais: temporadas que faltam e a atual, e recalcula o mart")
+    cop.add_argument("--cup", default=os.environ.get("CUP_ID") or "73")
+    cop.add_argument("--cup-from", type=int, default=int(os.environ.get("HISTORY_FROM", 2022)))
+    cop.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
+    cop.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)))
+    sub.add_parser("big-games", help="avalia se jogos grandes mereceriam peso maior no score (não muda nada)")
+
     exp = sub.add_parser("export", help="gera o JSON da página a partir do mart")
     exp.add_argument("--out", type=Path, default=Path("site/data.json"))
     exp.add_argument("--photos", type=Path, default=None,
@@ -139,8 +154,9 @@ def main(argv: list[str] | None = None) -> None:
             print("nada a aplicar" if not done else "aplicadas: " + ", ".join(done))
         elif a.cmd == "ingest":
             db.migrate(conn)
-            leagues = [int(x) for x in str(a.league).replace(" ", "").split(",") if x]
+            leagues = _ids(a.league)
             results = []
+            cup_results: list[dict] = []
             done_seasons: list[int] = []
             plan: list[tuple[int, int]] = []
             try:
@@ -164,6 +180,11 @@ def main(argv: list[str] | None = None) -> None:
                             print(json.dumps(results[-1]))
                             if res["status"] == "partial":
                                 break
+                    cups = _ids(a.cup)
+                    if cups and not a.no_lineups and all(r["status"] == "ok" for r in results):
+                        for res in ingest_cups(conn, api, cups, a.cup_from):
+                            cup_results.append(res)
+                            print(json.dumps(res))
                     # jogo a jogo das temporadas antigas (a carga diária só visita a atual); para quando acabar
                     if not a.no_lineups and a.match_calls > 0 and all(r["status"] == "ok" for r in results):
                         print(json.dumps({"step": "matches", **backfill_matches(conn, api, max_calls=a.match_calls)}))
@@ -176,7 +197,7 @@ def main(argv: list[str] | None = None) -> None:
                 _market(conn)
                 db.refresh_mart(conn)
             expected = len(plan) * (1 if a.no_lineups else 2)
-            if any(r["status"] != "ok" for r in results) or len(results) < expected:
+            if any(r["status"] != "ok" for r in results + cup_results) or len(results) < expected:
                 sys.exit(2)
         elif a.cmd == "pending-seasons":
             db.migrate(conn)
@@ -208,6 +229,17 @@ def main(argv: list[str] | None = None) -> None:
                     print(json.dumps(pitch_sync(conn, api), ensure_ascii=False, default=float))
                 if a.refresh:
                     print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
+        elif a.cmd == "cup":
+            db.migrate(conn)
+            with ApiFootball(_env("APIFOOTBALL_KEY"), min_interval=a.interval, max_requests=a.max_requests) as api:
+                res = ingest_cups(conn, api, _ids(a.cup), a.cup_from)
+                print(json.dumps({"chamadas": api.requests_used, "temporadas": res}))
+            print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")
+            if any(r["status"] != "ok" for r in res):
+                sys.exit(2)
+        elif a.cmd == "big-games":
+            from .biggames import evaluate
+            print(json.dumps(evaluate(conn), ensure_ascii=False, indent=1))
         elif a.cmd == "refresh":
             db.migrate(conn)
             print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")

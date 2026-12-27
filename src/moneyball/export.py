@@ -31,6 +31,7 @@ def team_style(conn: psycopg.Connection) -> dict:
                FROM core.fixture_team_stats a
                JOIN core.fixture_team_stats b ON b.fixture_id = a.fixture_id AND b.team_id <> a.team_id
                JOIN core.fixture f ON f.fixture_id = a.fixture_id JOIN core.team t ON t.team_id = a.team_id
+               JOIN core.competition c ON c.competition_id = f.competition_id AND c.kind IS DISTINCT FROM 'Cup'
                WHERE a.xg IS NOT NULL AND b.xg IS NOT NULL AND f.status IN ('FT', 'AET', 'PEN')
                GROUP BY 1, 2, 3"""):
         out[f"{comp}|{season}|{name}"] = [n, num(xgf), num(xga), 0, None, None, None, None, None]
@@ -66,6 +67,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
     settings = dict(conn.execute("SELECT key, value FROM etl.setting").fetchall())
     # score só a partir da minutagem em que ele se mostrou confiável (predict.py); abaixo, só as estatísticas
     show_min = min(int(float(settings.get("score_show_minutes", 450))), int(settings.get("min_minutes", 450)))
+    cup_weight = (json.loads(settings.get("level_fit") or "{}").get("cup") or {}).get("peso") or 0
     last_run = conn.execute("""SELECT finished_at, status FROM etl.load_run WHERE status IN ('ok', 'failed')
                                ORDER BY run_id DESC LIMIT 1""").fetchone()
 
@@ -280,6 +282,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
                      "scoreMinMinutes": show_min,
+                     "cupWeight": cup_weight,
                      "roleBlend": settings.get("role_blend") == "1",
                      "scoreMethod": "pct" if settings.get("score_method") == "pct" else "z",
                      "valueMinMinutes": int(settings.get("value_min_minutes") or 900)},

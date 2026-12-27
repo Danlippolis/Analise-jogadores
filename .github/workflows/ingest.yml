@@ -64,6 +64,7 @@ jobs:
       DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
       GH_TOKEN: ${{ github.token }}
       LEAGUE_ID: ${{ inputs.league || vars.LEAGUE_ID || '71,72,39,140,135,61' }}    # BR A/B, Premier League, La Liga, Serie A (ITA), Ligue 1
+      CUP_ID: ${{ vars.CUP_ID || '73' }}                 # copas nacionais (73 Copa do Brasil): só jogo a jogo, entram no nível
       HISTORY_FROM: ${{ vars.HISTORY_FROM || '2022' }}   # primeira temporada guardada
     steps:
       - uses: actions/checkout@v4

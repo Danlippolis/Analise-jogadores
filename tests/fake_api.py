@@ -13,7 +13,8 @@ POSITIONS = ["Goalkeeper", "Defender", "Defender", "Midfielder", "Midfielder", "
 
 def leagues_body(league: int = LEAGUE) -> dict:
     return {"get": "leagues", "errors": [], "results": 1, "paging": {"current": 1, "total": 1}, "response": [{
-        "league": {"id": league, "name": {71: "Serie A", 72: "Serie B"}.get(league, f"Liga {league}"), "type": "League", "logo": "x.png"},
+        "league": {"id": league, "name": {71: "Serie A", 72: "Serie B", 73: "Copa Do Brasil"}.get(league, f"Liga {league}"),
+                   "type": "Cup" if league == 73 else "League", "logo": "x.png"},
         "country": {"name": "Brazil", "code": "BR"},
         "seasons": [{"year": 2025, "start": "2025-03-29", "end": "2025-12-07", "current": False},
                     {"year": 2024, "start": "2024-04-13", "end": "2024-12-08", "current": False},
