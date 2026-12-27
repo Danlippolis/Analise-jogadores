@@ -78,6 +78,27 @@ O score de uma temporada só diz quão bem ele jogou naquele ano. Um pico de 1.0
 
 No site, o perfil abre na função principal; o seletor troca tudo (score, liga, país, mundo e o gráfico por temporada) para outra função ou para o combinado (média das funções pelos minutos).
 
+### Copa do Brasil e jogos grandes
+
+A Copa do Brasil (`cup.py`) nunca entra no score da temporada, no ranking, nos pesos nem nas réguas. Ela só pode contar no **nível**, nos jogos em que os dois times estão numa liga carregada, com desconto pela força do adversário. O peso do minuto de copa é o que melhor prevê a temporada seguinte e é medido de novo a cada recálculo; se nenhum melhora a previsão fora da amostra, é zero.
+
+Medido em 27/12/2026 (643 jogos de 2022 a 2026; 316 com estatística por jogador; 224 dentro do critério; 1.039 pares de temporadas), variação do erro ao quadrado da previsão, só nesses pares:
+
+| Peso do minuto de copa | 0,25 | 0,5 | 0,75 | 1 |
+|---|---|---|---|---|
+| Erro da previsão | +0,06% | +0,20% | +0,41% | +0,69% |
+
+Nenhum peso ajudou, então hoje a copa **vale zero no nível** e aparece só no jogo a jogo. `cup_weight_fixed` em `etl.setting` força outro valor.
+
+Dar peso diferente a **jogos grandes** (`biggames.py`, `python -m moneyball big-games`) também não passou:
+
+| Peso | 0,5 | 1,5 | 2 | 3 |
+|---|---|---|---|---|
+| Contra o terço de cima (3.574 pares) | +1,0% | +0,3% | +1,4% | +4,3% |
+| Confronto direto no terço de cima (1.292 pares) | +0,4% | +0,5% | +1,5% | +4,2% |
+
+A diferença de rendimento de um jogador entre jogos grandes e os outros quase não se repete no ano seguinte (correlação 0,10 nas duas definições). O score já trata do que há de real aí: a força dos adversários enfrentados é descontada no nível.
+
 ## 6. Validação
 
 | Teste | Score | Comparação |
@@ -118,5 +139,6 @@ Correlação: 0 = nenhuma relação, 1 = perfeita.
 | Pesos e testes de métricas | `src/moneyball/weights.py` |
 | Score por função | `src/moneyball/roles_split.py` |
 | Nível (histórico) | `src/moneyball/level.py` |
+| Copa no nível | `src/moneyball/cup.py`, `etl.setting` `cup_weight_fixed` |
 | Checagens | `src/moneyball/predict.py`, `level.py`, `value.py` → `mart.predictive_check` |
 | Chaves de configuração | `etl.setting`: `score_method`, `min_minutes`, `score_min_minutes`, `role_blend`, `level_fit` (resultado do ajuste do nível), `adv_test` (resultado do teste da PitchAPI) |

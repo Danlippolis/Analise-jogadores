@@ -132,6 +132,12 @@ A mesma chamada `/fixtures?ids=` das escalações traz as estatísticas de cada 
 
 O export grava `site/m/<id>.json` por jogador, e o perfil baixa só o do jogador aberto. O card "Jogo a jogo" mostra forma (últimos 5 × temporada), regularidade (desvio da nota e % de jogos com 7+), casa × fora, contra o terço de cima/meio/baixo da tabela, saldo de gols do time por 90 com ele em campo × sem ele, o xG do time nos jogos dele e a nota partida a partida. Limitações: a API dá os minutos jogados, não a hora da troca, então o intervalo em campo é estimado (titular de 0 até os minutos; reserva dos 90 − minutos até o fim); o lado de gol contra é conferido com o placar e, se não fechar, a partida fica sem números em campo; o xG só existe por partida inteira, então não há xG com ele em campo.
 
+**Ações:** embaixo de cada barra e na média, o número de ações do jogador no jogo: passes, finalizações, dribles tentados, desarmes, interceptações, bloqueios e defesas do goleiro (API-Football, a mesma conta em todas as competições). Duelos ficam fora porque repetem dribles e desarmes.
+
+### Copa do Brasil (`036_cup_evidence.sql`, `cup.py`)
+
+`CUP_ID` (padrão `73`) diz quais copas nacionais carregar: só partidas, escalações e estatísticas jogo a jogo, de `HISTORY_FROM` até a temporada atual. A carga diária inclui a copa; `python -m moneyball cup` roda só ela. Só metade dos jogos tem estatística por jogador (faltam quase todos os das primeiras fases). O que ela muda no score, e o teste dos jogos grandes, está em [docs/score.md](docs/score.md).
+
 ### O score mede o nível do jogador (`032_player_level.sql`, `level.py`)
 
 O score de uma temporada diz quão acima dos pares o jogador ficou naquele ano; um pico de uma temporada empata com quem faz isso todo ano. O **nível**, que é o score mostrado no ranking e no perfil, junta:

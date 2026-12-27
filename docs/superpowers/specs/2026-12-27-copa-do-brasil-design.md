@@ -49,6 +49,12 @@ Definições: adversário no terço de cima da tabela; confronto direto (os dois
 1. Existe jogador de jogo grande? A diferença de rendimento em jogos grandes × outros se repete no ano seguinte?
 2. Dar mais peso a esses jogos (0,5; 1,5; 2; 3) prevê melhor a temporada seguinte do que peso igual?
 
+## Resultado do ensaio (27/12/2026, cópia do banco)
+
+- Ranking, funções, pesos e força das ligas: zero linhas alteradas.
+- Copa: nenhum peso melhorou a previsão; ficou em 0. Jogos grandes: nenhum peso melhorou; não entram no score.
+- Números em `docs/score.md`.
+
 ## Tarefas
 
 1. Carga da Copa (`pipeline.ingest_cups`, `--cup`, `CUP_ID`) e isolamento. Teste: com Copa carregada e w = 0, todas as
