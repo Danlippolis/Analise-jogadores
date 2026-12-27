@@ -120,6 +120,22 @@ def test_client_envelope_retry_and_budget(monkeypatch):
         api.get("/leagues")
 
 
+def test_client_stops_when_the_daily_quota_is_over(monkeypatch):
+    """Cota do dia: a espera pedida é de horas. Para na hora e não gasta a rodada insistindo partida a partida."""
+    slept, calls = [], []
+    monkeypatch.setattr(pa.time, "sleep", slept.append)
+
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(429, headers={"Retry-After": "26319"}, json={"error": {"code": "DAILY_QUOTA_EXCEEDED"}})
+
+    api = _client(handler)
+    for _ in range(3):
+        with pytest.raises(pa.Budget):
+            api.get("/matches/m_1/players")
+    assert len(calls) == 1 and api.requests_used == 1 and not [s for s in slept if s > 1]
+
+
 # ---------------------------------------------------------------- ponta a ponta no Postgres
 
 URL = os.environ.get("TEST_DATABASE_URL")
@@ -238,7 +254,8 @@ class FakePitch:
             top = {"Minutes played": st("minutes_played", ln["minutes_played"])}
             if i == 0:
                 top.update({"Error led to goal": st("errors_led_to_goal", 1), "Penalty conceded": st("conceded_penalties", 1)})
-            defense = {} if mid == self.matches[1]["id"] else {"Dribbled past": st("dribbled_past", i % 3)}
+            defense = {} if mid == self.matches[1]["id"] else {"Dribbled past": st("dribbled_past", i % 3), "Touches in opposition box": st("touches_opp_box", i),
+                                                                  **({"Offsides": st("Offsides", 2)} if i == 1 else {})}
             out.append({"player": ln["player"], "team_id": ln["team_id"],
                         "stats": [{"key": "top_stats", "stats": top if defense else {}}, {"key": "defense", "stats": defense}]})
         return out
@@ -288,6 +305,9 @@ def test_sync_end_to_end(conn, tmp_path):
     assert conn.execute("SELECT sum(errors_goal), sum(pens_conceded), sum(own_goals) FROM core.player_match_detail").fetchone() == \
         (len(full), len(full), 0)
     assert conn.execute("SELECT count(*) FROM raw.api_response WHERE endpoint = 'detail'").fetchone()[0] == 0
+    # campo que a partida traz: ausente é zero (impedimentos); que ela não traz: NULL (bolas longas)
+    assert conn.execute("""SELECT sum(offsides), count(offsides) = count(*), max(touches_box) > 0, count(long_balls)
+                           FROM core.player_match_detail""").fetchone() == (2 * len(full), True, True, 0)
     db.refresh_mart(conn)
     row = conn.execute("""SELECT pm.value, d.dribbled_past * 90.0 / d.minutes FROM mart.player_metric pm
                           JOIN mart.player_detail d USING (player_id, competition_id, season)
@@ -337,6 +357,12 @@ def test_sync_end_to_end(conn, tmp_path):
     assert "prog_passes90" in [m["key"] for m in data["metrics"]] and "npxg90" in [m["key"] for m in data["metrics"]]
     assert any(v[3] for v in data["teamStyle"].values())
     assert sum(p["flt"][2] for p in data["players"] if p.get("flt")) == len(full)
+    # característica de jogo chega à página (a base falsa é pequena demais para ter alguma: entra à mão, sem recalcular)
+    who = conn.execute("SELECT player_id, competition_id, season FROM mart.player_season LIMIT 1").fetchone()
+    conn.execute("""INSERT INTO mart.player_trait VALUES (%s, %s, %s, 'passador', 91.2, '[["passes90", 62.4, 41.2]]')""", who)
+    page = export.pack(export.build(conn, refresh=False))
+    assert [p["tr"] for p in page["players"] if (p["id"], p["comp"], p["season"]) == who] == [["passador"]]
+    assert data["traits"]["passador"] == "Passador"
     # nível: o score passa a ser o nível (level.py); a temporada fica em ss
     assert conn.execute("SELECT count(*) FROM mart.player_level").fetchone()[0] > 0
     with_ss = [p for p in data["players"] if p.get("ss")]

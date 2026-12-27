@@ -10,6 +10,8 @@ from pathlib import Path
 
 import psycopg
 
+from .traits import TRAITS
+
 
 def _plain(v):
     if isinstance(v, Decimal):
@@ -168,6 +170,13 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         p = players.get((pid, comp, season))
         if p is not None:
             p["flt"] = [int(v) for v in vals]
+    # características de jogo (traits.py), da mais marcante para a menos (o percentil e as medidas ficam no banco)
+    for pid, comp, season, trait in conn.execute(
+            """SELECT player_id, competition_id, season, trait FROM mart.player_trait
+               ORDER BY pct DESC, trait"""):
+        p = players.get((pid, comp, season))
+        if p is not None:
+            p.setdefault("tr", []).append(trait)
     # valor de mercado (fim da temporada) e valor pela produção; o segundo só onde o score aparece
     for (pid, comp, season, v, vd, fair, world, ratio, est, ed, off, od, lo, hi, bf, bd, bfrom, bk, bs,
          ppct, pexp, pn, bpct, bexp) in conn.execute(
@@ -267,6 +276,7 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "hr": hr,
         "lastLoad": {"at": _plain(last_run[0]), "status": last_run[1]} if last_run else None,
         "market": _market_info(conn),
+        "traits": {k: t[0] for k, t in TRAITS.items()},
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
                      "scoreMinMinutes": show_min,

@@ -1389,6 +1389,7 @@
     renderMetrics(p0);
     renderRead(p);
     renderFaults(p._orig || p);
+    renderTraits(p._orig || p);
   }
 
   // métricas da temporada: um cartão por fase do jogo, lado a lado (no celular, desliza). A temporada mostrada começa
@@ -1450,6 +1451,16 @@
       ? 'P = PitchAPI, com ' + p0.adv[1] + ' jogo' + (p0.adv[1] > 1 ? 's' : '') + ' analisado' + (p0.adv[1] > 1 ? 's' : '') + ' na temporada. ' : '') +
       (p._view === 'all' ? 'Combinado: valor da temporada inteira; percentis de cada função que ele fez, pesados pelos minutos. '
         : p._view ? 'Só os ' + p._matches + ' jogos como ' + (ROLE[p.group] || p.group).toLowerCase() + '. ' : '');
+  }
+
+  // características de jogo (traits.py): p.tr = [chave, ...], da mais marcante para a menos
+  var TRAITS_MAX = 6;
+  function renderTraits(p) {
+    var T = D.traits || {}, list = (p.tr || []).filter(function (k) { return T[k]; }).slice(0, TRAITS_MAX);
+    $('pTraitsCard').hidden = !D.traits;
+    $('pTraits').innerHTML = list.length
+      ? '<ul class="traits">' + list.map(function (k) { return '<li>' + esc(T[k]) + '</li>'; }).join('') + '</ul>'
+      : '<p class="hint">' + (p.mins < D.settings.minMinutes ? 'Poucos minutos nesta temporada para definir o estilo.' : 'Nenhuma característica se destaca: joga perto do padrão da função.') + '</p>';
   }
 
   // falhas graves (PitchAPI): p.flt = [minutos, jogos, erros que levaram a gol, pênaltis cometidos, gols contra]
