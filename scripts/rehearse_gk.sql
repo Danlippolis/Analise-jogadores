@@ -41,3 +41,12 @@ WHERE role = 'gk' AND season = 2026 AND o.minutes_role >= 900 ORDER BY 5 DESC LI
 \echo goleiros no topo do mundo em 2026, depois (900+ min)
 SELECT p.name, m.team, m.competition, o.score_adj AS antes, l.score_adj AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id)
 JOIN mart.player_card m USING (player_id, competition_id, season) WHERE role = 'gk' AND season = 2026 AND l.minutes_role >= 900 ORDER BY 5 DESC LIMIT 20;
+\echo preco: quanto o score mundo explica do valor de mercado (r2; valor de mercado nao entra no score)
+SELECT m.position_group, m.kind, o.n, o.r2 AS antes, m.r2 AS depois FROM mart.value_model m JOIN ensaio.modelo o USING (position_group, kind) WHERE m.position_group = 'gk' OR m.r2 <> o.r2 ORDER BY 1, 2;
+SELECT q, count(*) AS goleiros, round(corr(s, ln(v.value_eur))::numeric, 3) AS corr_score_valor FROM t JOIN mart.player_value v USING (player_id, competition_id, season) WHERE t.minutes >= 900 AND v.value_eur > 0 GROUP BY 1 ORDER BY 1;
+SELECT CASE WHEN c.position_group = 'gk' THEN 'goleiro' ELSE 'linha' END AS preco_de, count(*) AS linhas, count(*) FILTER (WHERE n.fair_eur <> o.fair_eur) AS mudou_justo, count(*) FILTER (WHERE n.est_eur <> o.est_eur) AS mudou_estimado,
+       round(avg(abs(ln(n.est_eur::numeric / o.est_eur))) FILTER (WHERE n.est_eur > 0 AND o.est_eur > 0) * 100, 1) AS media_estimado_pct, round(max(abs(ln(n.est_eur::numeric / o.est_eur))) FILTER (WHERE n.est_eur > 0 AND o.est_eur > 0) * 100, 1) AS maior_pct
+FROM mart.player_value n JOIN ensaio.valor o USING (player_id, competition_id, season) JOIN mart.player_card c USING (player_id, competition_id, season) GROUP BY 1;
+\echo jogadores de linha: maiores mudancas no nivel mundo
+SELECT p.name, l.season, l.role, o.score_adj AS antes, l.score_adj AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) WHERE role <> 'gk' ORDER BY abs(l.score_adj - o.score_adj) DESC NULLS LAST LIMIT 8;
+SELECT p.name, l.season, l.role, o.score_adj AS antes, l.score_adj AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) WHERE p.name ILIKE '%crystopher%' ORDER BY 2, 3;

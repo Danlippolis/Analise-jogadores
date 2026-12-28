@@ -106,6 +106,12 @@ def fit(conn: psycopg.Connection) -> dict:
            "so_linha": error(g_move, g_beta, lambda pid: field),
            "so_goleiros": error(g_move, g_beta, lambda pid: gaps(without(pid), g_beta, leagues)),
            "usado": error(g_move, g_beta, lambda pid: gaps(without(pid), g_beta, leagues, field, n0))}
+    # separado por tipo de troca: a distância das ligas europeias se apoia quase toda nos jogadores de linha
+    routes = {}
+    for name, test in (("brasil", lambda p: {p[1], p[2]} <= {REFERENCE, "72"}), ("com_europa", lambda p: not {p[1], p[2]} <= {REFERENCE, "72"})):
+        sub = [p for p in g_move if test(p)]
+        e0, e1 = error(sub, g_beta, lambda pid: {}), error(sub, g_beta, lambda pid: gaps(without(pid), g_beta, leagues, field, n0))
+        routes[name] = {"n": len(sub), "sem_distancia": e0 and round(e0, 3), "usado": e1 and round(e1, 3)}
     old = dict(conn.execute("""SELECT x.external_id, g.gap::float FROM mart.gk_league_gap g
                                JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
                                                       AND x.internal_id = g.competition_id"""))
@@ -122,6 +128,7 @@ def fit(conn: psycopg.Connection) -> dict:
     info = {"beta": round(g_beta, 2), "beta_linha": round(f_beta, 2), "trocas": len(g_move), "trocas_linha": len(f_move),
             "ligas": {lg: {"usado": round(used[lg], 2), "goleiros": round(only[lg], 2), "linha": round(field[lg], 2),
                            "n": len(movers.get(lg, ()))} for lg in leagues},
-            "erro_quem_trocou": {k: None if v is None else round(v, 3) for k, v in err.items()}}
+            "erro_quem_trocou": {k: None if v is None else round(v, 3) for k, v in err.items()},
+            "erro_por_troca": routes}
     log.info("goleiros, distância das ligas: %s", info)
     return {"changed": changed, **info}

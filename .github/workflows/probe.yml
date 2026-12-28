@@ -188,10 +188,20 @@ jobs:
         env:
           DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
           GH_TOKEN: ${{ github.token }}
-      # recalcula com o código da main e depois com o do branch: a diferença é só da mudança
+      # duas cópias do banco, uma recalculada com o código da main e outra com o do branch: a diferença é só da mudança
       - run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE antes" && pg_dump "$DATABASE_URL" -Fc -f /tmp/base.dump
+          pg_restore --no-owner -j 4 -d "$ANTES" /tmp/base.dump
           git fetch -q --depth 1 origin main && git worktree add -q /tmp/main FETCH_HEAD
-          cd /tmp/main && PYTHONPATH=/tmp/main/src python -c "import moneyball; assert moneyball.__file__.startswith('/tmp/main')" && PYTHONPATH=/tmp/main/src python -m moneyball refresh
-      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/rehearse_gk_before.sql
-      - run: python -m moneyball refresh
-      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -f scripts/rehearse_gk.sql
+          (cd /tmp/main && export PYTHONPATH=/tmp/main/src DATABASE_URL="$ANTES" && python -c "import moneyball; assert moneyball.__file__.startswith('/tmp/main')" && python -m moneyball refresh) > /tmp/antes.log 2>&1 & A=$!
+          python -m moneyball refresh; B=$?
+          wait $A; A=$?; cat /tmp/antes.log; [ $A = 0 ] && [ $B = 0 ]
+        shell: bash
+        env:
+          ANTES: postgresql://postgres:pg@localhost:5432/antes
+      - run: |
+          psql "$ANTES" -v ON_ERROR_STOP=1 -f scripts/rehearse_gk_before.sql
+          pg_dump "$ANTES" --no-owner -n ensaio | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -f scripts/rehearse_gk.sql
+        env:
+          ANTES: postgresql://postgres:pg@localhost:5432/antes

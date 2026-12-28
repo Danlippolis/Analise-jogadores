@@ -18,7 +18,9 @@ ficou naquele ano. Um pico de uma temporada (ou de 1.000 minutos) empata com que
    exatamente o mesmo nível de antes.
 
 d, k e ρ são escolhidos pelos dados: os que melhor preveem o σ' da temporada seguinte na mesma função (erro
-quadrático, pesado pelos minutos) com o nível calculado só com o que se sabia até ali. A checagem 'nivel' compara essa previsão com a da
+quadrático, pesado pelos minutos) com o nível calculado só com o que se sabia até ali. β, idade, d, k, ρ e o peso da
+copa são medidos só com jogadores de linha: o score do goleiro tem outra régua (gk_level.py) e, junto, uma mudança
+nele mexeria no nível de todos. A checagem 'nivel' compara essa previsão com a da
 temporada isolada. O nível vira score 0-100 na mesma escala do score: na régua do mundo (temporada × função), da liga
 e do país, pela média e desvio do nível de quem tem 900+ minutos nessa régua.
 """
@@ -129,6 +131,7 @@ def schedule(conn: psycopg.Connection, strength: dict) -> dict:
     return {k: a[0] / a[1] for k, a in acc.items() if a[1]}
 
 
+GK = ("gk", "GK")
 RHOS = (0.0, 0.25, 0.5, 1.0)   # quanto vale, para uma função, o que ele fez em outra
 
 
@@ -189,7 +192,7 @@ def compute(conn: psycopg.Connection) -> dict:
     # β: σ contra a força enfrentada, dentro de liga × temporada × função (900+ min)
     cell = defaultdict(list)
     for (pid, season), o in whole.items():
-        if o["min"] >= FULL:
+        if o["min"] >= FULL and o["group"] not in GK:
             cell[(o["comp"], season, o["group"])].append(o)
     sxy = sxx = 0.0
     n_beta = 0
@@ -212,7 +215,7 @@ def compute(conn: psycopg.Connection) -> dict:
     tr_acc = defaultdict(list)
     for (pid, season), o in whole.items():
         nx = whole.get((pid, season + 1))
-        if nx and o["min"] >= FULL and nx["min"] >= FULL and band(o["age"]) is not None:
+        if nx and o["group"] not in GK and o["min"] >= FULL and nx["min"] >= FULL and band(o["age"]) is not None:
             tr_acc[band(o["age"])].append((nx["s1"] - o["s1"], min(o["min"], nx["min"])))
     trend = {b: _wmean(v) for b, v in tr_acc.items() if len(v) >= 30}
     tr = lambda age: trend.get(band(age), 0.0) if age is not None else 0.0
@@ -269,12 +272,13 @@ def compute(conn: psycopg.Connection) -> dict:
     # d, k e ρ: os que melhor preveem a temporada seguinte na mesma função (900+ min nela)
     targets = [(pid, t, role) for (pid, t, role) in obs
                if (pid, t + 1, role) in obs and obs[(pid, t + 1, role)]["min"] >= FULL]
+    fit_on = [x for x in targets if x[2] not in GK]
     best = None
     for d in DECAYS:
         for k in KS:
             for rho in RHOS:
                 err = wsum = 0.0
-                for pid, t, role in targets:
+                for pid, t, role in fit_on:
                     nx = obs[(pid, t + 1, role)]
                     pred = estimate(pid, t, role, d, k, rho)[0] + tr(obs[(pid, t, role)]["age"])
                     err += nx["min"] * (nx["s1"] - pred) ** 2
@@ -286,7 +290,7 @@ def compute(conn: psycopg.Connection) -> dict:
     # peso do minuto de copa, com o resto fixo; o alvo é sempre a temporada de liga seguinte
     err_w: dict = {w: defaultdict(float) for w in cup.WEIGHTS}
     n_cup = 0
-    for pid, t, role in targets if cups else ():
+    for pid, t, role in fit_on if cups else ():
         if not any((pid, t - b, r) in cups for b in range(SPAN) for r in roles_of[pid].get(t - b, ())):
             continue                             # sem copa no histórico a previsão é a mesma em todos os pesos
         n_cup += 1
@@ -310,6 +314,9 @@ def compute(conn: psycopg.Connection) -> dict:
         ws.append(nx["min"])
     check = {"nivel": _wcorr(xs, ys, ws), "temporada": _wcorr(xb, ys, ws), "pares": len(xs),
              "sem_copa": _wcorr(x0, ys, ws)}
+    for name, on_gk in (("linha", False), ("goleiros", True)):
+        i = [j for j, x in enumerate(targets) if (x[2] in GK) == on_gk]
+        check[name] = _wcorr([xs[j] for j in i], [ys[j] for j in i], [ws[j] for j in i])
     # nível em cada função jogada; réguas por função (quem tem 900+ min nela na temporada)
     lvl = {key: estimate(key[0], key[1], key[2], d, k, rho) for key in obs}
     lvl_cup = {key: estimate(key[0], key[1], key[2], d, k, rho, cw) for key in obs} if cw else lvl
