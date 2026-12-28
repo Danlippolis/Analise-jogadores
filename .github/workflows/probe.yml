@@ -190,8 +190,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       # duas cópias do banco, uma recalculada com o código da main e outra com o do branch: a diferença é só da mudança
       - run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE antes" && pg_dump "$DATABASE_URL" -Fc -f /tmp/base.dump
-          pg_restore --no-owner -j 4 -d "$ANTES" /tmp/base.dump
+          psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE antes TEMPLATE moneyball"
           git fetch -q --depth 1 origin main && git worktree add -q /tmp/main FETCH_HEAD
           (cd /tmp/main && export PYTHONPATH=/tmp/main/src DATABASE_URL="$ANTES" && python -c "import moneyball; assert moneyball.__file__.startswith('/tmp/main')" && python -m moneyball refresh) > /tmp/antes.log 2>&1 & A=$!
           python -m moneyball refresh; B=$?
@@ -201,7 +200,7 @@ jobs:
           ANTES: postgresql://postgres:pg@localhost:5432/antes
       - run: |
           psql "$ANTES" -v ON_ERROR_STOP=1 -f scripts/rehearse_gk_before.sql
-          pg_dump "$ANTES" --no-owner -n ensaio | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1
+          pg_dump "$ANTES" --no-owner -n ensaio | grep -v '^SET transaction_timeout' | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -f scripts/rehearse_gk.sql
         env:
           ANTES: postgresql://postgres:pg@localhost:5432/antes
