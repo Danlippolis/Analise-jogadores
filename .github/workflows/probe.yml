@@ -6,11 +6,14 @@ on:
       probe:
         description: "o que sondar"
         type: choice
-        options: [transfers, erros, tracos, ensaio, copa]
+        options: [transfers, erros, tracos, ensaio, copa, jogador]
         default: transfers
       leagues:
         description: "ligas para sondar o /transfers"
         default: "71 72 39 140"
+      nome:
+        description: "nome do jogador, como na página (sonda jogador)"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -60,6 +63,27 @@ jobs:
           DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
           GH_TOKEN: ${{ github.token }}
       - run: psql "$DATABASE_URL" -f scripts/probe_traits.sql
+  jogador:
+    if: inputs.probe == 'jogador'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: pg, POSTGRES_DB: moneyball }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:pg@localhost:5432/moneyball
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/dbbackup.sh restore
+        env:
+          DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
+          GH_TOKEN: ${{ github.token }}
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -v nome="$NOME" -f scripts/probe_player.sql
+        env:
+          NOME: ${{ inputs.nome }}
   # roda a carga da PitchAPI e o recálculo numa cópia do banco: não salva a cópia nem publica a página
   ensaio:
     if: inputs.probe == 'ensaio'
