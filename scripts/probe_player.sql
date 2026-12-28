@@ -64,3 +64,27 @@ JOIN x ON x.comp = s.competition_id AND x.ext = '71' WHERE s.score_adj IS NOT NU
 \echo meias centrais no topo do mundo na temporada mais recente do alvo
 SELECT p.name, c.name AS liga, l.score_adj AS mundo, l.score AS liga_, l.seasons, l.minutes_used FROM mart.player_level l JOIN core.player p USING (player_id) JOIN core.competition c USING (competition_id)
 WHERE l.role = 'b2b' AND l.minutes_role >= 900 AND l.season = (SELECT max(season) FROM mart.player_card JOIN alvo USING (player_id)) ORDER BY 3 DESC LIMIT 45;
+\echo Serie B -> Serie A: resultado na A menos o esperado para quem ja estava na A com o mesmo nivel (em sigma; negativo = nivel da B alto demais)
+CREATE TEMP TABLE par AS
+WITH x AS (SELECT internal_id AS comp, external_id AS ext FROM core.external_id WHERE entity = 'competition' AND source = 'api_football' AND external_id IN ('71', '72')),
+l AS (SELECT DISTINCT ON (l.player_id, l.season) l.player_id, l.season, l.role, l.score_adj, l.minutes_role, x.ext FROM mart.player_level l JOIN x ON x.comp = l.competition_id
+      WHERE l.minutes_role >= 900 AND l.score_adj IS NOT NULL ORDER BY 1, 2, l.minutes_role DESC),
+z AS (SELECT a.player_id, a.season, a.role, a.ext, a.score_adj AS antes, s.score_adj AS depois, s.minutes, a.role = 'gk' AS gk,
+             ln(least(greatest(a.score_adj, 0.5), 99.5) / (100 - least(greatest(a.score_adj, 0.5), 99.5))) / 1.7017 AS xz,
+             ln(least(greatest(s.score_adj, 0.5), 99.5) / (100 - least(greatest(s.score_adj, 0.5), 99.5))) / 1.7017 AS yz
+      FROM l a JOIN mart.player_card s ON s.player_id = a.player_id AND s.season = a.season + 1 AND s.minutes >= 900 AND s.score_adj IS NOT NULL
+      JOIN x ON x.comp = s.competition_id AND x.ext = '71'),
+fit AS (SELECT gk, regr_slope(yz, xz) AS b, regr_intercept(yz, xz) AS a FROM z WHERE ext = '71' GROUP BY 1)
+SELECT z.*, yz - (a + b * xz) AS resid, a, b FROM z JOIN fit USING (gk);
+SELECT CASE WHEN gk THEN 'goleiro' ELSE 'linha' END AS quem, CASE WHEN antes < 40 THEN '1. <40' WHEN antes < 60 THEN '2. 40-59' ELSE '3. 60+' END AS nivel_antes,
+       count(*) FILTER (WHERE ext = '72') AS subiu, round(avg(resid) FILTER (WHERE ext = '72')::numeric, 2) AS desvio, round((stddev_samp(resid) FILTER (WHERE ext = '72') / sqrt(nullif(count(*) FILTER (WHERE ext = '72'), 0)))::numeric, 2) AS erro,
+       round(avg(depois) FILTER (WHERE ext = '72'), 1) AS depois_subiu, count(*) FILTER (WHERE ext = '71') AS ja_na_a, round(avg(depois) FILTER (WHERE ext = '71'), 1) AS depois_na_a, round(avg(resid) FILTER (WHERE ext = '71')::numeric, 2) AS desvio_na_a
+FROM par GROUP BY GROUPING SETS ((1, 2), (1)) ORDER BY 1, 2 NULLS LAST;
+SELECT DISTINCT gk, round(a::numeric, 2) AS a, round(b::numeric, 2) AS b FROM par;
+\echo quem subiu com nivel 60 ou mais
+SELECT p.name, par.season, par.role, par.antes, par.depois, par.minutes FROM par JOIN core.player p USING (player_id) WHERE ext = '72' AND antes >= 60 ORDER BY antes DESC;
+\echo por metrica, a media da Serie B contra a do mundo em desvios do mundo, por funcao (jogador medio da B; 0 = igual ao mundo), ultimas duas temporadas
+SELECT a.position_group AS funcao, a.metric, round(max(w.weight), 2) AS peso, round((avg(a.value_adj * d.direction) FILTER (WHERE a.competition_id = b.comp) - avg(a.value_adj * d.direction))::numeric / nullif(stddev_pop(a.value_adj * d.direction), 0)::numeric, 2) AS z_medio_b
+FROM mart.player_metric_adj a JOIN mart.metric_def d USING (metric) JOIN mart.profile_weight w ON w.profile = a.position_group AND w.metric = a.metric AND w.weight > 0
+CROSS JOIN (SELECT internal_id AS comp FROM core.external_id WHERE entity = 'competition' AND source = 'api_football' AND external_id = '72') b
+WHERE a.eligible AND a.season >= 2025 AND a.position_group IN ('b2b', 'am', 'dm', 'gk', 'w') GROUP BY 1, 2 ORDER BY 1, 3 DESC;
