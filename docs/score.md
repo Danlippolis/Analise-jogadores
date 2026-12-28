@@ -30,6 +30,8 @@ Antes de comparar, cada métrica é tratada (`mart.player_metric`):
 3. **Puxada para a média.** Com poucos minutos, a métrica é puxada para a média da função na liga. A força da puxada de cada métrica vem de quanto ela se repete entre metades da temporada (`metric_shrink`).
 4. **Nível da liga.** Para as réguas país e mundo, o valor é multiplicado pela força da liga. A força é medida com jogadores que trocaram de liga: quanto a produção deles muda, já descontada a variação esperada para a idade (`calibrate.py`). Só uma parte dessa força entra no score (escala λ), a que deixa o score de quem troca de liga, em média, igual antes e depois. Hoje λ = 0,36. Força usada contra o Brasileirão Série A: Premier League 1,07, La Liga 1,03, Serie A 1,03, Ligue 1 1,02, Série B 0,98.
 
+   **Goleiro é exceção** (`gk_level.py`). Gols sofridos e % de defesas dependem dos ataques da liga, então compará-los entre ligas dava nota alta a quem joga contra ataques fracos (o goleiro médio da Série B tinha score mundo 77). O goleiro é medido contra os da própria liga e recebe a distância dela até a liga principal do país, em desvios-padrão, medida com goleiros que trocaram de liga e puxada para a dos jogadores de linha. Hoje a Série B está a −0,67. Entre países, as ligas principais contam como iguais para goleiros, porque só um goleiro trocou o Brasil pela Europa com minutos suficientes. Os percentis de cada métrica na página continuam com a conta geral. Validação em 28/12/2026: o erro ao prever quem trocou entre as Séries A e B caiu de 1,51 para 1,15 (26 trocas; amostra pequena, o intervalo de 95% ainda inclui zero).
+
 ## 2. De métrica para pontos
 
 Cada métrica vira **pontos**: 50 + 50/3 × (desvios-padrão acima da média da função na régua), limitados a ±3 desvios, ou seja, de 0 a 100. A régua é quem tem o mínimo de minutos (450).
@@ -70,10 +72,10 @@ A média dos pontos vira 0 a 100 pela distribuição normal dos scores da mesma 
 O score de uma temporada só diz quão bem ele jogou naquele ano. Um pico de 1.000 minutos empataria com quem faz isso todo ano. Por isso o score mostrado é o **nível** (`level.py`). Para cada função e temporada:
 
 1. **Últimas três temporadas na função:** pega o score mundo de cada uma, em σ. O que ele fez em outras funções entra com peso ρ = 0,5.
-2. **Força dos adversários:** cada temporada é corrigida pela força média dos adversários que ele enfrentou. A força é o saldo de xG por jogo do adversário, padronizado na liga, e o efeito é medido nos dados: −1,40 σ por desvio de força acima da média da liga.
-3. **Idade:** temporadas antigas são trazidas para o ano atual com a variação típica da idade. São +0,38 σ por ano até os 18 anos, +0,15 entre 19 e 20, perto de zero entre 23 e 28 e −0,11 depois dos 31.
+2. **Força dos adversários:** cada temporada é corrigida pela força média dos adversários que ele enfrentou. A força é o saldo de xG por jogo do adversário, padronizado na liga, e o efeito é medido nos dados: −1,37 σ por desvio de força acima da média da liga.
+3. **Idade:** temporadas antigas são trazidas para o ano atual com a variação típica da idade. São +0,42 σ por ano até os 18 anos, +0,15 entre 19 e 20, perto de zero entre 23 e 28 e −0,11 depois dos 31.
 4. **Peso e puxada:** cada temporada pesa pelos minutos (minutos/900; hoje sem desconto por antiguidade). O resultado é puxado para a média da função na liga com peso k = 2, ou seja, o peso de duas temporadas cheias.
-5. **Calibragem:** os parâmetros (desconto por antiguidade, k e ρ) são os que melhor preveem a temporada seguinte na mesma função, usando só o que se sabia até ali.
+5. **Calibragem:** os parâmetros (desconto por antiguidade, k e ρ) são os que melhor preveem a temporada seguinte na mesma função, usando só o que se sabia até ali. São medidos só com jogadores de linha, assim como o efeito dos adversários e da idade, para o score do goleiro não mexer no nível dos outros.
 6. **Réguas:** o nível vira 0 a 100 nas réguas da liga, do país e do mundo, contra quem tem 900+ minutos naquela função.
 
 No site, o perfil abre na função principal; o seletor troca tudo (score, liga, país, mundo e o gráfico por temporada) para outra função ou para o combinado (média das funções pelos minutos).
