@@ -1,4 +1,5 @@
 -- Ensaio dos goleiros (workflow probe): antes e depois da distância própria entre as ligas.
+ANALYZE;
 \echo distancia das ligas (desvios-padrao; Serie A do Brasil = 0)
 SELECT c.name, c.country, g.gap AS usado, g.gap_gk AS so_goleiros, g.gap_field AS linha, g.movers FROM mart.gk_league_gap g JOIN core.competition c USING (competition_id) ORDER BY 3;
 \echo o que mudou: linha tinha que ser zero no score da temporada; o score na liga tinha que ser zero para todos
@@ -16,6 +17,7 @@ UNION ALL SELECT 'depois', player_id, competition_id, season, score_adj::float, 
 CREATE TEMP TABLE n AS
 SELECT 'antes' AS q, player_id, competition_id, season, score_adj::float AS s, minutes_role AS minutes FROM ensaio.nivel WHERE role = 'gk' AND score_adj IS NOT NULL
 UNION ALL SELECT 'depois', player_id, competition_id, season, score_adj::float, minutes_role FROM mart.player_level WHERE role = 'gk' AND score_adj IS NOT NULL;
+ANALYZE t; ANALYZE n;
 \echo goleiro medio por liga (900+ min): score da temporada e nivel, mundo
 SELECT c.name, c.country, count(*) FILTER (WHERE t.q = 'antes') AS n, round(avg(t.s) FILTER (WHERE t.q = 'antes')::numeric, 1) AS temporada_antes, round(avg(t.s) FILTER (WHERE t.q = 'depois')::numeric, 1) AS temporada_depois,
        round(avg(n.s) FILTER (WHERE t.q = 'antes')::numeric, 1) AS nivel_antes, round(avg(n.s) FILTER (WHERE t.q = 'depois')::numeric, 1) AS nivel_depois
