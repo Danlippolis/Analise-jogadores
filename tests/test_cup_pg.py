@@ -141,6 +141,34 @@ def test_opponent_discount_follows_the_shrinkage(leagues):
     assert math.isclose(got / full, sc.share(key, acc, 1.0), rel_tol=0.05)
 
 
+def test_goalkeepers_use_their_league_plus_the_gap(leagues):
+    """O score mundo do goleiro é o da liga dele mais a distância da liga; ninguém de linha muda com ela."""
+    conn = leagues  # noqa: F811
+    b = conn.execute("SELECT internal_id FROM core.external_id WHERE entity = 'competition' AND external_id = '72'").fetchone()[0]
+    get = lambda: {r[:3]: r[3:] for r in conn.execute(
+        """SELECT player_id, competition_id, season, position_group IN ('gk', 'GK'), score_base::float, score_adj_base::float,
+                  score_country_base::float FROM mart.player_card WHERE score_adj_base IS NOT NULL""")}
+    with conn.transaction():
+        conn.execute("UPDATE mart.gk_league_gap SET gap = 0")
+        conn.execute("SELECT mart.refresh()")
+    flat = get()
+    with conn.transaction():
+        conn.execute("UPDATE mart.gk_league_gap SET gap = -1 WHERE competition_id = %s", (b,))
+        conn.execute("SELECT mart.refresh()")
+    low = get()
+    gk = [k for k in flat if flat[k][0]]
+    assert gk and all(flat[k] == low[k] for k in flat if not flat[k][0])
+    for i in (2, 3):       # mundo e país
+        assert all(low[k][i] < flat[k][i] for k in gk if k[1] == b and 1 < flat[k][i] < 99)
+        assert all(low[k][i] > flat[k][i] for k in gk if k[1] != b and 1 < flat[k][i] < 99)
+    # mesma liga e ano: a ordem no mundo é a da liga
+    for x in gk:
+        assert all((low[x][1] - low[y][1]) * (low[x][2] - low[y][2]) >= 0 for y in gk if x[1:] == y[1:])
+    sc = blocks.Scorer(conn)
+    checked = [abs(level.to_score(sc.sigma(k)) - low[k][2]) for k in gk if 2 < low[k][2] < 98]
+    assert checked and max(checked) < 0.5
+
+
 def test_cup_in_match_files(leagues):
     conn = leagues  # noqa: F811
     load_cup(conn)

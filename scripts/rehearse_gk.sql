@@ -1,0 +1,43 @@
+-- Ensaio dos goleiros (workflow probe): antes e depois da distância própria entre as ligas.
+\echo distancia das ligas (desvios-padrao; Serie A do Brasil = 0)
+SELECT c.name, c.country, g.gap AS usado, g.gap_gk AS so_goleiros, g.gap_field AS linha, g.movers FROM mart.gk_league_gap g JOIN core.competition c USING (competition_id) ORDER BY 3;
+\echo o que mudou: linha tinha que ser zero no score da temporada; o score na liga tinha que ser zero para todos
+SELECT CASE WHEN n.position_group IN ('gk', 'GK') THEN 'goleiro' ELSE 'linha' END AS quem, count(*) AS linhas,
+       count(*) FILTER (WHERE n.score IS DISTINCT FROM o.score) AS mudou_liga, count(*) FILTER (WHERE n.score_adj IS DISTINCT FROM o.score_adj) AS mudou_mundo,
+       count(*) FILTER (WHERE n.score_country IS DISTINCT FROM o.score_country) AS mudou_pais
+FROM mart.player_card n JOIN ensaio.card o USING (player_id, competition_id, season) GROUP BY 1;
+SELECT CASE WHEN n.role IN ('gk', 'GK') THEN 'goleiro' ELSE 'linha' END AS nivel_de, count(*) AS linhas, count(*) FILTER (WHERE n.score_adj <> o.score_adj) AS mudou_mundo,
+       round(avg(abs(n.score_adj - o.score_adj)), 2) AS media, max(abs(n.score_adj - o.score_adj)) AS maior, count(*) FILTER (WHERE abs(n.score_adj - o.score_adj) >= 1) AS mudou_1_ponto
+FROM mart.player_level n JOIN ensaio.nivel o USING (player_id, competition_id, season, role) GROUP BY 1;
+SELECT 'antes' AS quando, v->'check' AS checagem, v->>'beta' AS beta FROM ensaio.fit UNION ALL SELECT 'depois', value::jsonb->'check', value::jsonb->>'beta' FROM etl.setting WHERE key = 'level_fit';
+CREATE TEMP TABLE t AS
+SELECT 'antes' AS q, player_id, competition_id, season, score_adj::float AS s, minutes FROM ensaio.card WHERE position_group = 'gk' AND score_adj IS NOT NULL
+UNION ALL SELECT 'depois', player_id, competition_id, season, score_adj::float, minutes FROM mart.player_card WHERE position_group = 'gk' AND score_adj IS NOT NULL;
+CREATE TEMP TABLE n AS
+SELECT 'antes' AS q, player_id, competition_id, season, score_adj::float AS s, minutes_role AS minutes FROM ensaio.nivel WHERE role = 'gk' AND score_adj IS NOT NULL
+UNION ALL SELECT 'depois', player_id, competition_id, season, score_adj::float, minutes_role FROM mart.player_level WHERE role = 'gk' AND score_adj IS NOT NULL;
+\echo goleiro medio por liga (900+ min): score da temporada e nivel, mundo
+SELECT c.name, c.country, count(*) FILTER (WHERE t.q = 'antes') AS n, round(avg(t.s) FILTER (WHERE t.q = 'antes')::numeric, 1) AS temporada_antes, round(avg(t.s) FILTER (WHERE t.q = 'depois')::numeric, 1) AS temporada_depois,
+       round(avg(n.s) FILTER (WHERE t.q = 'antes')::numeric, 1) AS nivel_antes, round(avg(n.s) FILTER (WHERE t.q = 'depois')::numeric, 1) AS nivel_depois
+FROM t JOIN core.competition c USING (competition_id) LEFT JOIN n USING (q, player_id, competition_id, season) WHERE t.minutes >= 900 GROUP BY 1, 2 ORDER BY 5 DESC;
+\echo goleiro: o score mundo de um ano preve o do seguinte? (900+ min nos dois)
+SELECT a.q, count(*) FILTER (WHERE a.competition_id = b.competition_id) AS n_ficou, round(corr(a.s, b.s) FILTER (WHERE a.competition_id = b.competition_id)::numeric, 3) AS corr_ficou,
+       count(*) FILTER (WHERE a.competition_id <> b.competition_id) AS n_trocou, round(corr(a.s, b.s) FILTER (WHERE a.competition_id <> b.competition_id)::numeric, 3) AS corr_trocou
+FROM t a JOIN t b ON b.q = a.q AND b.player_id = a.player_id AND b.season = a.season + 1 WHERE a.minutes >= 900 AND b.minutes >= 900 GROUP BY 1 ORDER BY 1;
+\echo quem subiu da Serie B para a Serie A: nivel antes, score da temporada na A
+WITH x AS (SELECT internal_id AS comp, external_id AS ext FROM core.external_id WHERE entity = 'competition' AND source = 'api_football'),
+p AS (SELECT a.q, a.player_id, a.season, xa.ext, a.s AS antes, b.s AS depois, ln(least(greatest(a.s, 0.5), 99.5) / (100 - least(greatest(a.s, 0.5), 99.5))) / 1.7017 AS xz,
+             ln(least(greatest(b.s, 0.5), 99.5) / (100 - least(greatest(b.s, 0.5), 99.5))) / 1.7017 AS yz
+      FROM n a JOIN x xa ON xa.comp = a.competition_id AND xa.ext IN ('71', '72') JOIN t b ON b.q = a.q AND b.player_id = a.player_id AND b.season = a.season + 1 AND b.minutes >= 900
+      JOIN x xb ON xb.comp = b.competition_id AND xb.ext = '71' WHERE a.minutes >= 900),
+f AS (SELECT q, regr_slope(yz, xz) AS b, regr_intercept(yz, xz) AS a FROM p WHERE ext = '71' GROUP BY 1)
+SELECT q, count(*) AS n, round(avg(antes)::numeric, 1) AS nivel_na_b, round(avg(depois)::numeric, 1) AS temporada_na_a, round(avg(yz - f.a - f.b * xz)::numeric, 2) AS desvio, round((stddev_samp(yz - f.a - f.b * xz) / sqrt(count(*)))::numeric, 2) AS erro
+FROM p JOIN f USING (q) WHERE ext = '72' GROUP BY 1 ORDER BY 1;
+\echo goleiros da Serie B em 2026 com 900+ min: nivel mundo e pais
+SELECT p.name, m.team, o.minutes_role AS min, o.score AS liga, o.score_adj AS mundo_antes, l.score_adj AS mundo_depois, o.score_country AS pais_antes, l.score_country AS pais_depois
+FROM ensaio.nivel o JOIN mart.player_level l USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) JOIN mart.player_card m USING (player_id, competition_id, season)
+JOIN core.external_id x ON x.entity = 'competition' AND x.source = 'api_football' AND x.internal_id = competition_id AND x.external_id = '72'
+WHERE role = 'gk' AND season = 2026 AND o.minutes_role >= 900 ORDER BY 5 DESC LIMIT 15;
+\echo goleiros no topo do mundo em 2026, depois (900+ min)
+SELECT p.name, m.team, m.competition, o.score_adj AS antes, l.score_adj AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id)
+JOIN mart.player_card m USING (player_id, competition_id, season) WHERE role = 'gk' AND season = 2026 AND l.minutes_role >= 900 ORDER BY 5 DESC LIMIT 20;

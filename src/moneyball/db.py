@@ -140,6 +140,11 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     if fit_weights(conn)["changed"]:
         with conn.transaction():
             conn.execute("SELECT mart.refresh()")
+    # distância entre as ligas para goleiros: usa o score na liga, já com os pesos ajustados
+    from .gk_level import fit as fit_gk_gap
+    if fit_gk_gap(conn)["changed"]:
+        with conn.transaction():
+            conn.execute("SELECT mart.refresh()")
     # score pela função de cada jogo: usa os números tratados e os pesos já ajustados; predict decide se vale
     from .roles_split import compute as role_split
     role_split(conn)

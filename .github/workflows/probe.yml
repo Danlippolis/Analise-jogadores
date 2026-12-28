@@ -6,7 +6,7 @@ on:
       probe:
         description: "o que sondar"
         type: choice
-        options: [transfers, erros, tracos, ensaio, copa, jogador]
+        options: [transfers, erros, tracos, ensaio, copa, jogador, goleiros]
         default: transfers
       leagues:
         description: "ligas para sondar o /transfers"
@@ -164,3 +164,34 @@ jobs:
       - run: |
           python -m moneyball export --out /tmp/pagina/data.json
           ls -l /tmp/pagina/data.json && ls /tmp/pagina/m | wc -l && du -sh /tmp/pagina/m
+  # goleiros: score mundo e nível com a distância própria entre as ligas, antes e depois, numa cópia do banco
+  goleiros:
+    if: inputs.probe == 'goleiros'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: pg, POSTGRES_DB: moneyball }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:pg@localhost:5432/moneyball
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: scripts/dbbackup.sh restore
+        env:
+          DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
+          GH_TOKEN: ${{ github.token }}
+      # recalcula com o código da main e depois com o do branch: a diferença é só da mudança
+      - run: |
+          git fetch -q --depth 1 origin main && git worktree add -q /tmp/main FETCH_HEAD
+          cd /tmp/main && PYTHONPATH=/tmp/main/src python -c "import moneyball; assert moneyball.__file__.startswith('/tmp/main')" && PYTHONPATH=/tmp/main/src python -m moneyball refresh
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/rehearse_gk_before.sql
+      - run: python -m moneyball refresh
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -f scripts/rehearse_gk.sql

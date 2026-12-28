@@ -44,6 +44,16 @@ class Scorer:
                FROM mart.player_metric_adj a JOIN mart.metric_def d USING (metric)
                JOIN mart.profile_weight w ON w.profile = a.position_group AND w.metric = a.metric AND w.weight > 0
                WHERE a.eligible GROUP BY 1, 2, 3""")}
+        # goleiro (037_gk_level.sql): régua da própria liga, mais a distância da liga
+        self.gk_gap = dict(conn.execute("SELECT competition_id, gap::float FROM mart.gk_league_gap"))
+        self.gk_curve = {(c, s, g): (mu, sd) for c, s, g, mu, sd in conn.execute(
+            """SELECT DISTINCT competition_id, season, position_group, raw_mu::float, raw_sd::float FROM mart.player_score
+               WHERE position_group IN ('gk', 'GK')""")}
+        self.gk_ref = {(c, s, g, m): (mu, sd) for c, s, g, m, mu, sd in conn.execute(
+            """SELECT a.competition_id, a.season, a.position_group, a.metric, avg(a.value * d.direction)::float,
+                      stddev_pop(a.value * d.direction)::float
+               FROM mart.player_metric_adj a JOIN mart.metric_def d USING (metric)
+               WHERE a.eligible AND a.position_group IN ('gk', 'GK') GROUP BY 1, 2, 3, 4""")}
         # (jogador, competição, temporada) -> [função, minutos, {métrica: (valor tratado, base, K)}]
         self.base: dict[tuple, list] = {}
         for pid, comp, season, role, mins, metric, vm, att, k in conn.execute(
@@ -80,10 +90,11 @@ class Scorer:
         """σ no mundo da temporada (values troca o valor tratado de algumas métricas)."""
         role, _, ms = self.base[key]
         comp, season = key[1], key[2]
-        s = self.strength.get(comp, 1.0)
+        gk = role in ("gk", "GK")
+        s = 1.0 if gk else self.strength.get(comp, 1.0)
         num = den = 0.0
         for m, (vm, _, _) in ms.items():
-            ref = self.ref.get((season, role, m))
+            ref = self.gk_ref.get((comp, season, role, m)) if gk else self.ref.get((season, role, m))
             if ref is None or ref[0] is None:
                 continue
             v = (values or {}).get(m, vm)
@@ -102,7 +113,11 @@ class Scorer:
         mu, sd = self.curve.get((season, role), (None, None))
         if not sd or den < 0.5 * sum(self.weights[role].values()):
             return None
-        return (num / den - mu) / sd
+        pts = num / den
+        if gk:
+            lmu, lsd = self.gk_curve.get((comp, season, role), (None, None))
+            pts = 50 + 50 / 3 * ((pts - lmu) / lsd + self.gk_gap.get(comp, 0.0)) if lsd else 50 + 50 / 3 * self.gk_gap.get(comp, 0.0)
+        return (pts - mu) / sd
 
     def pooled(self, key: tuple, acc: dict, w: float) -> float | None:
         """σ da temporada com os jogos do grupo somados com peso w, antes da puxada para a média."""
