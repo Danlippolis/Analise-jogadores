@@ -4,13 +4,17 @@ Gols sofridos e % de defesas de uma liga dependem tanto dos ataques quanto dos g
 diz se os goleiros são melhores. O que diz é o mesmo goleiro em duas ligas. Com x = quantos desvios acima da média da
 liga a ele ficou numa temporada e y = o mesmo na liga b, na temporada seguinte:
 
-    g(a) − g(b) = y − β·x          g(Série A do Brasil) = 0
+    g(a) − g(b) = y − β·x          g(liga principal do país) = 0
 
 β é quanto dessa vantagem se repete de um ano para o outro em quem ficou na mesma liga: sem ele, quem sobe depois de um
 ano ótimo pareceria piorar só por voltar ao normal. Poucos goleiros trocam de liga, então a distância é puxada para a
 dos jogadores de linha, medida com a mesma conta, com o peso de gk_gap_prior trocas:
 
     menor soma de  peso × (g(a) − g(b) − d)²  +  n0 × (g(liga) − g_linha(liga))²
+
+Só entre ligas do mesmo país (hoje, Séries A e B do Brasil). Entre países, as ligas principais contam como iguais para
+goleiros: em 28/12/2026 só um goleiro com minutos nas duas pontas trocou o Brasil pela Europa, e entre as europeias a
+distância dos jogadores de linha não melhorou a previsão de quem trocou (22 trocas; erro 0,74 sem ela, 0,88 com ela).
 
 Limitação: quem troca de liga também troca de time, e no goleiro o time pesa muito nos gols sofridos. O promovido vira
 azarão, o que aumenta a distância medida; a puxada para os jogadores de linha segura parte disso.
@@ -54,14 +58,26 @@ def persistence(stay: list) -> float:
     return max(0.0, sum(p[5] * (p[3] - mx) * (p[4] - my) for p in stay) / sxx) if sxx else 0.0
 
 
-def gaps(move: list, beta: float, leagues: list[str], prior: dict | None = None, n0: float = 0.0) -> dict[str, float]:
-    """{liga: g}, com a Série A do Brasil em 0. Liga sem troca nenhuma fica na prior (ou em 0)."""
+def gaps(move: list, beta: float, leagues: list[str], prior: dict | None = None, n0: float = 0.0,
+         ref: str = REFERENCE) -> dict[str, float]:
+    """{liga: g}, com ref em 0. Liga sem troca nenhuma fica na prior (ou em 0)."""
+    leagues = [lg for lg in leagues if lg != ref]
     idx = {lg: i for i, lg in enumerate(leagues)}
-    idx[REFERENCE] = -1
+    idx[ref] = -1
     eqs = [(idx[a], idx[b], y - beta * x, w) for _, a, b, x, y, w in move if a in idx and b in idx]
     if prior and n0:
-        eqs += [(i, -1, prior.get(lg, 0.0), n0) for lg, i in idx.items() if i >= 0]
-    return {REFERENCE: 0.0, **dict(zip(leagues, solve(len(leagues), eqs)))}
+        eqs += [(i, -1, prior.get(lg, 0.0) - prior.get(ref, 0.0), n0) for lg, i in idx.items() if i >= 0]
+    return {ref: 0.0, **dict(zip(leagues, solve(len(leagues), eqs)))}
+
+
+def by_country(move: list, beta: float, field: dict, country: dict, n0: float) -> dict[str, float]:
+    """A distância de cada liga até a principal do país (a mais forte nos jogadores de linha), só com trocas dentro dele."""
+    out = {}
+    for c in set(country.values()):
+        lgs = sorted(lg for lg in field if country.get(lg) == c)
+        if lgs:
+            out.update(gaps(move, beta, lgs, field, n0, max(lgs, key=field.get)))
+    return out
 
 
 def error(move: list, beta: float, gap_for) -> float | None:
@@ -90,28 +106,25 @@ def fit(conn: psycopg.Connection) -> dict:
     n0 = float((conn.execute("SELECT value FROM etl.setting WHERE key = 'gk_gap_prior'").fetchone() or ["40"])[0])
     is_gk = lambda r: r[3] in ("gk", "GK")
     leagues = sorted({r[1] for r in rows} - {REFERENCE})
+    country = dict(conn.execute(
+        """SELECT x.external_id, coalesce(c.country, x.external_id) FROM core.competition c
+           JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition' AND x.internal_id = c.competition_id"""))
     f_stay, f_move = pairs([r for r in rows if not is_gk(r)])
     g_stay, g_move = pairs([r for r in rows if is_gk(r)])
     f_beta, g_beta = persistence(f_stay), persistence(g_stay)
     field = gaps(f_move, f_beta, leagues)
-    only = gaps(g_move, g_beta, leagues)
-    used = gaps(g_move, g_beta, leagues, field, n0)
+    home = [p for p in g_move if country.get(p[1]) == country.get(p[2])]
+    used = by_country(home, g_beta, field, country, n0)
+    only = by_country(home, g_beta, field, country, 0.0)
+    top = {country[lg]: lg for lg, g in used.items() if g == 0.0}
     movers = defaultdict(set)
-    for pid, a, b, *_ in g_move:
+    for pid, a, b, *_ in home:
         movers[a].add(pid)
         movers[b].add(pid)
-    # erro em goleiro que trocou de liga, medido sem ele
-    without = lambda pid: [p for p in g_move if p[0] != pid]
-    err = {"sem_distancia": error(g_move, g_beta, lambda pid: {}),
-           "so_linha": error(g_move, g_beta, lambda pid: field),
-           "so_goleiros": error(g_move, g_beta, lambda pid: gaps(without(pid), g_beta, leagues)),
-           "usado": error(g_move, g_beta, lambda pid: gaps(without(pid), g_beta, leagues, field, n0))}
-    # separado por tipo de troca: a distância das ligas europeias se apoia quase toda nos jogadores de linha
-    routes = {}
-    for name, test in (("brasil", lambda p: {p[1], p[2]} <= {REFERENCE, "72"}), ("com_europa", lambda p: not {p[1], p[2]} <= {REFERENCE, "72"})):
-        sub = [p for p in g_move if test(p)]
-        e0, e1 = error(sub, g_beta, lambda pid: {}), error(sub, g_beta, lambda pid: gaps(without(pid), g_beta, leagues, field, n0))
-        routes[name] = {"n": len(sub), "sem_distancia": e0 and round(e0, 3), "usado": e1 and round(e1, 3)}
+    # erro em goleiro que trocou de liga, medido sem ele: sem distância, e com a usada
+    loo = lambda pid: by_country([p for p in home if p[0] != pid], g_beta, field, country, n0)
+    err = {name: {"n": len(sub), "sem_distancia": error(sub, g_beta, lambda pid: {}), "usado": error(sub, g_beta, loo)}
+           for name, sub in (("mesmo_pais", home), ("todas", g_move))}
     old = dict(conn.execute("""SELECT x.external_id, g.gap::float FROM mart.gk_league_gap g
                                JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
                                                       AND x.internal_id = g.competition_id"""))
@@ -124,11 +137,10 @@ def fit(conn: psycopg.Connection) -> dict:
                     """INSERT INTO mart.gk_league_gap (competition_id, gap, gap_gk, gap_field, movers)
                        SELECT internal_id, %s, %s, %s, %s FROM core.external_id
                        WHERE source = 'api_football' AND entity = 'competition' AND external_id = %s""",
-                    (g, only[lg] if movers.get(lg) or lg == REFERENCE else None, field[lg], len(movers.get(lg, ())), lg))
-    info = {"beta": round(g_beta, 2), "beta_linha": round(f_beta, 2), "trocas": len(g_move), "trocas_linha": len(f_move),
-            "ligas": {lg: {"usado": round(used[lg], 2), "goleiros": round(only[lg], 2), "linha": round(field[lg], 2),
-                           "n": len(movers.get(lg, ()))} for lg in leagues},
-            "erro_quem_trocou": {k: None if v is None else round(v, 3) for k, v in err.items()},
-            "erro_por_troca": routes}
+                    (g, only[lg] if movers.get(lg) else None, field[lg] - field[top[country[lg]]], len(movers.get(lg, ())), lg))
+    info = {"beta": round(g_beta, 2), "beta_linha": round(f_beta, 2),
+            "ligas": {lg: {"usado": round(g, 2), "goleiros": round(only[lg], 2), "linha": round(field[lg] - field[top[country[lg]]], 2),
+                           "n": len(movers.get(lg, ()))} for lg, g in used.items() if g},
+            "erro_quem_trocou": {k: {kk: round(v, 3) if isinstance(v, float) else v for kk, v in e.items()} for k, e in err.items()}}
     log.info("goleiros, distância das ligas: %s", info)
     return {"changed": changed, **info}

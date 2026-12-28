@@ -1,10 +1,10 @@
 -- Goleiro no score mundo e país: gols sofridos e % de defesas dependem dos ataques da liga, então comparar goleiros de
 -- ligas diferentes por eles dá nota alta a quem joga contra ataques fracos (o goleiro médio da Série B ficava com ~75).
 -- Agora o goleiro é medido contra os da própria liga (mart.player_score) e somado à distância da liga, em desvios-padrão,
--- medida com quem trocou de liga (gk_level.py). Jogador de linha não muda.
+-- medida com quem trocou de liga no mesmo país (gk_level.py). Jogador de linha não muda.
 CREATE TABLE mart.gk_league_gap (
   competition_id int PRIMARY KEY REFERENCES core.competition,
-  gap            numeric(6, 3) NOT NULL,     -- usado: distância até a Série A do Brasil, em desvios-padrão do score na liga
+  gap            numeric(6, 3) NOT NULL,     -- usado: distância até a liga principal do país, em desvios-padrão do score na liga
   gap_gk         numeric(6, 3),              -- medida só com goleiros
   gap_field      numeric(6, 3),              -- medida com jogadores de linha (a referência para onde a dos goleiros é puxada)
   movers         int NOT NULL DEFAULT 0,

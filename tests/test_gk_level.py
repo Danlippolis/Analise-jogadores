@@ -1,6 +1,6 @@
 import random
 
-from moneyball.gk_level import error, gaps, pairs, persistence
+from moneyball.gk_level import by_country, error, gaps, pairs, persistence
 
 
 def world(n_move=400, gap=-0.8, seed=1):
@@ -36,3 +36,11 @@ def test_few_movers_stay_near_the_field_gap():
 def test_pairs_need_consecutive_seasons_and_same_role():
     rows = [(1, "71", 2023, "gk", 1000, 0.1), (1, "72", 2025, "gk", 1000, 0.2), (2, "71", 2023, "cb", 1000, 0.1), (2, "72", 2024, "dm", 1000, 0.1)]
     assert pairs(rows) == ([], [])
+
+
+def test_distance_only_inside_a_country():
+    stay, move = pairs(world())
+    beta, field = persistence(stay), {"71": 0.0, "72": -0.7, "39": 1.0, "40": 0.2}
+    g = by_country(move, beta, field, {"71": "Brazil", "72": "Brazil", "39": "England", "40": "England"}, 40)
+    assert g["71"] == g["39"] == 0.0                            # ligas principais: iguais entre países
+    assert abs(g["72"] + 0.8) < 0.15 and abs(g["40"] + 0.8) < 1e-3  # sem troca: a distância dos de linha até a principal
