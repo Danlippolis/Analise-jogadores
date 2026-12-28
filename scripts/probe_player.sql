@@ -10,13 +10,32 @@ SELECT r.season, r.role, r.minutes, r.matches, r.score, r.score_adj AS mundo FRO
 SELECT l.season, l.role, round(l.level::numeric, 2) AS sigma, l.score AS liga, l.score_country AS pais, l.score_adj AS mundo, l.seasons, l.minutes_used, l.minutes_role,
        round(l.weight_current::numeric, 2) AS peso_atual, round(l.sd_world::numeric, 2) AS sd_mundo, l.schedule, l.cup_minutes
 FROM mart.player_level l JOIN alvo USING (player_id) ORDER BY 1, 2;
-\echo metricas do score na temporada mais recente
-SELECT m.metric, w.weight, round(m.value::numeric, 3) AS valor, round(m.value_model::numeric, 3) AS tratado, a.percentile_adj AS pct_mundo, pp.percentile AS pct_liga, round(m.att::numeric, 0) AS base, round(m.k::numeric, 0) AS k
-FROM mart.player_metric m JOIN alvo USING (player_id)
+\echo metricas do score nas duas ultimas temporadas: ele, a media e o desvio da liga e do mundo (quem tem o minimo de minutos)
+WITH ref AS (
+  SELECT season, position_group, metric, avg(value_adj) AS mu, stddev_pop(value_adj) AS sd, count(*) AS n, count(DISTINCT competition_id) AS ligas
+  FROM mart.player_metric_adj WHERE eligible GROUP BY 1, 2, 3),
+lref AS (
+  SELECT season, position_group, metric, competition_id, avg(value_adj) AS mu, stddev_pop(value_adj) AS sd
+  FROM mart.player_metric_adj WHERE eligible GROUP BY 1, 2, 3, 4)
+SELECT m.season, m.metric, w.weight::numeric(5, 2) AS peso, m.value::numeric(9, 3) AS valor, a.value_adj::numeric(9, 3) AS tratado,
+       l.mu::numeric(9, 3) AS media_liga, l.sd::numeric(9, 3) AS dp_liga, r.mu::numeric(9, 3) AS media_mundo, r.sd::numeric(9, 3) AS dp_mundo,
+       ((a.value_adj - l.mu) * d.direction / nullif(l.sd, 0))::numeric(6, 2) AS z_liga, ((a.value_adj - r.mu) * d.direction / nullif(r.sd, 0))::numeric(6, 2) AS z_mundo, r.ligas, r.n
+FROM mart.player_metric m JOIN alvo ON alvo.player_id = m.player_id
+JOIN mart.metric_def d ON d.metric = m.metric
 JOIN mart.profile_weight w ON w.profile = m.position_group AND w.metric = m.metric AND w.weight > 0
-LEFT JOIN mart.player_metric_adj a USING (player_id, competition_id, season, metric)
-LEFT JOIN mart.player_percentile pp USING (player_id, competition_id, season, metric)
-WHERE m.season = (SELECT max(season) FROM mart.player_card JOIN alvo USING (player_id)) ORDER BY 2 DESC, 1;
+JOIN mart.player_metric_adj a ON a.player_id = m.player_id AND a.competition_id = m.competition_id AND a.season = m.season AND a.metric = m.metric
+JOIN ref r ON r.season = m.season AND r.position_group = m.position_group AND r.metric = m.metric
+JOIN lref l ON l.season = m.season AND l.position_group = m.position_group AND l.metric = m.metric AND l.competition_id = m.competition_id
+WHERE m.season >= (SELECT max(season) - 1 FROM mart.player_card JOIN alvo USING (player_id)) ORDER BY 1, 3 DESC, 2;
+\echo score da temporada na regua do mundo, por liga e ano (minimo de minutos)
+SELECT c.name, c.country, s.season, count(*) AS n, round(avg(s.minutes)) AS min_medio, round(avg(s.reliability), 2) AS conf, round(avg(s.score_adj_base), 1) AS mundo, round(stddev_pop(s.score_adj_base), 1) AS dp,
+       round(avg(s.score_adj_base) FILTER (WHERE s.position_group = 'b2b'), 1) AS mundo_mc, round(100.0 * avg((s.score_adj_base >= 90)::int), 1) AS pct_90, max(cl.strength) AS forca
+FROM mart.player_card s JOIN core.competition c USING (competition_id) JOIN mart.competition_level cl USING (competition_id)
+WHERE s.minutes >= 450 AND s.score_adj_base IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
+\echo Serie B na regua do mundo, por funcao e ano
+SELECT s.position_group AS funcao, s.season, count(*) AS n, round(avg(s.score_adj_base), 1) AS mundo, round(avg(s.score_base), 1) AS liga, round(max(s.score_adj_base), 1) AS maior
+FROM mart.player_card s JOIN core.external_id e ON e.entity = 'competition' AND e.source = 'api_football' AND e.internal_id = s.competition_id AND e.external_id = '72'
+WHERE s.minutes >= 450 AND s.score_adj_base IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2;
 \echo jogos na temporada mais recente, por casa na escalacao
 SELECT CASE WHEN fl.starter THEN coalesce(fl.slot_role, '?') ELSE 'banco' END AS casa, count(*) AS jogos, sum(ms.minutes) AS min, round(avg(ms.rating)::numeric, 2) AS nota,
        sum(ms.goals) AS gols, sum(ms.assists) AS assist, round(90.0 * sum(ms.passes) / sum(ms.minutes), 1) AS passes90, round(90.0 * sum(ms.duels_won) / sum(ms.minutes), 1) AS duelos90
