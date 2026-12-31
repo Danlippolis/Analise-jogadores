@@ -40,7 +40,7 @@ from collections import defaultdict
 
 import psycopg
 
-from .metrics import ATTACK_METRICS, mix_theta
+from .metrics import ATTACK_METRICS, anchor_strength, mix_theta
 
 log = logging.getLogger(__name__)
 
@@ -120,8 +120,10 @@ def solve(n: int, eqs: list[tuple[int, int, float, float]], ridge: float = 1e-6)
 
 LAMBDAS = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 MIN_SCALE_MOVERS = 30  # abaixo disso o nível entra inteiro (λ = 1)
-N0_GRID = (40.0, 80.0, 120.0, 160.0, 200.0, 240.0)
+N0_GRID = (40.0, 80.0, 120.0, 160.0, 200.0, 240.0, 320.0, 480.0)
 MIN_N0_MOVERS = 30
+PRIOR_BAND = 0.05          # força usada fica a ±5% do prior Opta
+PRIOR_MIN_SHARE = 0.5      # o prior pesa pelo menos tanto quanto a amostra medida
 
 
 def _crossing(points: list[tuple[float, float]]) -> float:
@@ -250,17 +252,62 @@ def measure_mover_slope(conn: psycopg.Connection, theta: dict[int, float],
             "mean_abs": None if mean_abs is None else round(float(mean_abs) * 100, 2)}
 
 
-def _theta_for_n0(prior: dict, movers: dict, theta_meas: list, idx: dict, n0: float) -> dict[str, tuple]:
-    """Mistura medido + Opta para cada liga. prior[lg] = (strength_prior, strength_atual)."""
+def selection_gap(conn: psycopg.Connection, min_minutes: float) -> dict[str, float]:
+    """Por liga: média do log da produção ofensiva de quem sai menos a de quem fica, na mesma temporada.
+
+    Quem troca de liga costuma vir de temporada acima da média. Esse excesso encolhe a queda observada
+    ao subir de liga e infla a força medida. O gap sai da cesta de ataque já usada na calibração.
+    """
+    rows = conn.execute(
+        """WITH base AS (
+             SELECT pm.player_id, x.external_id AS league, pm.season,
+                    avg(ln(pm.value_padj)) AS lp
+             FROM mart.player_metric pm
+             JOIN mart.player_season ps USING (player_id, competition_id, season)
+             JOIN mart.player_group g USING (player_id, competition_id, season)
+             JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
+                                    AND x.internal_id = pm.competition_id
+             WHERE pm.metric = ANY(%s) AND ps.minutes >= %s AND pm.value_padj > 0
+               AND g.position_group NOT IN ('gk', 'GK')
+             GROUP BY 1, 2, 3),
+           nxt AS (
+             SELECT player_id, season, league FROM base)
+           SELECT a.league,
+                  avg(a.lp) FILTER (WHERE b.league IS NOT NULL AND b.league <> a.league) AS leavers,
+                  avg(a.lp) FILTER (WHERE b.league IS NULL OR b.league = a.league) AS stayers,
+                  count(*) FILTER (WHERE b.league IS NOT NULL AND b.league <> a.league) AS n_leave,
+                  count(*) FILTER (WHERE b.league IS NULL OR b.league = a.league) AS n_stay
+           FROM base a
+           LEFT JOIN nxt b ON b.player_id = a.player_id AND b.season = a.season + 1
+           GROUP BY a.league""",
+        (list(BASKET), min_minutes)).fetchall()
+    out = {}
+    for lg, leavers, stayers, n_leave, n_stay in rows:
+        if leavers is None or stayers is None or n_leave < 15 or n_stay < 15:
+            continue
+        gap = float(leavers) - float(stayers)
+        if gap > 0:
+            out[lg] = gap
+    return out
+
+
+def _theta_for_n0(prior: dict, movers: dict, theta_meas: list, idx: dict, n0: float,
+                 min_share: float = PRIOR_MIN_SHARE) -> dict[str, tuple]:
+    """Mistura medido + Opta. O prior pesa pelo menos min_share: n0 efetivo >= n × share/(1−share).
+    prior[lg] = (strength_prior, strength_atual)."""
     full = {}
     for lg, (sp, _) in prior.items():
         n = len(movers.get(lg, ()))
         th = theta_meas[idx[lg]] if lg in idx and lg != REFERENCE and n else None
-        full[lg] = (0.0 if lg == REFERENCE else mix_theta(n, th, n0, math.log(sp)), n, th)
+        n0_eff = n0
+        if n and 0 < min_share < 1:
+            n0_eff = max(n0, n * min_share / (1.0 - min_share))
+        full[lg] = (0.0 if lg == REFERENCE else mix_theta(n, th, n0_eff, math.log(sp)), n, th)
     return full
 
 
-def _write_strengths(conn, prior, movers, full, lam_attack: float, lam_other: float) -> tuple[dict, bool]:
+def _write_strengths(conn, prior, movers, full, lam_attack: float, lam_other: float,
+                     band: float = PRIOR_BAND) -> tuple[dict, bool]:
     out, changed = {}, False
     for lg, (sp, current) in prior.items():
         th_full, n, th = full[lg]
@@ -269,8 +316,8 @@ def _write_strengths(conn, prior, movers, full, lam_attack: float, lam_other: fl
                             strength_movers = 1, movers = %s, calibrated_at = now() WHERE external_id = %s""",
                          (len(movers[lg]), lg))
             continue
-        used_a = math.exp(lam_attack * th_full)
-        used_o = math.exp(lam_other * th_full)
+        used_a = anchor_strength(math.exp(lam_attack * th_full), sp, band)
+        used_o = anchor_strength(math.exp(lam_other * th_full), sp, band)
         used = math.sqrt(used_a * used_o)   # média geométrica, só para a página e o que ainda lê strength
         changed |= abs(used - current) > 0.0005
         conn.execute("""UPDATE mart.competition_strength
@@ -393,14 +440,20 @@ def calibrate(conn: psycopg.Connection) -> dict:
                     movers[kb[0]].add(pid)
 
     theta = solve(len(leagues), eqs) if leagues else []
+    gaps = selection_gap(conn, min_minutes)
+    for lg, gap in gaps.items():
+        if lg in idx and lg != REFERENCE:
+            theta[idx[lg]] -= gap          # força medida alta demais: o viés de quem sai
     prior = {lg: (sp, ex) for lg, sp, ex in conn.execute(
         "SELECT external_id, coalesce(strength_prior, strength)::float, strength::float FROM mart.competition_strength")}
     comp_of = {ext: cid for cid, ext in conn.execute(
         """SELECT internal_id, external_id FROM core.external_id
            WHERE source = 'api_football' AND entity = 'competition'""")}
+    band = _setting(conn, "league_prior_band", PRIOR_BAND)
+    min_share = _setting(conn, "movers_prior_min_share", PRIOR_MIN_SHARE)
     n0_fit = fit_movers_prior(conn, prior, movers, theta, idx, comp_of)
     n0 = float(n0_fit["n0"])
-    full = _theta_for_n0(prior, movers, theta, idx, n0)
+    full = _theta_for_n0(prior, movers, theta, idx, n0, min_share)
     comp_theta = {comp_of[ext]: full[ext][0] for ext in full if ext in comp_of}
     fixed = _setting(conn, "level_scale_fixed", -1)
     if fixed >= 0:
@@ -435,9 +488,10 @@ def calibrate(conn: psycopg.Connection) -> dict:
         ):
             conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES (%s, %s, %s)
                             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (key, val, note))
-        written, ch = _write_strengths(conn, prior, movers, full, lam_a, lam_o)
+        written, ch = _write_strengths(conn, prior, movers, full, lam_a, lam_o, band)
         changed |= ch
         out.update(written)
     log.info("nível das ligas: %s", out)
     return {"leagues": out, "changed": changed, "equations": len(eqs),
-            "scale": round((lam_a + lam_o) / 2, 3), "scale_attack": lam_a, "scale_other": lam_o, "n0": n0}
+            "scale": round((lam_a + lam_o) / 2, 3), "scale_attack": lam_a, "scale_other": lam_o, "n0": n0,
+            "band": band, "selection_gap": {k: round(v, 3) for k, v in gaps.items()}}

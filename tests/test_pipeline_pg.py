@@ -526,9 +526,13 @@ def test_level_scale_measured_with_movers(conn, monkeypatch):
     lam_a = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale_attack'").fetchone()[0])
     lam_o = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale_other'").fetchone()[0])
     assert 0.0 <= lam_a <= 1.0 and 0.0 <= lam_o <= 1.0
-    used_a, used_o, full = conn.execute("""SELECT strength_attack::float, strength_other::float, strength_full::float
-                                           FROM mart.competition_strength WHERE external_id = '72'""").fetchone()
-    assert abs(used_a - full ** lam_a) < 0.002 and abs(used_o - full ** lam_o) < 0.002
+    used_a, used_o, full, prior = conn.execute("""SELECT strength_attack::float, strength_other::float, strength_full::float,
+                                                        strength_prior::float
+                                                 FROM mart.competition_strength WHERE external_id = '72'""").fetchone()
+    band = 0.05
+    assert prior / (1 + band) - 1e-6 <= used_a <= prior * (1 + band) + 1e-6
+    assert prior / (1 + band) - 1e-6 <= used_o <= prior * (1 + band) + 1e-6
+    assert full > 0
     monkeypatch.setattr(cal, "LAMBDAS", (0.0, 0.5))
     with conn.transaction():
         conn.execute("UPDATE etl.setting SET value = '0.3' WHERE key = 'level_scale_fixed'")
@@ -573,7 +577,8 @@ def test_league_level_measured_with_movers(conn):
                           FROM mart.competition_strength WHERE external_id = '72'""").fetchone()
     used, measured, prior, movers = row
     assert movers >= 20 and 0.77 < measured < 0.83
-    assert min(measured, prior) <= used <= max(measured, prior)
+    # a força usada fica na faixa de 5% em torno do prior Opta, não necessariamente entre medido e prior
+    assert prior / 1.05 - 1e-6 <= used <= prior * 1.05 + 1e-6
     assert count(conn, "SELECT strength FROM mart.competition_strength WHERE external_id = '71'") == 1
     assert calibrate(conn)["changed"] is False                                          # estável ao repetir
 

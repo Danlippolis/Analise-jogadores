@@ -37,6 +37,18 @@ def blend_rate(observed: float, expected: float | None, share: float) -> float:
     return (1.0 - a) * observed + a * expected
 
 
+def anchor_strength(used: float, prior: float, band: float) -> float:
+    """Mantém a força usada dentro de ±band em torno do prior Opta.
+
+    band = 0,05 → Série B (prior 0,853) fica entre 0,810 e 0,896. Sem isso, um λ baixo
+    achata qualquer prior e a Série B volta para perto de 1,0.
+    """
+    if prior <= 0 or band < 0:
+        return used
+    lo, hi = prior / (1.0 + band), prior * (1.0 + band)
+    return min(hi, max(lo, used))
+
+
 def mix_theta(n: int, theta_meas: float | None, n0: float, theta_prior: float) -> float:
     """θ = (n·θ_medido + n0·θ_Opta) / (n + n0). Sem medida, fica o prior."""
     if theta_meas is None or n <= 0:

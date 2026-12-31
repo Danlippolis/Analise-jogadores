@@ -11,10 +11,10 @@ ficou naquele ano. Um pico de uma temporada (ou de 1.000 minutos) empata com que
 3. a idade: a variação média de σ' de uma temporada para a seguinte, por faixa de 2 anos (de quem jogou 900+
    minutos nas duas). Uma temporada antiga é trazida para hoje com essa variação;
 4. por função: as últimas três temporadas naquela função, com peso minutos/900 × d^(anos atrás); o que ele fez
-   em outras funções entra com peso ρ; puxadas para a média MUNDO da função (peso k, maior quando há poucos
-   minutos na função na temporada atual): nível = (Σ peso × σ' + k × média) / (Σ peso + k). A escala do nível
-   é σ mundo, então a puxada usa a média mundo, não a da liga. Quem jogou em duas funções na temporada tem um
-   nível em cada;
+   em outras funções entra com peso ρ (teto 0,5); puxadas para a média da função NA LIGA do jogador, já na
+   régua mundo (peso k, maior quando há poucos minutos na função): nível = (Σ peso × σ' + k × média) / (Σ peso + k).
+   A média da liga já está em σ mundo, com o ajuste de força. Puxar para a média mundo favorecia quem joga
+   abaixo dela. Quem jogou em duas funções na temporada tem um nível em cada;
 5. os jogos de copa nacional (cup.py), na função principal da temporada, com o peso que melhor prevê a temporada
    seguinte. Tudo acima (β, idade, médias, d, k, ρ e as réguas) é calculado sem a copa: quem não a jogou tem
    exatamente o mesmo nível de antes.
@@ -132,7 +132,7 @@ def schedule(conn: psycopg.Connection, strength: dict) -> dict:
     return {k: a[0] / a[1] for k, a in acc.items() if a[1]}
 
 
-RHOS = (0.0, 0.25, 0.5, 1.0)   # quanto vale, para uma função, o que ele fez em outra
+RHOS = (0.0, 0.25, 0.5)   # quanto vale, para uma função, o que ele fez em outra; 1,0 trata outra função como a mesma
 
 
 def compute(conn: psycopg.Connection) -> dict:
@@ -219,11 +219,10 @@ def compute(conn: psycopg.Connection) -> dict:
             tr_acc[band(o["age"])].append((nx["s1"] - o["s1"], min(o["min"], nx["min"])))
     trend = {b: _wmean(v) for b, v in tr_acc.items() if len(v) >= 30}
     tr = lambda age: trend.get(band(age), 0.0) if age is not None else 0.0
-    # média mundo de cada função (puxada): o nível está em σ mundo, então a média da liga puxaria
-    # quem tem poucos minutos para o patamar da Série B e inflava a comparação ano a ano
+    # média da função na liga, em σ mundo (o score da temporada já traz o ajuste de força)
     pm = defaultdict(list)
     for (pid, season, role), o in obs.items():
-        pm[(season, role)].append((o["s1"], o["min"]))
+        pm[(o["comp"], season, role)].append((o["s1"], o["min"]))
     prior = {k: _wmean(v) for k, v in pm.items()}
     roles_of = defaultdict(lambda: defaultdict(dict))   # jogador -> temporada -> função -> obs
     for (pid, season, role), o in obs.items():
@@ -265,7 +264,7 @@ def compute(conn: psycopg.Connection) -> dict:
                     mins += o["min"]
                     if back == 0:
                         w_t = w
-        mu = prior.get((t, role))
+        mu = prior.get((season_info[(pid, t)]["comp"], t, role))
         if mu is None:
             mu = 0.0
         mins_now = (hist.get(t, {}).get(role) or {}).get("min") or 0
@@ -289,6 +288,11 @@ def compute(conn: psycopg.Connection) -> dict:
                 if best is None or mse < best[0]:
                     best = (mse, d, k, rho)
     _, d, k, rho = best if best else (None, 0.9, 1.0, 0.5)
+    rho_max = 0.5
+    row = conn.execute("SELECT value FROM etl.setting WHERE key = 'rho_max'").fetchone()
+    if row:
+        rho_max = float(row[0])
+    rho = min(rho, rho_max)
     # peso do minuto de copa, com o resto fixo; o alvo é sempre a temporada de liga seguinte
     err_w: dict = {w: defaultdict(float) for w in cup.WEIGHTS}
     n_cup = 0

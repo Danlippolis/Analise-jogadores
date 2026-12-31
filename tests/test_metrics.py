@@ -1,6 +1,6 @@
 from moneyball.calibrate import _crossing
-from moneyball.metrics import (ATTACK_METRICS, adaptive_k, apply_strength, blend_rate, is_attack,
-                               league_strength, mix_theta)
+from moneyball.metrics import (ATTACK_METRICS, adaptive_k, anchor_strength, apply_strength, blend_rate,
+                               is_attack, league_strength, mix_theta)
 from moneyball.xgblend import pick_alpha
 
 
@@ -57,6 +57,15 @@ def test_pick_alpha_prefers_xg_when_goals_are_noisy():
     assert alpha >= 0.5
     assert info["mse"] < info["mse_gols"]
     assert pick_alpha(pairs[:10])[0] == 0.0      # poucos pares: não mistura
+
+
+def test_anchor_keeps_serie_b_near_opta():
+    # λ baixo deixava a Série B em 0,993; a faixa de 5% em torno de 0,853 segura em 0,896
+    assert abs(anchor_strength(0.993, 0.853, 0.05) - 0.853 * 1.05) < 1e-12
+    assert abs(anchor_strength(0.993, 0.853, 0.05) - 0.896) < 0.001
+    assert anchor_strength(0.870, 0.853, 0.05) == 0.870
+    # Premier achatada em 1,021 sobe para o piso da faixa do prior 1,098
+    assert abs(anchor_strength(1.021, 1.098, 0.05) - 1.098 / 1.05) < 1e-12
 
 
 def test_level_scale_crossing_still_holds():
