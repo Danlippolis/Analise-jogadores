@@ -372,6 +372,9 @@ small.sig { color: var(--muted, #888); font-size: .72em; margin-left: .25em; fon
 
 /* score geral ao lado do jogador no ranking */
 .ovr { flex: none; min-width: 32px; padding: 3px 5px; border-radius: 7px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 700; line-height: 1.3; text-align: center; font-variant-numeric: tabular-nums; }
+.ovr .hw { display: inline; font-size: 10px; font-weight: 600; color: inherit; }
+.scorebox .big { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .ovr .hw { display: none; } }
 
 /* pesquisa de jogadores: filtros à esquerda, resultados à direita */
 .qs { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }

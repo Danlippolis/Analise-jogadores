@@ -270,6 +270,8 @@ pytest                                                    # unitários
 TEST_DATABASE_URL=postgresql://... pytest                 # + ponta a ponta num Postgres
 ```
 
+A faixa de 80% do score e do nível (`uncertainty.py`) sai do erro t→t+1 por faixa de minutos, cresce com a puxada e, no mundo, com a incerteza de γ e do prior Opta. O componente de construção da PitchAPI para volante e meia central fica desligado (`build_up_weight` = 0) enquanto não for mais estável que `passes90`. `python -m moneyball regua` e o workflow `regua-anual.yml` relatam a régua mundo sem alterar γ.
+
 Os testes de ponta a ponta **apagam os schemas** do banco apontado. Use um Postgres local de teste, nunca um com dados reais. Os dados de teste (`tests/fake_api.py`) são inventados, no formato da API.
 
 ## Próximos passos

@@ -338,8 +338,17 @@
     return '<td><span class="sb"><span><i style="width:' + v.toFixed(0) + '%"></i></span><b>' + fmt('perf', v) + '</b></span>' + sigCell(v) + '</td>';
   }
   // score geral: o nível mundo, o mesmo número grande do perfil
+  function halfWidth(p) {
+    var role = p.group, row = p.lci && p.lci[role];
+    return row && fin(row[1]) ? row[1] : null;
+  }
+  function pm(v, hw) {
+    if (!fin(v)) return '—';
+    return NF[0].format(v) + (fin(hw) ? ' ± ' + NF[0].format(hw) : '');
+  }
   function ratingBadge(p) {
-    return '<span class="ovr" title="Score geral: o quanto ele é bom na função, com o histórico, contra os da mesma função em todas as ligas. Não entra na posição do ranking">' + fmt('scoreAdj', p.scoreAdj) + '</span>';
+    var hw = halfWidth(p);
+    return '<span class="ovr" title="Score geral: o quanto ele é bom na função, com o histórico, contra os da mesma função em todas as ligas. Não entra na posição do ranking' + (fin(hw) ? '. Faixa de 80%: ± ' + NF[0].format(hw) : '') + '">' + fmt('scoreAdj', p.scoreAdj) + (fin(hw) ? '<small class="hw"> ± ' + NF[0].format(hw) + '</small>' : '') + '</span>';
   }
   function renderTable() {
     var cols = [
@@ -687,10 +696,10 @@
       '<div class="scorebox"><div class="k" title="O quanto ele é bom na função, contra os da mesma função no mundo, considerando o histórico dele até esta temporada (com o desconto da liga, da força dos adversários e da idade)">Nível mundo · ' + esc(seasonLabel(pc, p.season)) +
         (!roleOn && small(p) ? ' <span class="tag small" title="' + esc(fmt('mins', p.mins) + ' min. ' + relText(p.rel)) + '">amostra pequena</span>' : '') +
         '<br><span class="view">' + (pv._view === 'all' ? 'combinado (funções pelos minutos)' : 'como ' + esc(roleName.toLowerCase()) + (pv._matches ? ' · ' + pv._matches + ' jogos nela' : '')) + '</span></div>' +
-      '<div class="big">' + (fin(sc) ? NF[0].format(sc) : '—') +
+      '<div class="big">' + (fin(sc) ? pm(sc, halfWidth(pv)) : '—') +
         (sig(sc) != null ? '<small class="bigsig" title="Desvios-padrão acima da média dos da mesma função nesta régua; separam o topo, onde os scores se juntam perto de 100">' + sigTxt(sc) + '</small>' : '') + '</div>' +
       '<div class="d">' + (fin(sc) ? (fin(pv.scoreCountry) ? 'País <b>' + NF[0].format(pv.scoreCountry) + '</b> · ' : '') + (fin(pv.score) ? '<span title="Nível na régua da liga: contra os da mesma função nesta competição, não no mundo">Liga <b>' + NF[0].format(pv.score) + '</b> <small>na liga</small></span>' : '') + '<br>' +
-        (fin(perf(pv)) ? '<span title="Só esta temporada, nesta competição, contra os da mesma função nela. Não usa o nível das outras ligas.">Desempenho na temporada <b>' + NF[0].format(perf(pv)) + '</b> <small>comparação nesta competição</small></span><br>' : '') +
+        (fin(perf(pv)) ? '<span title="Só esta temporada, nesta competição, contra os da mesma função nela. Não usa o nível das outras ligas. A faixa de 80% vem do erro do ano seguinte.">Desempenho na temporada <b>' + pm(perf(pv), pv.ci && pv.ci[0]) + '</b> <small>comparação nesta competição</small></span><br>' : '') +
         deltaLine(p, pv, prev, delta)
         : 'sem score: menos de ' + D.settings.scoreMinMinutes + ' min') + '</div></div>';
   }

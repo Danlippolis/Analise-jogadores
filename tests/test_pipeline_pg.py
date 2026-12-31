@@ -401,7 +401,7 @@ def test_pack_roundtrip_and_size(conn):
     full = export.build(conn)
     packed = export.pack(full)
     back = export.unpack(json.loads(json.dumps(packed)))
-    assert len(json.dumps(packed)) < 0.72 * len(json.dumps(full))   # nível e temporada (lv, ss) não encolhem
+    assert len(json.dumps(packed)) < 0.74 * len(json.dumps(full))   # nível, temporada e faixa (lv, ss, ci) não encolhem
     for a, b in zip(full["players"], back["players"]):
         assert set(a["m"]) == set(b["m"]) and set(a["sk"]) == set(b["sk"])
         for k, v in a["m"].items():

@@ -63,7 +63,8 @@ O score da temporada é a média pesada dos pontos (`mart.profile_weight`). Os p
   | Volante | passes progressivos, conduções até o último terço |
   | Lateral | xG sem pênalti |
   | Centroavante | ações que geram finalização com bola rolando, xA |
-  | Goleiro, meia central, meia ofensivo, ponta | nenhuma |
+  | Meia central, no dado publicado de 31/12/2026 | nenhuma |
+  | Goleiro, meia ofensivo, ponta | nenhuma |
 
 ## 4. Score de uma temporada por função
 
@@ -107,6 +108,31 @@ Dar peso diferente a **jogos grandes** (`biggames.py`, `python -m moneyball big-
 | Confronto direto no terço de cima (1.292 pares) | +0,4% | +0,5% | +1,5% | +4,2% |
 
 A diferença de rendimento de um jogador entre jogos grandes e os outros quase não se repete no ano seguinte (correlação 0,10 nas duas definições). O score já trata do que há de real aí: a força dos adversários enfrentados é descontada no nível.
+
+## 5b. Faixa de incerteza
+
+O perfil e o ranking mostram o nível mundo com uma faixa de 80%, por exemplo 81 ± 6. No celular o ranking guarda a faixa no título do selo, para não alargar a linha.
+
+A meia-largura é o percentil 80 de |score em t − score em t+1|, por faixa de minutos (300–449, 450–899, 900–1799, 1800+), só com quem ficou na mesma liga. Ela cresce quando a confiabilidade cai, porque a puxada para a média pesa mais. Na régua mundo entra também a incerteza do ajuste de liga: a faixa de 5% do prior Opta e o γ provisório, com erro padrão 1. O nível usa o mesmo método, com o erro do próprio nível.
+
+A última janela não entra no ajuste. A cobertura dela fica em `predictive` (`intervalo`) e deve ficar perto de 80%. No `data.json` publicado de 31/12/2026, ajustando até 2024→2025 e validando 2025→2026, a cobertura do nível ficou entre 0,79 e 0,82 por faixa de minutos. Essa conta é estimativa: o arquivo publicado ainda não tem γ = 2.
+
+## 5c. Construção na PitchAPI
+
+O teste `avancadas` não descarta tudo no volante. No `data.json` publicado, o volante ficou com passes progressivos e conduções até o último terço. O meia central ficou sem nenhuma métrica da PitchAPI.
+
+Por que o meia central ficou de fora, no teste publicado (temporada de teste 2025, confirmação 2026, alvo saldo de xG, 83 times):
+- passes progressivos não melhoraram a correlação com o time (0,748 contra 0,750), embora sejam estáveis (0,747);
+- xT, VAEP ofensivo e outras sobem um pouco o time e pioram a temporada seguinte ou a estabilidade;
+- VAEP defensivo sobe o time (0,783) e derruba a estabilidade (0,522 contra 0,686);
+- o xG na construção nem concorre: soma o xG das jogadas do time;
+- os pares com a métrica são cerca de 93, acima do mínimo de 30. O plano grátis só traz a temporada atual e a anterior, então o teste não tem 2022–2024.
+
+Um componente de construção (passes progressivos e xG na construção) ficou menos estável que `passes90` no dado publicado: volante 0,715 contra 0,749 (108 pares); meia central 0,757 contra 0,789 (92 pares). Inversões não estão na carga. Por isso `build_up_weight` fica 0. O efeito estimado, se o componente tomasse 35% do peso de `passes90`, está no PR. Ligar o parâmetro só vale se a avaliação passar.
+
+## 5d. Régua mundo, uma vez por ano
+
+`regua.py` compara, em cada temporada, o nível mundo de quem trocou de liga com o score na liga nova, separado em subiu, desceu e mesmo nível. Quem troca é amostra selecionada. O relatório diz se γ = 2 parece alto ou baixo e sugere revisão. Não altera γ, e γ continua ≥ 0. O workflow `regua-anual.yml` gera o relatório sem mudar parâmetro.
 
 ## 6. Validação
 
