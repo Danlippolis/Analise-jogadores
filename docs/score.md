@@ -1,9 +1,11 @@
 # Como o score é calculado
 
-O site mostra dois números:
+O site mostra o **nível no país** como número principal, no perfil e no ranking. O **nível na liga** fica ao lado, como informação secundária. O nível mundo continua calculado no pipeline e no `data.json`, para diagnóstico e para voltar depois, mas está oculto na página.
 
-- **Nível**: o quanto o jogador é bom na função, com o histórico das três últimas temporadas, nas réguas liga, país e mundo (seções 1 a 5). É o score principal do perfil; no ranking, o nível mundo aparece só como selo ao lado do jogador. A régua **liga** compara só com os da mesma função naquela competição.
-- **Desempenho na temporada**: o quanto ele jogou bem só naquela temporada e naquela competição, contra os da mesma função nela (seção 4, régua da liga). Não usa o histórico nem o nível das outras ligas. É a base do ranking (# e ordenação). Um 97 de desempenho na Série B **não** é o mesmo que 97 no mundo.
+O mundo ficou duro demais na carga de 31/12/2026 com γ = 2: Raí ficou com 42,4 no mundo, 92,2 na liga e 71,6 no país; Crystopher, 57,9, 97,4 e 86,3. A faixa do nível mundo chegou a ±27. O diagnóstico `regua_mundo` mostrou que quem subiu da Série B rendeu 18 a 22 pontos acima do previsto. Por isso a página passou a usar país e liga. A constante `SHOW_WORLD` em `site/app.js` reativa o mundo sem mudar o cálculo.
+
+- **Nível**: o quanto o jogador é bom na função, com o histórico das três últimas temporadas. A régua **país** compara com os da mesma função nas competições carregadas do país. A régua **liga** compara só com os da mesma função naquela competição.
+- **Desempenho na temporada**: o quanto ele jogou bem só naquela temporada e naquela competição, contra os da mesma função nela. Continua visível, mas o ranking ordena pelo nível no país.
 
 O resto deste documento usa "score" para o que vale para os dois.
 
@@ -111,7 +113,7 @@ A diferença de rendimento de um jogador entre jogos grandes e os outros quase n
 
 ## 5b. Faixa de incerteza
 
-O perfil e o ranking mostram o nível mundo com uma faixa de 80%, por exemplo 81 ± 6. No celular o ranking guarda a faixa no título do selo, para não alargar a linha.
+A faixa de 80% continua calculada e publicada em `ci` e `lci`. A página só mostra o "± X" quando `SHOW_CI` em `site/app.js` está ligado. O padrão é `SHOW_CI = false`: perfil e ranking mostram só o número.
 
 A meia-largura é o percentil 80 de |score em t − score em t+1|, por faixa de minutos (300–449, 450–899, 900–1799, 1800+), só com quem ficou na mesma liga. Ela cresce quando a confiabilidade cai, porque a puxada para a média pesa mais. Na régua mundo entra também a incerteza do ajuste de liga: a faixa de 5% do prior Opta e o γ provisório, com erro padrão 1. O nível usa o mesmo método, com o erro do próprio nível.
 
