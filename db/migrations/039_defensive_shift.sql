@@ -2,12 +2,12 @@
 -- O repositório só tem Opta de jul/2026 (009 e 011); não há prior por temporada.
 -- Desarmes, interceptações, recuperações, bloqueios e cortes ficam com força 1: no dado
 -- publicado, ligas mais fortes têm mais desse volume, e multiplicar pela Opta exagera o vão.
--- league_shift_gamma é calibrado em level.py; league_shift_gamma_fixed > -90 fixa à mão.
+-- league_shift_gamma é γ ≥ 0 em nível = γ·ln(prior Opta). Padrão provisório 2; o Danilo escolhe o final.
+-- O viés de quem troca de liga é só diagnóstico e não escolhe γ.
 
 INSERT INTO etl.setting (key, value, note) VALUES
   ('league_scale_defensive', '0', '1 = multiplicar volume defensivo pela força da liga; 0 = não multiplicar'),
-  ('league_shift_gamma', '0', 'deslocamento do nível em σ por ln(força Opta), calibrado em level.py'),
-  ('league_shift_gamma_fixed', '-99', '-99 = calibrar γ; outro valor fixa γ à mão')
+  ('league_shift_gamma', '2', 'deslocamento do nível em σ por ln(força Opta); γ ≥ 0, provisório até o Danilo escolher')
 ON CONFLICT (key) DO NOTHING;
 
 CREATE TEMP TABLE _card ON COMMIT DROP AS

@@ -1,4 +1,5 @@
 from moneyball.calibrate import _crossing
+from moneyball.level import league_shift
 from moneyball.metrics import (ATTACK_METRICS, adaptive_k, anchor_strength, apply_strength, blend_rate,
                                is_attack, league_strength, mix_theta)
 from moneyball.xgblend import pick_alpha
@@ -68,6 +69,17 @@ def test_anchor_keeps_serie_b_near_opta():
     assert anchor_strength(0.870, 0.853, 0.05) == 0.870
     # Premier achatada em 1,021 sobe para o piso da faixa do prior 1,098
     assert abs(anchor_strength(1.021, 1.098, 0.05) - 1.098 / 1.05) < 1e-12
+
+
+def test_league_shift_never_rewards_weaker_league():
+    # γ ≥ 0: Série B (0,853) desce, Premier (1,098) sobe, referência fica igual
+    assert league_shift(2.0, 0.853) < 0
+    assert league_shift(2.0, 1.098) > 0
+    assert league_shift(2.0, 1.0) == 0
+    assert league_shift(-3.5, 0.853) == 0          # γ negativo é travado em 0
+    # mesmo nível bruto: o da Série B fica abaixo do da Série A
+    bruto = 1.2
+    assert bruto + league_shift(2.0, 0.853) < bruto + league_shift(2.0, 1.0)
 
 
 def test_level_scale_crossing_still_holds():

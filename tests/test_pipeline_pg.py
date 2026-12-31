@@ -325,6 +325,20 @@ def test_adjusted_score_and_history(conn, tmp_path):
     assert [h[0] for h in data["hist"][str(two[0])]] == [2025, SEASON]
     assert all(p["mins"] > 0 for p in data["players"])
     assert any(p.get("scoreAdj") is not None for p in data["players"])
+    # mesmos números: o nível mundo da Série B fica abaixo do da Série A
+    levels = conn.execute("""
+        SELECT a.score_adj, b.score_adj
+        FROM mart.player_level a
+        JOIN core.external_id xa ON xa.entity = 'player' AND xa.internal_id = a.player_id
+        JOIN core.external_id xb ON xb.entity = 'player' AND xb.external_id = (xa.external_id::int + 1000)::text
+        JOIN mart.player_level b ON b.player_id = xb.internal_id AND b.season = a.season AND b.role = a.role
+        WHERE a.season = %s AND a.competition_id <> b.competition_id
+          AND a.score_adj IS NOT NULL AND b.score_adj IS NOT NULL
+          AND xa.external_id::int < 51000""", (SEASON,)).fetchall()
+    assert levels
+    assert all(float(a) > float(b) for a, b in levels)
+    gamma = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'league_shift_gamma'").fetchone()[0])
+    assert gamma >= 0
 
 
 def test_current_season_per_league():
