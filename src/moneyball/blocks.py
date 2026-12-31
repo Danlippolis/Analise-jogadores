@@ -36,6 +36,8 @@ class Scorer:
             self.weights[prof][metric] = w
         self.kind = {m: (d, k) for m, d, k in conn.execute("SELECT metric, direction, kind FROM mart.metric_def")}
         self.bench = dict(conn.execute("SELECT metric, factor::float FROM mart.metric_bench_factor"))
+        row = conn.execute("SELECT value FROM etl.setting WHERE key = 'league_scale_defensive'").fetchone()
+        self.scale_defensive = bool(row and row[0] == "1")
         self.strength = {cid: (float(a), float(o)) for cid, a, o in conn.execute(
             """SELECT competition_id, coalesce(strength_attack, strength)::float,
                       coalesce(strength_other, strength)::float FROM mart.competition_level""")}
@@ -91,7 +93,7 @@ class Scorer:
                 continue
             v = (values or {}).get(m, vm)
             d, kind = self.kind[m]
-            v = apply_strength(v, kind, d, league_strength(m, s_att, s_oth))
+            v = apply_strength(v, kind, d, league_strength(m, s_att, s_oth, self.scale_defensive))
             mu, sd = ref
             z = (v * d - mu) / sd if sd > 1e-9 * (abs(mu) + 1) else 0.0
             w = self.weights[role][m]

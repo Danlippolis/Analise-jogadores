@@ -15,6 +15,8 @@ def test_attack_group_covers_finishing_and_creation():
 def test_league_strength_picks_group():
     assert league_strength("ga90", 0.90, 0.98) == 0.90
     assert league_strength("passes90", 0.90, 0.98) == 0.98
+    assert league_strength("recoveries90", 0.90, 0.98) == 1.0
+    assert league_strength("recoveries90", 0.90, 0.98, scale_defensive=True) == 0.98
 
 
 def test_blend_rate_and_apply_strength():

@@ -135,6 +135,52 @@ def schedule(conn: psycopg.Connection, strength: dict) -> dict:
 RHOS = (0.0, 0.25, 0.5)   # quanto vale, para uma função, o que ele fez em outra; 1,0 trata outra função como a mesma
 
 
+def league_prior(conn: psycopg.Connection) -> dict[int, float]:
+    return {cid: float(p) for cid, p in conn.execute(
+        """SELECT cl.competition_id, coalesce(cs.strength_prior, cl.strength, 1)
+           FROM mart.competition_level cl
+           LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
+                                       AND x.internal_id = cl.competition_id
+           LEFT JOIN mart.competition_strength cs ON cs.source = x.source AND cs.external_id = x.external_id""")}
+
+
+GAMMAS = tuple(i * 0.5 for i in range(-16, 17))
+MIN_SHIFT_MOVERS = 30
+
+
+def fit_league_shift(conn, obs, lvl, season_info) -> tuple[float, dict]:
+    """γ único: nível em t + γ·ln(força Opta) prevê o score mundo de t+1 de quem trocou de liga.
+
+    O γ é o da grade que deixa o viés médio (previsto − realizado) mais perto de zero.
+    """
+    fixed = conn.execute("SELECT value FROM etl.setting WHERE key = 'league_shift_gamma_fixed'").fetchone()
+    if fixed and float(fixed[0]) > -90:
+        return float(fixed[0]), {"fixo": True}
+    prior = league_prior(conn)
+    pairs = []
+    for (pid, season, role), o in obs.items():
+        nx = obs.get((pid, season + 1, role))
+        if not nx or nx["min"] < FULL or o["comp"] == nx["comp"]:
+            continue
+        pairs.append((lvl[(pid, season, role)][0], prior.get(o["comp"], 1.0), nx["sig"], nx["min"]))
+    if len(pairs) < MIN_SHIFT_MOVERS:
+        return 0.0, {"pares": len(pairs), "motivo": "poucos pares"}
+    best = None
+    grid = []
+    for g in GAMMAS:
+        bias = 0.0
+        wsum = 0.0
+        for level, pr, target, mins in pairs:
+            pred = level + g * math.log(pr)
+            bias += mins * (pred - target)
+            wsum += mins
+        bias = bias / wsum
+        grid.append((g, round(bias, 3)))
+        if best is None or abs(bias) < abs(best[1]) - 1e-12:
+            best = (g, bias)
+    return best[0], {"pares": len(pairs), "vies": round(best[1], 3), "grade": grid}
+
+
 def compute(conn: psycopg.Connection) -> dict:
     """Nível por função: para cada função em que o jogador atuou na temporada, as três últimas temporadas naquela
     função (o que fez em outras funções entra com peso ρ), réguas da liga, do país e do mundo por função."""
@@ -323,6 +369,16 @@ def compute(conn: psycopg.Connection) -> dict:
     # nível em cada função jogada; réguas por função (quem tem 900+ min nela na temporada)
     lvl = {key: estimate(key[0], key[1], key[2], d, k, rho) for key in obs}
     lvl_cup = {key: estimate(key[0], key[1], key[2], d, k, rho, cw) for key in obs} if cw else lvl
+    gamma, gamma_fit = fit_league_shift(conn, obs, lvl, season_info)
+    if gamma:
+        prior_of = league_prior(conn)
+        for key in list(lvl):
+            shift = gamma * math.log(prior_of.get(obs[key]["comp"], 1.0))
+            v, used, mins, w_t = lvl[key]
+            lvl[key] = (v + shift, used, mins, w_t)
+            if key in lvl_cup:
+                vc, used, mins, w_t = lvl_cup[key]
+                lvl_cup[key] = (vc + shift, used, mins, w_t)
     comps_of = defaultdict(list)
     for pid, comp, season, mins, sadj, group, country, by in cards:
         comps_of[(pid, season)].append((comp, country))
@@ -365,10 +421,14 @@ def compute(conn: psycopg.Connection) -> dict:
                        score_adj, seasons, minutes_used, minutes_role, weight_current, sd_world, sd_league, sd_country,
                        schedule, cup_matches, cup_minutes, cup_effect)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""", res)
-        info = {"decay": d, "k": k, "rho": rho, "beta": round(beta, 3), "beta_fit": round(beta_fit, 3),
+        info = {"decay": d, "k": k, "rho": rho, "gamma": gamma, "gamma_fit": {kk: vv for kk, vv in gamma_fit.items() if kk != "grade"},
+                "beta": round(beta, 3), "beta_fit": round(beta_fit, 3),
                 "beta_n": n_beta, "age_trend": {str(b): round(v, 3) for b, v in sorted(trend.items())},
                 "check": {kk: (round(v, 3) if isinstance(v, float) else v) for kk, v in check.items()},
                 "cup": {**cup_info, "peso": cw, "pares": n_cup, **cup_fit}}
+        conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES ('league_shift_gamma', %s,
+                            'deslocamento do nível em σ por ln(força Opta), calibrado pelo viés de quem troca de liga')
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (str(gamma),))
         conn.execute("""INSERT INTO etl.setting (key, value, note) VALUES ('level_fit', %s,
                             'nível do jogador por função (level.py): decaimento, puxada, outras funções, adversários, idade, copa')
                         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (json.dumps(info),))
