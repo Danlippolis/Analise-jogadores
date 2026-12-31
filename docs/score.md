@@ -146,6 +146,16 @@ No `data.json` publicado de 31/12/2026, com 450+ min e mesma função: 576 troca
 
 O residual da régua mundo tem o sinal contrário: quem sobe ganha 0,35 σ no score mundo depois do controle, e quem desce perde 0,48 σ. O γ residual sai −3,69 (IC −4,26 a −3,08). A proposta para o deslocamento do nível é γ = 0. O γ = 2 em uso não é alterado por este diagnóstico. Esses números são estimativa sobre o arquivo publicado, não uma carga nova.
 
+## 5f. Força do time por temporada
+
+`team_effect.py` pergunta se o residual do score mundo, depois do controle da seção 5e, vem da força do time de origem e de destino. A força é o saldo de gols por jogo, padronizado dentro da liga-temporada. O saldo existe em toda partida encerrada. O xG falta no Brasil em 2022 e é ralo na Série B em 2023–24; entra só como sensibilidade. Não há Elo no banco.
+
+A correlação dentro da liga, no `data.json` de 31/12/2026 13:33 UTC, é 0,45 entre a força do time e o score da liga, e 0,37 com o score mundo (11.371 jogadores-temporada com 450+ min). Na Série B a correlação é menor (0,24 e 0,21).
+
+No mesmo arquivo, o residual mundo sem controle de time é −3,75 (IC −4,30 a −3,19). Controlando a diferença em diferenças da força do time, o residual vai a −5,59 (IC −6,38 a −4,76). A fração explicada é −0,49 (IC −0,66 a −0,33): o time não explica o residual; controlá-lo aumenta o vão. Quem sobe da Série B sai de time forte (z 0,80) e chega a time fraco na Série A (z −0,72). O score mundo sobe mesmo assim. Entre ligas europeias o residual sem time já cruza zero, e a fração não se lê. O placebo com falsos trocadores deixa o γ ajustado em −0,05, com intervalo cruzando zero.
+
+Isto é estimativa sobre o arquivo publicado e os `m/<id>.json`. Não altera o score nem `league_shift_gamma`. A força do time acompanha o score dentro da liga, mas não fecha o residual de quem troca entre Série A e Série B. O mundo continua secundário.
+
 ## 6. Validação
 
 | Teste | Score | Comparação |
@@ -190,4 +200,5 @@ Correlação: 0 = nenhuma relação, 1 = perfeita.
 | Copa no nível | `src/moneyball/cup.py`, `etl.setting` `cup_weight_fixed` |
 | Checagens | `src/moneyball/predict.py`, `level.py`, `league_effect.py`, `value.py` → `mart.predictive_check` |
 | Efeito de liga com controle | `src/moneyball/league_effect.py` → `predictive` `efeito_liga_controle`; proposta em `league_shift_gamma_hat` |
+| Força do time por temporada | `src/moneyball/team_effect.py` → `predictive` `forca_time_temporada`; diagnóstico, sem alterar score nem γ |
 | Chaves de configuração | `etl.setting`: `score_method`, `min_minutes`, `score_min_minutes`, `role_blend`, `level_fit` (resultado do ajuste do nível), `level_scale_attack`, `level_scale_other`, `movers_prior`, `goals_xg_share`, `league_shift_gamma`, `league_shift_gamma_hat` (proposta, não usada no nível), `adv_test` (resultado do teste da PitchAPI) |
