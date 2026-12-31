@@ -156,6 +156,12 @@ No mesmo arquivo, o residual mundo sem controle de time é −3,75 (IC −4,30 a
 
 Isto é estimativa sobre o arquivo publicado e os `m/<id>.json`. Não altera o score nem `league_shift_gamma`. A força do time acompanha o score dentro da liga, mas não fecha o residual de quem troca entre Série A e Série B. O mundo continua secundário.
 
+## 5g. Modelo conjunto
+
+`joint_model.py` estima, no score mundo da temporada em σ, a habilidade encolhida do jogador, o efeito da liga pelos trocadores, o efeito do time-temporada relativo à liga e encolhido para zero, e uma curva de idade quadrática por função. A ponte Brasil↔Europa usa o prior da Opta com peso fraco. Nada disso entra no score publicado.
+
+No `data.json` de 31/12/2026 13:33 UTC, a previsão de t+1 ajustada até t, na mesma amostra de 5.892 pares, fica assim na escala 0–100: liga 0,444 na régua atual e 0,441 no modelo; país 0,540 e 0,487. O ganho de liga é +0,004 em σ, com IC de −0,015 a +0,020. O país piora 0,045, com IC de −0,060 a −0,029. Quem troca de liga melhora; quem fica piora. O vão Série A menos Série B sai 0,63 σ (IC 0,53 a 0,65), contra 0,32 do prior Opta com γ = 2. O modelo conjunto não substitui as réguas do site.
+
 ## 6. Validação
 
 | Teste | Score | Comparação |
@@ -201,4 +207,5 @@ Correlação: 0 = nenhuma relação, 1 = perfeita.
 | Checagens | `src/moneyball/predict.py`, `level.py`, `league_effect.py`, `value.py` → `mart.predictive_check` |
 | Efeito de liga com controle | `src/moneyball/league_effect.py` → `predictive` `efeito_liga_controle`; proposta em `league_shift_gamma_hat` |
 | Força do time por temporada | `src/moneyball/team_effect.py` → `predictive` `forca_time_temporada`; diagnóstico, sem alterar score nem γ |
+| Modelo conjunto | `src/moneyball/joint_model.py` → `predictive` `modelo_conjunto`; diagnóstico, sem alterar score nem γ |
 | Chaves de configuração | `etl.setting`: `score_method`, `min_minutes`, `score_min_minutes`, `role_blend`, `level_fit` (resultado do ajuste do nível), `level_scale_attack`, `level_scale_other`, `movers_prior`, `goals_xg_share`, `league_shift_gamma`, `league_shift_gamma_hat` (proposta, não usada no nível), `adv_test` (resultado do teste da PitchAPI) |

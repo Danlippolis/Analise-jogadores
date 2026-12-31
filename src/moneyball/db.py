@@ -159,6 +159,8 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     league_effect(conn)          # efeito de liga com controle; não altera γ
     from .team_effect import compute as team_effect
     team_effect(conn)            # força do time por temporada; não altera score nem γ
+    from .joint_model import compute as joint_model
+    joint_model(conn)            # modelo conjunto; não altera score nem γ
     from .uncertainty import compute as score_interval
     score_interval(conn)         # faixa de 80% do score e do nível
     from .regua import report as world_ruler

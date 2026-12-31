@@ -127,6 +127,7 @@ Calculado a cada carga e mostrado no fim do ranking:
 - **Quem trocou de liga:** se o ajuste de nível funciona, o score mundo prevê o ano seguinte melhor que o score da liga, e quem sobe de liga cai bem mais no score da liga que no mundo. A tabela mostra a variação média por direção (liga mais forte, parecida, mais fraca, ficou).
 - **Efeito de liga com controle** (`league_effect.py` → `efeito_liga_controle`): diferença em diferenças entre quem trocou e controles pareados que ficaram na liga de origem. Estima o γ da régua liga e o residual da régua mundo, com intervalo. Não altera `league_shift_gamma`.
 - **Força do time por temporada** (`team_effect.py` → `forca_time_temporada`): saldo de gols por jogo, padronizado na liga-temporada. Mede se essa força explica o residual de quem troca de liga. Não altera o score nem γ.
+- **Modelo conjunto** (`joint_model.py` → `modelo_conjunto`): habilidade, liga, time e idade. Mede se a previsão de t+1 supera as réguas atuais. Não altera o score nem γ.
 - **Times:** o elenco de t+1 (peso = minutos em t+1) avaliado pelo score que cada jogador teve em t, contra o saldo de gols por jogo em t+1 padronizado na liga. Comparação: o saldo do próprio time em t, no mesmo grupo de times. Os pesos foram ajustados com saldos passados, então há um pouco de vazamento.
 
 ### Jogo a jogo (`018_matches.sql`, `matches.py`)
