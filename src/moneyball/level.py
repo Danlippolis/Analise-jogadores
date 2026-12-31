@@ -11,8 +11,10 @@ ficou naquele ano. Um pico de uma temporada (ou de 1.000 minutos) empata com que
 3. a idade: a variação média de σ' de uma temporada para a seguinte, por faixa de 2 anos (de quem jogou 900+
    minutos nas duas). Uma temporada antiga é trazida para hoje com essa variação;
 4. por função: as últimas três temporadas naquela função, com peso minutos/900 × d^(anos atrás); o que ele fez
-   em outras funções entra com peso ρ; puxadas para a média da função na liga (peso k):
-   nível = (Σ peso × σ' + k × média) / (Σ peso + k). Quem jogou em duas funções na temporada tem um nível em cada;
+   em outras funções entra com peso ρ; puxadas para a média MUNDO da função (peso k, maior quando há poucos
+   minutos na função na temporada atual): nível = (Σ peso × σ' + k × média) / (Σ peso + k). A escala do nível
+   é σ mundo, então a puxada usa a média mundo, não a da liga. Quem jogou em duas funções na temporada tem um
+   nível em cada;
 5. os jogos de copa nacional (cup.py), na função principal da temporada, com o peso que melhor prevê a temporada
    seguinte. Tudo acima (β, idade, médias, d, k, ρ e as réguas) é calculado sem a copa: quem não a jogou tem
    exatamente o mesmo nível de antes.
@@ -32,6 +34,7 @@ from collections import defaultdict
 import psycopg
 
 from . import cup
+from .metrics import adaptive_k
 
 log = logging.getLogger(__name__)
 K_LOGIT = 1.7017
@@ -216,10 +219,11 @@ def compute(conn: psycopg.Connection) -> dict:
             tr_acc[band(o["age"])].append((nx["s1"] - o["s1"], min(o["min"], nx["min"])))
     trend = {b: _wmean(v) for b, v in tr_acc.items() if len(v) >= 30}
     tr = lambda age: trend.get(band(age), 0.0) if age is not None else 0.0
-    # média de cada função na liga (puxada)
+    # média mundo de cada função (puxada): o nível está em σ mundo, então a média da liga puxaria
+    # quem tem poucos minutos para o patamar da Série B e inflava a comparação ano a ano
     pm = defaultdict(list)
     for (pid, season, role), o in obs.items():
-        pm[(o["comp"], season, role)].append((o["s1"], o["min"]))
+        pm[(season, role)].append((o["s1"], o["min"]))
     prior = {k: _wmean(v) for k, v in pm.items()}
     roles_of = defaultdict(lambda: defaultdict(dict))   # jogador -> temporada -> função -> obs
     for (pid, season, role), o in obs.items():
@@ -261,10 +265,12 @@ def compute(conn: psycopg.Connection) -> dict:
                     mins += o["min"]
                     if back == 0:
                         w_t = w
-        mu = prior.get((season_info[(pid, t)]["comp"], t, role))
+        mu = prior.get((t, role))
         if mu is None:
             mu = 0.0
-        return (num + k * mu) / (den + k), used, mins, w_t / (den + k)
+        mins_now = (hist.get(t, {}).get(role) or {}).get("min") or 0
+        k_eff = adaptive_k(k, mins_now)
+        return (num + k_eff * mu) / (den + k_eff), used, mins, w_t / (den + k_eff)
 
     # d, k e ρ: os que melhor preveem a temporada seguinte na mesma função (900+ min nela)
     targets = [(pid, t, role) for (pid, t, role) in obs

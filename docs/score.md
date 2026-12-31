@@ -2,8 +2,8 @@
 
 O site mostra dois números:
 
-- **Nível**: o quanto o jogador é bom na função, com o histórico das três últimas temporadas, nas réguas liga, país e mundo (seções 1 a 5). É o score principal do perfil; no ranking, o nível mundo aparece só como selo ao lado do jogador.
-- **Desempenho na temporada**: o quanto ele jogou bem só naquela temporada e naquela competição, contra os da mesma função nela (seção 4, régua da liga). Não usa o histórico nem o nível das outras ligas. É a base do ranking (# e ordenação).
+- **Nível**: o quanto o jogador é bom na função, com o histórico das três últimas temporadas, nas réguas liga, país e mundo (seções 1 a 5). É o score principal do perfil; no ranking, o nível mundo aparece só como selo ao lado do jogador. A régua **liga** compara só com os da mesma função naquela competição.
+- **Desempenho na temporada**: o quanto ele jogou bem só naquela temporada e naquela competição, contra os da mesma função nela (seção 4, régua da liga). Não usa o histórico nem o nível das outras ligas. É a base do ranking (# e ordenação). Um 97 de desempenho na Série B **não** é o mesmo que 97 no mundo.
 
 O resto deste documento usa "score" para o que vale para os dois.
 
@@ -28,7 +28,9 @@ Antes de comparar, cada métrica é tratada (`mart.player_metric`):
 1. **Posse.** Métricas defensivas são ajustadas pela posse do time, porque quem defende mais tem mais chance de desarmar.
 2. **Banco.** Quem entra muito do banco joga contra adversários cansados. O fator de cada métrica é medido nos dados (`metric_bench_factor`).
 3. **Puxada para a média.** Com poucos minutos, a métrica é puxada para a média da função na liga. A força da puxada de cada métrica vem de quanto ela se repete entre metades da temporada (`metric_shrink`).
-4. **Nível da liga.** Para as réguas país e mundo, o valor é multiplicado pela força da liga. A força é medida com jogadores que trocaram de liga: quanto a produção deles muda, já descontada a variação esperada para a idade (`calibrate.py`). Só uma parte dessa força entra no score (escala λ), a que deixa o score de quem troca de liga, em média, igual antes e depois. Hoje λ = 0,36. Força usada contra o Brasileirão Série A: Premier League 1,07, La Liga 1,03, Serie A 1,03, Ligue 1 1,02, Série B 0,98.
+4. **Nível da liga.** Para as réguas país e mundo, o valor é multiplicado pela força da liga. A força é medida com jogadores que trocaram de liga: quanto a produção deles muda, já descontada a variação esperada para a idade (`calibrate.py`). O nível completo mistura o medido com o prior da Opta: θ = (n·θ_medido + n0·θ_Opta)/(n + n0). O n0 sai de uma grade (40, 80, …, 240): fica o que melhor faz o score mundo de t prever o de t+1 entre quem trocou de liga. Quem sai da Série B costuma vir de temporada acima da média (no `data.json` de 30/12/2026, G+A/90 0,215 contra 0,179 de quem ficou; 49 contra 172 jogadores com 900+ min em 2025), então o medido da Série B (0,968) fica perto demais da Série A e o prior (0,853) segura o viés.
+   Só uma parte dessa força entra no score. Há **dois λ**, cada um medido para o score mundo daquele grupo, em quem troca de liga, não saltar: **ataque** (gols, G+A, finalizações, xG, passes decisivos, dribles, faltas sofridas e criação da PitchAPI) e **passe/ações defensivas**. Um λ único (~0,37 no dado publicado) descontava pouco o ataque da Série B (força usada 0,98) e inflava o topo com perfil de finalizador. Os valores atuais ficam em `etl.setting` (`level_scale_attack`, `level_scale_other`, `movers_prior`) e são remedidos a cada carga.
+5. **Gols misturados com npxG.** No score, gols sem pênalti, G+A e conversão usam (1 − α)·gols + α·npxG quando os jogos com finalização cobrem 80%+ dos minutos. A tabela continua mostrando os gols reais. α sai da grade 0; 0,05; …; 1 pelo menor erro ao prever o G+A/90 da temporada seguinte. No `data.json` publicado, 792 pares com 900+ min em 2025 e 2026: α = 0,60 (MSE 0,0276 contra 0,0299 só com gols); o npxG sozinho prevê os gols de t+1 melhor que os gols (correlação 0,75 contra 0,68). Sem xG, ficam os gols.
 
 ## 2. De métrica para pontos
 
@@ -69,12 +71,14 @@ A média dos pontos vira 0 a 100 pela distribuição normal dos scores da mesma 
 
 O score de uma temporada só diz quão bem ele jogou naquele ano. Um pico de 1.000 minutos empataria com quem faz isso todo ano. Por isso o score mostrado é o **nível** (`level.py`). Para cada função e temporada:
 
-1. **Últimas três temporadas na função:** pega o score mundo de cada uma, em σ. O que ele fez em outras funções entra com peso ρ = 0,5.
+1. **Últimas três temporadas na função:** pega o score mundo de cada uma, em σ. O que ele fez em outras funções entra com peso ρ (hoje 0,5; remedido a cada carga).
 2. **Força dos adversários:** cada temporada é corrigida pela força média dos adversários que ele enfrentou. A força é o saldo de xG por jogo do adversário, padronizado na liga, e o efeito é medido nos dados: −1,40 σ por desvio de força acima da média da liga.
 3. **Idade:** temporadas antigas são trazidas para o ano atual com a variação típica da idade. São +0,38 σ por ano até os 18 anos, +0,15 entre 19 e 20, perto de zero entre 23 e 28 e −0,11 depois dos 31.
-4. **Peso e puxada:** cada temporada pesa pelos minutos (minutos/900; hoje sem desconto por antiguidade). O resultado é puxado para a média da função na liga com peso k = 2, ou seja, o peso de duas temporadas cheias.
-5. **Calibragem:** os parâmetros (desconto por antiguidade, k e ρ) são os que melhor preveem a temporada seguinte na mesma função, usando só o que se sabia até ali.
+4. **Peso e puxada:** cada temporada pesa pelos minutos (minutos/900; hoje sem desconto por antiguidade). O resultado é puxado para a **média mundo da função** (a escala do nível é σ mundo). Com menos de 900 min na função na temporada atual, k cresce na proporção 900/min, até 3k. k base continua o que melhor prevê a temporada seguinte (no dado publicado, k = 2).
+5. **Calibragem:** os parâmetros (desconto por antiguidade, k e ρ) são os que melhor preveem a temporada seguinte na mesma função, usando só o que se sabia até ali. ρ = 0,5 permanece enquanto os dados não apontarem outro valor da grade.
 6. **Réguas:** o nível vira 0 a 100 nas réguas da liga, do país e do mundo, contra quem tem 900+ minutos naquela função.
+
+O “+X vs ano anterior” no perfil compara o nível na função em vista. Ao lado aparecem os minutos naquela função nos dois anos; se a função principal mudou (ex.: ponta em 2025, meia central em 2026), a página avisa.
 
 No site, o perfil abre na função principal; o seletor troca tudo (score, liga, país, mundo e o gráfico por temporada) para outra função ou para o combinado (média das funções pelos minutos).
 
@@ -126,7 +130,7 @@ Correlação: 0 = nenhuma relação, 1 = perfeita.
 ## 7. Limites conhecidos
 
 - **Pouca história da PitchAPI:** são só duas temporadas no plano grátis. A escolha das métricas avançadas pode mudar a cada carga, e as temporadas de 2022 a 2024 não têm essas métricas.
-- **Seleção de quem troca de liga:** quem sai do Brasil costuma ter feito uma temporada acima do normal, e a queda no ano seguinte pode ser volta à média e não liga mais difícil. A idade já é descontada; esse efeito não.
+- **Seleção de quem troca de liga:** quem sai do Brasil costuma ter feito uma temporada acima do normal, e a queda no ano seguinte pode ser volta à média e não liga mais difícil. A idade já é descontada; o n0 maior dá mais peso ao prior da Opta para segurar o restante.
 - **Começo dos dados:** em 2022 o nível usa uma temporada só, porque os dados começam nesse ano.
 - **Função por jogo:** nos jogos em que o jogador entrou do banco, a escalação não diz a casa, então eles contam na função principal.
 
@@ -136,9 +140,10 @@ Correlação: 0 = nenhuma relação, 1 = perfeita.
 |---|---|
 | Métricas e tratamento | `db/migrations/031_score_points.sql` (definição atual de `mart.player_metric`) |
 | Nível da liga | `src/moneyball/calibrate.py` |
+| Gols misturados com xG | `src/moneyball/xgblend.py` |
 | Pesos e testes de métricas | `src/moneyball/weights.py` |
 | Score por função | `src/moneyball/roles_split.py` |
 | Nível (histórico) | `src/moneyball/level.py` |
 | Copa no nível | `src/moneyball/cup.py`, `etl.setting` `cup_weight_fixed` |
 | Checagens | `src/moneyball/predict.py`, `level.py`, `value.py` → `mart.predictive_check` |
-| Chaves de configuração | `etl.setting`: `score_method`, `min_minutes`, `score_min_minutes`, `role_blend`, `level_fit` (resultado do ajuste do nível), `adv_test` (resultado do teste da PitchAPI) |
+| Chaves de configuração | `etl.setting`: `score_method`, `min_minutes`, `score_min_minutes`, `role_blend`, `level_fit` (resultado do ajuste do nível), `level_scale_attack`, `level_scale_other`, `movers_prior`, `goals_xg_share`, `adv_test` (resultado do teste da PitchAPI) |
