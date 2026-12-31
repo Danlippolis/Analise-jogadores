@@ -32,7 +32,7 @@ Antes de comparar, cada métrica é tratada (`mart.player_metric`):
    Só uma parte dessa força entra no score: dois λ, ataque e passe/ações defensivas, cada um medido para o score mundo daquele grupo não saltar em quem troca de liga. **O λ não pode achatar o prior.** A força usada fica a ±`league_prior_band` (5%) do prior Opta. Na Série B, prior 0,853, a faixa é 0,810–0,896.
    O repositório só tem o Opta de **jul/2026** (`009`, `011`). Não há prior por temporada; todas as temporadas usam esse valor.
    Volume defensivo (desarmes, interceptações, recuperações, bloqueios, cortes) **não** é multiplicado pela força da liga (`league_scale_defensive` = 0). Em 2025–2026, a correlação entre o prior da liga e a média de desarmes de volante é +0,66: ligas mais fortes desarmam mais, não menos. Multiplicar a Série B por 0,853 abriria um vão maior que o observado.
-   Além do fator nas métricas, o nível recebe γ·ln(prior Opta de jul/2026), com γ ≥ 0. Liga abaixo da referência nunca ganha bônus; Premier League, La Liga e as outras acima de 1 sobem. O padrão provisório é γ = 2, o segundo valor da tabela de sensibilidade; o valor final será escolhido pelo Danilo. O viés de quem troca de liga fica só como diagnóstico em `predictive` (`vies_troca_liga`): essa amostra é selecionada e não escolhe γ.
+   Além do fator nas métricas, o nível recebe γ·ln(prior Opta de jul/2026), com γ ≥ 0. Liga abaixo da referência nunca ganha bônus; Premier League, La Liga e as outras acima de 1 sobem. O padrão provisório é γ = 2, o segundo valor da tabela de sensibilidade; o valor final será escolhido pelo Danilo. O viés de quem troca de liga fica só como diagnóstico em `predictive` (`vies_troca_liga`): essa amostra é selecionada e não escolhe γ. O efeito com grupo de controle (`efeito_liga_controle`, seção 5e) estima o vão e grava uma proposta; também não altera `league_shift_gamma`.
    A multiplicação das métricas ofensivas e de passe pela força da liga **continua**, junto com o deslocamento. A multiplicação coloca o score de uma temporada na régua mundo. O deslocamento corrige o nível histórico, que a multiplicação sozinha ainda deixava alto na Série B. Os dois se somam; γ menor evita contar o vão duas vezes com força total. O Danilo escolhe γ com essa soma em mente.
 5. **Gols misturados com npxG.** No score, gols sem pênalti, G+A e conversão usam (1 − α)·gols + α·npxG quando os jogos com finalização cobrem 80%+ dos minutos. A tabela continua mostrando os gols reais. α sai da grade 0; 0,05; …; 1 pelo menor erro ao prever o G+A/90 da temporada seguinte. No `data.json` publicado, 792 pares com 900+ min em 2025 e 2026: α = 0,60 (MSE 0,0276 contra 0,0299 só com gols); o npxG sozinho prevê os gols de t+1 melhor que os gols (correlação 0,75 contra 0,68). Sem xG, ficam os gols.
 
@@ -81,7 +81,7 @@ O score de uma temporada só diz quão bem ele jogou naquele ano. Um pico de 1.0
 3. **Idade:** temporadas antigas são trazidas para o ano atual com a variação típica da idade. São +0,38 σ por ano até os 18 anos, +0,15 entre 19 e 20, perto de zero entre 23 e 28 e −0,11 depois dos 31.
 4. **Peso e puxada:** cada temporada pesa pelos minutos (minutos/900). O resultado é puxado para a **média da função na liga do jogador**, já em σ mundo (o score da temporada traz o ajuste de força). Puxar para a média mundo favorecia quem joga numa liga abaixo dela. Com menos de 900 min na função, k cresce na proporção 900/min, até 3k. No dado de 31/12/2026, k = 1,5 e ρ tinha ido a 1,0; o teto de ρ volta a 0,5.
 5. **Calibragem:** os parâmetros (desconto por antiguidade, k e ρ) são os que melhor preveem a temporada seguinte na mesma função, usando só o que se sabia até ali. ρ = 0,5 permanece enquanto os dados não apontarem outro valor da grade.
-6. **Deslocamento da liga:** depois da puxada, o nível soma γ·ln(prior Opta de jul/2026), com γ ≥ 0. Na Série B, prior 0,853, o deslocamento é negativo. Na Premier League, prior 1,098, é positivo. O padrão provisório é γ = 2; o Danilo escolhe o valor final. O viés de quem troca de liga aparece em `predictive` só como diagnóstico, porque essa amostra é selecionada.
+6. **Deslocamento da liga:** depois da puxada, o nível soma γ·ln(prior Opta de jul/2026), com γ ≥ 0. Na Série B, prior 0,853, o deslocamento é negativo. Na Premier League, prior 1,098, é positivo. O padrão provisório é γ = 2; o Danilo escolhe o valor final. O viés de quem troca de liga aparece em `predictive` só como diagnóstico, porque essa amostra é selecionada. A proposta medida com controles fica em `league_shift_gamma_hat` e não substitui o γ em uso.
 7. **Réguas:** o nível vira 0 a 100 nas réguas da liga, do país e do mundo, contra quem tem 900+ minutos naquela função.
 
 O “+X vs ano anterior” no perfil compara o nível na função em vista. Ao lado aparecem os minutos naquela função nos dois anos; se a função principal mudou (ex.: ponta em 2025, meia central em 2026), a página avisa.
@@ -134,6 +134,18 @@ Um componente de construção (passes progressivos e xG na construção) ficou m
 
 `regua.py` compara, em cada temporada, o nível mundo de quem trocou de liga com o score na liga nova, separado em subiu, desceu e mesmo nível. Quem troca é amostra selecionada. O relatório diz se γ = 2 parece alto ou baixo e sugere revisão. Não altera γ, e γ continua ≥ 0. O workflow `regua-anual.yml` gera o relatório sem mudar parâmetro.
 
+## 5e. Efeito de liga com grupo de controle
+
+`league_effect.py` mede o vão de liga corrigindo a volta à média. Entram jogadores de linha com 450+ minutos em t e em t+1, na mesma função. Quem mudou de função fica de fora da conta principal e entra só na sensibilidade. Goleiro fica de fora.
+
+O controle é quem ficou na liga de origem. O pareamento exige a mesma temporada, a mesma liga de origem e a mesma função; depois pega até 3 vizinhos mais próximos em σ do score da liga, σ do nível sem o deslocamento γ, idade e minutos, com cáliper de 0,40 σ e 5 anos. Propensity score não é o método principal: o destino tem várias ligas, e um modelo errado da chance de sair esconderia desbalanceamento. Os estratos exatos já separam ano, liga e função.
+
+O efeito é a diferença em diferenças do score da temporada, em σ (`ln(s/(100−s))/1,7017`), não na escala 0–100. A régua liga mede a posição relativa. A régua mundo mede o que ainda salta no score que alimenta o nível. Um γ sai da regressão −DiD = γ·Δln(prior Opta), com intervalo por bootstrap do jogador. O γ da régua liga é o vão bruto. O γ residual da régua mundo é o que o deslocamento do nível ainda teria de corrigir. Se o residual for negativo, a proposta fica em 0, porque γ continua ≥ 0. Nada disso grava `league_shift_gamma`.
+
+No `data.json` publicado de 31/12/2026, com 450+ min e mesma função: 576 trocadores, 515 pareados, 61 sem controle. Sem controle, o γ da régua liga sai 5,27. Com controle, 3,89 (IC 95% 3,12–4,69). Subir de liga: DiD −0,55 σ. Descer: +0,50 σ. Mesmo nível: +0,10 σ, intervalo cruza zero. Placebo com falsos trocadores: −0,004 σ. Série A↔B tem amostra grande (119 e 107). Os pares Brasil↔Europa têm menos de 10 jogadores cada. A relação com Δln(prior) é razoavelmente linear nos pares com 15+ jogadores (correlação 0,91).
+
+O residual da régua mundo tem o sinal contrário: quem sobe ganha 0,35 σ no score mundo depois do controle, e quem desce perde 0,48 σ. O γ residual sai −3,69 (IC −4,26 a −3,08). A proposta para o deslocamento do nível é γ = 0. O γ = 2 em uso não é alterado por este diagnóstico. Esses números são estimativa sobre o arquivo publicado, não uma carga nova.
+
 ## 6. Validação
 
 | Teste | Score | Comparação |
@@ -161,7 +173,7 @@ Correlação: 0 = nenhuma relação, 1 = perfeita.
 ## 7. Limites conhecidos
 
 - **Pouca história da PitchAPI:** são só duas temporadas no plano grátis. A escolha das métricas avançadas pode mudar a cada carga, e as temporadas de 2022 a 2024 não têm essas métricas.
-- **Seleção de quem troca de liga:** quem sai do Brasil costuma ter feito uma temporada acima do normal, e a queda no ano seguinte pode ser volta à média e não liga mais difícil. A idade já é descontada; o n0 maior dá mais peso ao prior da Opta para segurar o restante.
+- **Seleção de quem troca de liga:** quem sai do Brasil costuma ter feito uma temporada acima do normal, e a queda no ano seguinte pode ser volta à média e não liga mais difícil. O grupo de controle da seção 5e desconta essa volta na média dos pareados. Os pares Brasil↔Europa continuam pequenos. A idade já é descontada; o n0 maior dá mais peso ao prior da Opta.
 - **Começo dos dados:** em 2022 o nível usa uma temporada só, porque os dados começam nesse ano.
 - **Função por jogo:** nos jogos em que o jogador entrou do banco, a escalação não diz a casa, então eles contam na função principal.
 
@@ -176,5 +188,6 @@ Correlação: 0 = nenhuma relação, 1 = perfeita.
 | Score por função | `src/moneyball/roles_split.py` |
 | Nível (histórico) | `src/moneyball/level.py` |
 | Copa no nível | `src/moneyball/cup.py`, `etl.setting` `cup_weight_fixed` |
-| Checagens | `src/moneyball/predict.py`, `level.py`, `value.py` → `mart.predictive_check` |
-| Chaves de configuração | `etl.setting`: `score_method`, `min_minutes`, `score_min_minutes`, `role_blend`, `level_fit` (resultado do ajuste do nível), `level_scale_attack`, `level_scale_other`, `movers_prior`, `goals_xg_share`, `adv_test` (resultado do teste da PitchAPI) |
+| Checagens | `src/moneyball/predict.py`, `level.py`, `league_effect.py`, `value.py` → `mart.predictive_check` |
+| Efeito de liga com controle | `src/moneyball/league_effect.py` → `predictive` `efeito_liga_controle`; proposta em `league_shift_gamma_hat` |
+| Chaves de configuração | `etl.setting`: `score_method`, `min_minutes`, `score_min_minutes`, `role_blend`, `level_fit` (resultado do ajuste do nível), `level_scale_attack`, `level_scale_other`, `movers_prior`, `goals_xg_share`, `league_shift_gamma`, `league_shift_gamma_hat` (proposta, não usada no nível), `adv_test` (resultado do teste da PitchAPI) |

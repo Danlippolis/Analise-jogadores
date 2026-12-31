@@ -155,6 +155,8 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     value_for_production(conn)   # depois das checagens: grava a dele em mart.predictive_check
     from .level import compute as player_level
     player_level(conn)           # nível do jogador: junta temporadas; também grava sua checagem
+    from .league_effect import compute as league_effect
+    league_effect(conn)          # efeito de liga com controle; não altera γ
     from .uncertainty import compute as score_interval
     score_interval(conn)         # faixa de 80% do score e do nível
     from .regua import report as world_ruler
