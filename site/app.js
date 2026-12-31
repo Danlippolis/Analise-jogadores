@@ -347,7 +347,7 @@
       { k: 'name', l: 'Jogador', cls: 'l', get: function (p) { return p.name.toLowerCase(); }, dir: 1 },
       { k: 'age', l: 'Idade', get: function (p) { return p.age; }, dir: 1 },
       { k: 'mins', l: 'Min', get: function (p) { return p.mins; } },
-      { k: 'perf', l: 'Desempenho', title: 'Desempenho: o quanto ele jogou bem só nesta temporada e nesta competição, contra os da mesma função nela (0 a 100; 50 = média)', get: perf }
+      { k: 'perf', l: 'Desempenho', title: 'Desempenho: comparação nesta competição, só nesta temporada, contra os da mesma função nela (0 a 100; 50 = média). Não é o nível mundo.', get: perf }
     ];
     if (C.hasWage) cols.push({ k: 'wage', l: 'Salário/ano', get: function (p) { return p.wage; } });
     if (C.hasValue) {
@@ -475,7 +475,8 @@
     if (c.ext === '71') return t + ' (referência).';
     if (fin(c.prior)) t += ' · Opta: ' + NF[2].format(c.prior);
     if (fin(c.measured)) t += ' · medido com ' + c.movers + ' jogadores que trocaram de liga: ' + NF[2].format(c.measured);
-    if (fin(c.full) && Math.abs(c.full - c.strength) > 0.005) t += ' · diferença de produção ' + NF[2].format(c.full) + ', da qual o score usa ' + NF[0].format(100 * (D.settings.levelScale || 0)) + '% (o resto não se repete no score de quem troca de liga)';
+    if (fin(c.full) && Math.abs(c.full - c.strength) > 0.005) t += ' · diferença de produção ' + NF[2].format(c.full) + ', da qual o score usa ' + NF[0].format(100 * (D.settings.levelScaleAttack || D.settings.levelScale || 0)) + '% no ataque e ' + NF[0].format(100 * (D.settings.levelScaleOther || D.settings.levelScale || 0)) + '% no passe e nas ações defensivas (o resto não se repete no score de quem troca de liga)';
+    if (fin(c.attack) && fin(c.other) && Math.abs(c.attack - c.other) > 0.005) t += ' · ataque ' + NF[2].format(c.attack) + ', passe/defesa ' + NF[2].format(c.other);
     return t + '.';
   }
   function countryLabel(k) { var c = COUNTRY[k]; return c ? c[1] + ' ' + c[0] : (k || 'Sem país'); }
@@ -688,10 +689,9 @@
         '<br><span class="view">' + (pv._view === 'all' ? 'combinado (funções pelos minutos)' : 'como ' + esc(roleName.toLowerCase()) + (pv._matches ? ' · ' + pv._matches + ' jogos nela' : '')) + '</span></div>' +
       '<div class="big">' + (fin(sc) ? NF[0].format(sc) : '—') +
         (sig(sc) != null ? '<small class="bigsig" title="Desvios-padrão acima da média dos da mesma função nesta régua; separam o topo, onde os scores se juntam perto de 100">' + sigTxt(sc) + '</small>' : '') + '</div>' +
-      '<div class="d">' + (fin(sc) ? (fin(pv.scoreCountry) ? 'País <b>' + NF[0].format(pv.scoreCountry) + '</b> · ' : '') + (fin(pv.score) ? 'Liga <b>' + NF[0].format(pv.score) + '</b>' : '') + '<br>' +
-        (fin(perf(pv)) ? '<span title="Só esta temporada, nesta competição, contra os da mesma função nela">Desempenho na temporada <b>' + NF[0].format(perf(pv)) + '</b></span><br>' : '') +
-
-        (delta != null ? (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0] : '')
+      '<div class="d">' + (fin(sc) ? (fin(pv.scoreCountry) ? 'País <b>' + NF[0].format(pv.scoreCountry) + '</b> · ' : '') + (fin(pv.score) ? '<span title="Nível na régua da liga: contra os da mesma função nesta competição, não no mundo">Liga <b>' + NF[0].format(pv.score) + '</b> <small>na liga</small></span>' : '') + '<br>' +
+        (fin(perf(pv)) ? '<span title="Só esta temporada, nesta competição, contra os da mesma função nela. Não usa o nível das outras ligas.">Desempenho na temporada <b>' + NF[0].format(perf(pv)) + '</b> <small>comparação nesta competição</small></span><br>' : '') +
+        deltaLine(p, pv, prev, delta)
         : 'sem score: menos de ' + D.settings.scoreMinMinutes + ' min') + '</div></div>';
   }
 
@@ -701,6 +701,36 @@
     { k: 'own', j: 2, cls: 'hist-own', color: 'var(--muted)', label: 'Liga' }
   ];
   // score por temporada na função escolhida no seletor (D.hr); no combinado, as funções de cada temporada pelos minutos
+  function roleMins(p, season, role) {
+    var hr = D.hr && D.hr[p.id] && D.hr[p.id][role];
+    if (hr) {
+      var row = hr.filter(function (x) { return x[0] === season; })[0];
+      if (row && fin(row[4])) return row[4];
+    }
+    var h = (D.hist[p.id] || []).filter(function (x) { return x[0] === season; })[0];
+    return h && h[4] === role ? h[3] : null;
+  }
+  function deltaLine(p, pv, prev, delta) {
+    if (delta == null || !prev) return '';
+    var view = pv._view && pv._view !== 'all' ? pv._view : (pv.group || p.group);
+    var minsNow = (p.rl && p.rl[view] && fin(p.rl[view][3])) ? p.rl[view][3] : roleMins(p, p.season, view);
+    var minsPrev = roleMins(p, prev[0], view);
+    var roleName = (ROLE[view] || view || '').toLowerCase();
+    var txt = (Math.abs(delta) < 0.5 ? '= ' : '<span class="' + (delta > 0 ? 'up' : 'down') + '">' + (delta > 0 ? '▲ +' : '▼ ') + NF[0].format(delta) + '</span> ') + 'vs ' + prev[0];
+    if (fin(minsNow)) txt += ' · ' + NF[0].format(minsNow) + ' min como ' + esc(roleName);
+    if (fin(minsPrev)) txt += ' (' + prev[0] + ': ' + NF[0].format(minsPrev) + ' min)';
+    var raw = (D.hist[p.id] || []).slice().sort(function (a, b) { return a[0] - b[0]; });
+    var prevRaw = raw.filter(function (h) { return h[0] === prev[0]; })[0];
+    var nowRaw = raw.filter(function (h) { return h[0] === p.season; })[0];
+    var mainNow = (nowRaw && nowRaw[4]) || p.group, mainPrev = prevRaw && prevRaw[4];
+    if (mainPrev && mainNow && mainPrev !== mainNow) {
+      txt += '<br><span class="tag role-shift" title="A função principal da temporada anterior era outra: o salto compara o nível na função atual, com os minutos que ele teve nela em cada ano.">função principal mudou: ' +
+        esc((ROLE[mainPrev] || mainPrev).toLowerCase()) + ' em ' + prev[0] + ' → ' + esc((ROLE[mainNow] || mainNow).toLowerCase()) + ' em ' + p.season + '</span>';
+    } else if (fin(minsPrev) && minsPrev < 900) {
+      txt += '<br><span class="tag role-shift" title="Com menos de 900 min na função, o nível daquele ano é puxado para a média mundo da função.">poucos minutos na função em ' + prev[0] + '</span>';
+    }
+    return txt;
+  }
   function histFor(p, pv) {
     var base = (D.hist[p.id] || []).slice().sort(function (a, b) { return a[0] - b[0]; });
     var hr = D.hr && D.hr[p.id], view = pv && pv._view;
@@ -915,7 +945,7 @@
       return (MET[k] && MET[k].dir < 0) ? Math.min.apply(null, vs) : Math.max.apply(null, vs);
     };
     var perfRow = function () {
-      return '<tr class="sc-row"><td class="l" title="Só aquela temporada, naquela competição, contra os da mesma função nela"><b>Desempenho</b></td>' + cols.map(function (c) { var v = perf(c); return '<td><b>' + (fin(v) ? NF[0].format(v) + (small(c) ? '*' : '') : '—') + '</b></td>'; }).join('') + '</tr>';
+      return '<tr class="sc-row"><td class="l" title="Só aquela temporada, naquela competição, contra os da mesma função nela. Comparação dentro da liga, sem o nível das outras."><b>Desempenho</b> <small>na liga</small></td>' + cols.map(function (c) { var v = perf(c); return '<td><b>' + (fin(v) ? NF[0].format(v) + (small(c) ? '*' : '') : '—') + '</b></td>'; }).join('') + '</tr>';
     };
     var scoreRow = function (k, l) {
       return '<tr class="sc-row"><td class="l"><b>' + l + '</b></td>' + cols.map(function (c) { return '<td><b>' + (fin(c[k]) ? NF[0].format(c[k]) + (small(c) ? '*' : '') : '—') + '</b></td>'; }).join('') + '</tr>';
@@ -1053,7 +1083,7 @@
       var h = '<h3 class="t-group">' + esc(GROUPS[g] || g) + ' <small>' + rows.length + '</small></h3><div class="table-wrap"><table class="rank team">' +
         '<thead><tr>' + th('name', 'Jogador', '', 'l') + th('age', 'Idade') + th('apps', 'Jogos', 'Jogos por este time na competição') +
         th('mins', 'Min', 'Minutos por este time na competição') + th('gls', 'G', 'Gols por este time') + th('ast', 'A', 'Assistências por este time') +
-        th('score', 'Liga', 'Nível liga: contra os da mesma função nesta competição') + th('scoreCountry', 'País', 'Nível país') + th('scoreAdj', 'Mundo', 'Nível mundo') +
+        th('score', 'Liga', 'Nível liga: comparação nesta competição, contra os da mesma função nela') + th('scoreCountry', 'País', 'Nível país') + th('scoreAdj', 'Mundo', 'Nível mundo') +
         (p90 ? mks.map(function (k) { return th('m:' + k, short(k), label(k) + ' na competição' + (MET[k] && MET[k].dir < 0 ? ' (menos é melhor)' : '') + '. Cor: percentil na liga, entre os da mesma função', 'sk'); }).join('')
              : sks.map(function (s) { return th('sk:' + s.key, s.label, s.label + ': percentil no mundo, com o nível de cada liga (' + s.metrics.map(label).join(', ') + ')', 'sk'); }).join('')) +
         '</tr></thead><tbody>';

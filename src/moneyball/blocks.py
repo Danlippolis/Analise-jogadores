@@ -13,6 +13,7 @@ from typing import Callable, Iterable
 
 import psycopg
 
+from .metrics import apply_strength, league_strength
 from .shrink import GK_METRICS, MATCH_METRICS, PADJ
 
 COLS = ("goals", "pen_scored", "assists", "shots", "shots_on", "key_passes", "passes", "tackles", "interceptions",
@@ -35,7 +36,9 @@ class Scorer:
             self.weights[prof][metric] = w
         self.kind = {m: (d, k) for m, d, k in conn.execute("SELECT metric, direction, kind FROM mart.metric_def")}
         self.bench = dict(conn.execute("SELECT metric, factor::float FROM mart.metric_bench_factor"))
-        self.strength = dict(conn.execute("SELECT competition_id, strength::float FROM mart.competition_level"))
+        self.strength = {cid: (float(a), float(o)) for cid, a, o in conn.execute(
+            """SELECT competition_id, coalesce(strength_attack, strength)::float,
+                      coalesce(strength_other, strength)::float FROM mart.competition_level""")}
         self.curve = {(s, g): (mu, sd) for s, g, mu, sd in conn.execute(
             "SELECT DISTINCT season, position_group, raw_mu::float, raw_sd::float FROM mart.player_score_adj")}
         self.ref = {(s, g, m): (mu, sd) for s, g, m, mu, sd in conn.execute(
@@ -80,7 +83,7 @@ class Scorer:
         """σ no mundo da temporada (values troca o valor tratado de algumas métricas)."""
         role, _, ms = self.base[key]
         comp, season = key[1], key[2]
-        s = self.strength.get(comp, 1.0)
+        s_att, s_oth = self.strength.get(comp, (1.0, 1.0))
         num = den = 0.0
         for m, (vm, _, _) in ms.items():
             ref = self.ref.get((season, role, m))
@@ -88,12 +91,7 @@ class Scorer:
                 continue
             v = (values or {}).get(m, vm)
             d, kind = self.kind[m]
-            if kind == "per90":
-                v = v * s if d == 1 else v / s
-            elif kind == "rate":
-                v = v * math.sqrt(s) if d == 1 else v / math.sqrt(s)
-            elif kind != "diff":
-                v = 6 + (v - 6) * s
+            v = apply_strength(v, kind, d, league_strength(m, s_att, s_oth))
             mu, sd = ref
             z = (v * d - mu) / sd if sd > 1e-9 * (abs(mu) + 1) else 0.0
             w = self.weights[role][m]
