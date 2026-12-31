@@ -113,7 +113,7 @@ A diferença de rendimento de um jogador entre jogos grandes e os outros quase n
 
 ## 5b. Faixa de incerteza
 
-O perfil e o ranking mostram o nível mundo com uma faixa de 80%, por exemplo 81 ± 6. No celular o ranking guarda a faixa no título do selo, para não alargar a linha.
+A faixa de 80% continua calculada e publicada em `ci` e `lci`. A página só mostra o "± X" quando `SHOW_CI` em `site/app.js` está ligado. O padrão é `SHOW_CI = false`: perfil e ranking mostram só o número.
 
 A meia-largura é o percentil 80 de |score em t − score em t+1|, por faixa de minutos (300–449, 450–899, 900–1799, 1800+), só com quem ficou na mesma liga. Ela cresce quando a confiabilidade cai, porque a puxada para a média pesa mais. Na régua mundo entra também a incerteza do ajuste de liga: a faixa de 5% do prior Opta e o γ provisório, com erro padrão 1. O nível usa o mesmo método, com o erro do próprio nível.
 

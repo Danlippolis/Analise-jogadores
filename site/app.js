@@ -18,6 +18,8 @@
   // false oculta o nível mundo no site. O cálculo continua no pipeline e no data.json.
   // true reativa o mundo no perfil, no ranking, na pesquisa, nos times e nos gráficos.
   var SHOW_WORLD = false;
+  // false esconde a faixa "± X" do nível e do score. O cálculo e o campo ci continuam no data.json.
+  var SHOW_CI = false;
   try { ui = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch (e) { ui = {}; }
   ui = Object.assign({ hist: { adj: false, ctry: true, own: true }, skRef: { l: true, c: true, w: false }, comp: '', group: 'MID', minMins: 900, ageMax: '', search: '', sel: [], sortKey: 'scoreCountry', sortDir: -1, x: '', y: '', mScale: 'c' }, ui);
   if (!SHOW_WORLD) {
@@ -354,10 +356,10 @@
     return '<td><span class="sb"><span><i style="width:' + v.toFixed(0) + '%"></i></span><b>' + fmt('perf', v) + '</b></span>' + sigCell(v) + '</td>';
   }
   // score geral: o nível mundo, o mesmo número grande do perfil
-  function halfWidth(p) { return levelBand(p); }
+  function halfWidth(p) { return SHOW_CI ? levelBand(p) : null; }
   function pm(v, hw) {
     if (!fin(v)) return '—';
-    return NF[0].format(v) + (fin(hw) ? ' ± ' + NF[0].format(hw) : '');
+    return NF[0].format(v) + (SHOW_CI && fin(hw) ? ' ± ' + NF[0].format(hw) : '');
   }
   function ratingBadge(p) {
     var hw = halfWidth(p), v = mainLevel(p);
@@ -716,7 +718,7 @@
       '<div class="big">' + (fin(sc) ? pm(sc, halfWidth(pv)) : '—') +
         (SHOW_WORLD && sig(sc) != null ? '<small class="bigsig" title="Desvios-padrão acima da média dos da mesma função nesta régua; separam o topo, onde os scores se juntam perto de 100">' + sigTxt(sc) + '</small>' : '') + '</div>' +
       '<div class="d">' + (fin(sc) ? (SHOW_WORLD && fin(pv.scoreCountry) ? 'País <b>' + NF[0].format(pv.scoreCountry) + '</b> · ' : '') + (fin(pv.score) ? '<span title="Nível na liga: contra os da mesma função nesta competição">Nível na liga <b>' + NF[0].format(pv.score) + '</b></span>' : '') + '<br>' +
-        (fin(perf(pv)) ? '<span title="Só esta temporada, nesta competição, contra os da mesma função nela. Não usa o nível das outras ligas. A faixa de 80% vem do erro do ano seguinte.">Desempenho na temporada <b>' + pm(perf(pv), pv.ci && pv.ci[0]) + '</b> <small>comparação nesta competição</small></span><br>' : '') +
+        (fin(perf(pv)) ? '<span title="Só esta temporada, nesta competição, contra os da mesma função nela. Não usa o nível das outras ligas.' + (SHOW_CI ? ' A faixa de 80% vem do erro do ano seguinte.' : '') + '">Desempenho na temporada <b>' + pm(perf(pv), pv.ci && pv.ci[0]) + '</b> <small>comparação nesta competição</small></span><br>' : '') +
         deltaLine(p, pv, prev, delta)
         : 'sem score: menos de ' + D.settings.scoreMinMinutes + ' min') + '</div></div>';
   }
