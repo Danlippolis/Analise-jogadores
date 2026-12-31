@@ -131,6 +131,7 @@ def main(argv: list[str] | None = None) -> None:
     cop.add_argument("--max-requests", type=int, default=int(os.environ.get("MAX_REQUESTS", 90)))
     cop.add_argument("--interval", type=float, default=float(os.environ.get("REQUEST_INTERVAL", 6.5)))
     sub.add_parser("big-games", help="avalia se jogos grandes mereceriam peso maior no score (não muda nada)")
+    sub.add_parser("regua", help="diagnóstico da régua mundo; não altera γ nem outros parâmetros")
 
     exp = sub.add_parser("export", help="gera o JSON da página a partir do mart")
     exp.add_argument("--out", type=Path, default=Path("site/data.json"))
@@ -240,6 +241,10 @@ def main(argv: list[str] | None = None) -> None:
         elif a.cmd == "big-games":
             from .biggames import evaluate
             print(json.dumps(evaluate(conn), ensure_ascii=False, indent=1))
+        elif a.cmd == "regua":
+            from .regua import report as world_ruler
+            db.migrate(conn)
+            print(json.dumps(world_ruler(conn), ensure_ascii=False, indent=1))
         elif a.cmd == "refresh":
             db.migrate(conn)
             print(f"mart recalculado em {db.refresh_mart(conn):.1f} s")

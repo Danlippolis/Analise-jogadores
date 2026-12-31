@@ -145,6 +145,18 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                       minutes_role
                FROM mart.player_level"""):
         lvl_role[(row[0], row[1], row[2])][row[14]] = row
+    unc_season, unc_level = {}, {}
+    for pid, comp, season, role, sh, sw, lh, lw in conn.execute(
+            """SELECT player_id, competition_id, season, role, season_hw, season_hw_world, level_hw, level_hw_world
+               FROM mart.player_uncertainty"""):
+        if role:
+            unc_level.setdefault((pid, comp, season), {})[role] = [
+                None if lh is None else int(round(float(lh))),
+                None if lw is None else int(round(float(lw)))]
+        else:
+            unc_season[(pid, comp, season)] = [
+                None if sh is None else int(round(float(sh))),
+                None if sw is None else int(round(float(sw)))]
     lvl_by = {}
     for key, p in players.items():
         by_role = lvl_role.get(key, {})
@@ -160,6 +172,12 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             p["score"], p["scoreCountry"], p["scoreAdj"] = lv[3], lv[4], lv[5]
             r3 = lambda v, n=3: None if v is None else round(float(v), n)
             p["lv"] = [r3(lv[6], 2), lv[7], lv[8], r3(lv[9]), r3(lv[10]), r3(lv[11]), r3(lv[12]), r3(lv[13], 2)]
+        ci = unc_season.get(key)
+        if ci:
+            p["ci"] = ci
+        lci = unc_level.get(key)
+        if lci:
+            p["lci"] = lci
     # cobertura das métricas avançadas (PitchAPI): [minutos, jogos] dos jogos com análise
     for pid, comp, season, amin, amatch in conn.execute(
             "SELECT player_id, competition_id, season, adv_minutes, adv_matches FROM mart.player_advanced"):

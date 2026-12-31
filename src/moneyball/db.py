@@ -155,6 +155,12 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     value_for_production(conn)   # depois das checagens: grava a dele em mart.predictive_check
     from .level import compute as player_level
     player_level(conn)           # nível do jogador: junta temporadas; também grava sua checagem
+    from .uncertainty import compute as score_interval
+    score_interval(conn)         # faixa de 80% do score e do nível
+    from .regua import report as world_ruler
+    world_ruler(conn)            # diagnóstico da régua mundo; não altera γ
+    from .buildup import evaluate as build_up
+    build_up(conn)               # construção na PitchAPI: avalia e só liga se o parâmetro mandar
     from .traits import run as player_traits
     player_traits(conn)          # características de jogo (descritivas, fora do score)
     took = time.monotonic() - t
