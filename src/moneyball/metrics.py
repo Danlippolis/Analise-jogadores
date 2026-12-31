@@ -15,6 +15,12 @@ ATTACK_METRICS = frozenset({
     "xt90", "passes_box90", "prog_carries90", "carries_final3_90", "xg_buildup90",
 })
 GOAL_METRICS = frozenset({"goals90", "np_goals90", "ga90", "conversion"})
+# Volume defensivo: no dado publicado, ligas mais fortes têm MAIS desarmes e recuperações,
+# não menos. Multiplicar essas métricas pela força Opta (0,853 na Série B) abre um vão maior
+# que o observado. Ficam sem o fator multiplicativo; o vão de liga, se houver, entra no nível.
+DEFENSIVE_VOLUME = frozenset({
+    "tackles90", "interceptions90", "recoveries90", "blocks90", "clearances90",
+})
 XG_COVER = 0.8          # só mistura se os jogos com finalização cobrem 80%+ dos minutos
 FULL = 900.0
 K_CAP = 3.0             # teto da puxada adaptativa (3 × k) quando há poucos minutos na função
@@ -24,8 +30,10 @@ def is_attack(metric: str) -> bool:
     return metric in ATTACK_METRICS
 
 
-def league_strength(metric: str, attack: float, other: float) -> float:
+def league_strength(metric: str, attack: float, other: float, scale_defensive: bool = False) -> float:
     """Força da liga a aplicar nesta métrica (ataque vs passe/ações defensivas)."""
+    if metric in DEFENSIVE_VOLUME and not scale_defensive:
+        return 1.0
     return float(attack if is_attack(metric) else other)
 
 
@@ -35,6 +43,18 @@ def blend_rate(observed: float, expected: float | None, share: float) -> float:
         return observed
     a = min(1.0, max(0.0, float(share)))
     return (1.0 - a) * observed + a * expected
+
+
+def anchor_strength(used: float, prior: float, band: float) -> float:
+    """Mantém a força usada dentro de ±band em torno do prior Opta.
+
+    band = 0,05 → Série B (prior 0,853) fica entre 0,810 e 0,896. Sem isso, um λ baixo
+    achata qualquer prior e a Série B volta para perto de 1,0.
+    """
+    if prior <= 0 or band < 0:
+        return used
+    lo, hi = prior / (1.0 + band), prior * (1.0 + band)
+    return min(hi, max(lo, used))
 
 
 def mix_theta(n: int, theta_meas: float | None, n0: float, theta_prior: float) -> float:

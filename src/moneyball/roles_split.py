@@ -111,7 +111,8 @@ def _add(t: dict, row: dict) -> None:
 def _settings(conn) -> dict:
     s = dict(conn.execute("SELECT key, value FROM etl.setting").fetchall())
     return {"chunk_min": float(s.get("role_chunk_min_minutes", 90)), "min_other": float(s.get("role_split_min_other", 180)),
-            "k_min": float(s.get("shrink_minutes", 600)), "k_att": float(s.get("shrink_attempts", 50))}
+            "k_min": float(s.get("shrink_minutes", 600)), "k_att": float(s.get("shrink_attempts", 50)),
+            "scale_defensive": s.get("league_scale_defensive", "0") == "1"}
 
 
 class Ref:
@@ -352,7 +353,7 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
                     continue
                 pct_l[metric] = pct(ref_league, key, vm * d, pid)
                 zp_l[metric] = ref_league[key].zp(vm * d) if key in ref_league else None
-                s = league_strength(metric, s_att, s_oth)
+                s = league_strength(metric, s_att, s_oth, cfg.get("scale_defensive", False))
                 va = apply_strength(vm, kd, d, s)
                 pct_w[metric] = pct(ref_world, (role, metric), va * d, pid)
                 pct_c[metric] = pct(ref_country, (country.get(comp), role, metric), va * d, pid)
