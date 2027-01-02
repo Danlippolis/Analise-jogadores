@@ -131,7 +131,10 @@ def test_opponent_discount_follows_the_shrinkage(leagues):
     acc["min"] = 450
     mets = [m for m in ms if m in blocks.METRICS and sc.kind[m][1] == "per90" and sc.ref[(key[2], role, m)][1] > 1e-6]
     for m in mets:
-        d, s = sc.kind[m][0], sc.strength[key[1]]
+        d = sc.kind[m][0]
+        s_att, s_oth = sc.strength[key[1]]
+        from moneyball.metrics import league_strength
+        s = league_strength(m, s_att, s_oth)
         up = 0.05 * sc.ref[(key[2], role, m)][1] * d / (s if d == 1 else 1 / s)
         acc["x"][m] = [(ms[m][0] + up) * 450, 450]
     got, full = sc.pooled(key, acc, 1.0) - sc.sigma(key), sc.raw(key, acc) - sc.sigma(key)

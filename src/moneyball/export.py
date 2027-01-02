@@ -49,7 +49,8 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         from . import db
         db.refresh_mart(conn)
     comps = conn.execute("""SELECT DISTINCT pc.competition_id, pc.competition, pc.season, cl.strength, cl.rating, cl.note,
-                                   x.external_id, cl.country, cs.strength_prior, cs.strength_movers, cs.movers, cs.strength_full
+                                   x.external_id, cl.country, cs.strength_prior, cs.strength_movers, cs.movers, cs.strength_full,
+                                   cl.strength_attack, cl.strength_other
                             FROM mart.player_card pc
                             JOIN mart.competition_level cl USING (competition_id)
                             LEFT JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition'
@@ -144,6 +145,18 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
                       minutes_role
                FROM mart.player_level"""):
         lvl_role[(row[0], row[1], row[2])][row[14]] = row
+    unc_season, unc_level = {}, {}
+    for pid, comp, season, role, sh, sw, lh, lw in conn.execute(
+            """SELECT player_id, competition_id, season, role, season_hw, season_hw_world, level_hw, level_hw_world
+               FROM mart.player_uncertainty"""):
+        if role:
+            unc_level.setdefault((pid, comp, season), {})[role] = [
+                None if lh is None else int(round(float(lh))),
+                None if lw is None else int(round(float(lw)))]
+        else:
+            unc_season[(pid, comp, season)] = [
+                None if sh is None else int(round(float(sh))),
+                None if sw is None else int(round(float(sw)))]
     lvl_by = {}
     for key, p in players.items():
         by_role = lvl_role.get(key, {})
@@ -159,6 +172,12 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
             p["score"], p["scoreCountry"], p["scoreAdj"] = lv[3], lv[4], lv[5]
             r3 = lambda v, n=3: None if v is None else round(float(v), n)
             p["lv"] = [r3(lv[6], 2), lv[7], lv[8], r3(lv[9]), r3(lv[10]), r3(lv[11]), r3(lv[12]), r3(lv[13], 2)]
+        ci = unc_season.get(key)
+        if ci:
+            p["ci"] = ci
+        lci = unc_level.get(key)
+        if lci:
+            p["lci"] = lci
     # cobertura das métricas avançadas (PitchAPI): [minutos, jogos] dos jogos com análise
     for pid, comp, season, amin, amatch in conn.execute(
             "SELECT player_id, competition_id, season, adv_minutes, adv_matches FROM mart.player_advanced"):
@@ -281,14 +300,19 @@ def build(conn: psycopg.Connection, refresh: bool = True) -> dict:
         "traits": {k: t[0] for k, t in (TRAITS | WEAK).items()},
         "settings": {"minMinutes": int(settings.get("min_minutes", 450)),
                      "levelScale": float(settings.get("level_scale", 1)),
+                     "levelScaleAttack": float(settings.get("level_scale_attack", settings.get("level_scale", 1))),
+                     "levelScaleOther": float(settings.get("level_scale_other", settings.get("level_scale", 1))),
+                     "goalsXgShare": float(settings.get("goals_xg_share", 0)),
+                     "moversPrior": float(settings.get("movers_prior", 40)),
                      "scoreMinMinutes": show_min,
                      "cupWeight": cup_weight,
                      "roleBlend": settings.get("role_blend") == "1",
                      "scoreMethod": "pct" if settings.get("score_method") == "pct" else "z",
                      "valueMinMinutes": int(settings.get("value_min_minutes") or 900)},
         "competitions": [{"id": c, "name": n, "season": s, "strength": float(st), "rating": num(rt), "note": nt,
-                          "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv, "full": num(sf)}
-                         for c, n, s, st, rt, nt, ext, country, sp, sm, mv, sf in comps],
+                          "ext": ext, "country": country, "prior": num(sp), "measured": num(sm), "movers": mv, "full": num(sf),
+                          "attack": num(sa), "other": num(so)}
+                         for c, n, s, st, rt, nt, ext, country, sp, sm, mv, sf, sa, so in comps],
         "skills": [{"key": k, "label": l, "applies": a, "metrics": list(ms)} for k, l, a, ms in skills],
         "metrics": [{"key": m, "label": l, "dir": d, "kind": k} for m, l, d, k in metrics],
         "weights": weights,

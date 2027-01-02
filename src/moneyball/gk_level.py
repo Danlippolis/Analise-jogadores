@@ -16,6 +16,8 @@ Só entre ligas do mesmo país (hoje, Séries A e B do Brasil). Entre países, a
 goleiros: em 28/12/2026 só um goleiro com minutos nas duas pontas trocou o Brasil pela Europa, e entre as europeias a
 distância dos jogadores de linha não melhorou a previsão de quem trocou (22 trocas; erro 0,74 sem ela, 0,88 com ela).
 
+Liga sem nenhuma troca de jogador de linha usa a distância do nível: γ·ln(força Opta) (level.py).
+
 Limitação: quem troca de liga também troca de time, e no goleiro o time pesa muito nos gols sofridos. O promovido vira
 azarão, o que aumenta a distância medida; a puxada para os jogadores de linha segura parte disso.
 """
@@ -27,6 +29,7 @@ from collections import defaultdict
 import psycopg
 
 from .calibrate import REFERENCE, solve
+from .level import league_prior, league_shift, read_gamma
 
 log = logging.getLogger(__name__)
 MIN_MINUTES = 900
@@ -113,6 +116,11 @@ def fit(conn: psycopg.Connection) -> dict:
     g_stay, g_move = pairs([r for r in rows if is_gk(r)])
     f_beta, g_beta = persistence(f_stay), persistence(g_stay)
     field = gaps(f_move, f_beta, leagues)
+    gamma, opta, seen = read_gamma(conn), league_prior(conn), {lg for p in f_move for lg in p[1:3]}
+    for lg, cid in conn.execute("""SELECT external_id, internal_id FROM core.external_id
+                                   WHERE source = 'api_football' AND entity = 'competition'"""):
+        if lg in field and lg not in seen and lg != REFERENCE:
+            field[lg] = league_shift(gamma, opta.get(cid, 1.0))
     home = [p for p in g_move if country.get(p[1]) == country.get(p[2])]
     used = by_country(home, g_beta, field, country, n0)
     only = by_country(home, g_beta, field, country, 0.0)

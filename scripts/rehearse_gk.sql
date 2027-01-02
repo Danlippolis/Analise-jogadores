@@ -8,6 +8,7 @@ SELECT CASE WHEN n.position_group IN ('gk', 'GK') THEN 'goleiro' ELSE 'linha' EN
        count(*) FILTER (WHERE n.score_country IS DISTINCT FROM o.score_country) AS mudou_pais
 FROM mart.player_card n JOIN ensaio.card o USING (player_id, competition_id, season) GROUP BY 1;
 SELECT CASE WHEN n.role IN ('gk', 'GK') THEN 'goleiro' ELSE 'linha' END AS nivel_de, count(*) AS linhas, count(*) FILTER (WHERE n.score_adj <> o.score_adj) AS mudou_mundo,
+       round(avg(abs(n.score_country - o.score_country)), 2) AS media_pais, max(abs(n.score_country - o.score_country)) AS maior_pais, count(*) FILTER (WHERE abs(n.score_country - o.score_country) >= 1) AS pais_1_ponto,
        round(avg(abs(n.score_adj - o.score_adj)), 2) AS media, max(abs(n.score_adj - o.score_adj)) AS maior, count(*) FILTER (WHERE abs(n.score_adj - o.score_adj) >= 1) AS mudou_1_ponto
 FROM mart.player_level n JOIN ensaio.nivel o USING (player_id, competition_id, season, role) GROUP BY 1;
 SELECT 'antes' AS quando, v->'check' AS checagem, v->>'beta' AS beta FROM ensaio.fit UNION ALL SELECT 'depois', value::jsonb->'check', value::jsonb->>'beta' FROM etl.setting WHERE key = 'level_fit';
@@ -26,6 +27,19 @@ FROM t JOIN core.competition c USING (competition_id) LEFT JOIN n USING (q, play
 SELECT a.q, count(*) FILTER (WHERE a.competition_id = b.competition_id) AS n_ficou, round(corr(a.s, b.s) FILTER (WHERE a.competition_id = b.competition_id)::numeric, 3) AS corr_ficou,
        count(*) FILTER (WHERE a.competition_id <> b.competition_id) AS n_trocou, round(corr(a.s, b.s) FILTER (WHERE a.competition_id <> b.competition_id)::numeric, 3) AS corr_trocou
 FROM t a JOIN t b ON b.q = a.q AND b.player_id = a.player_id AND b.season = a.season + 1 WHERE a.minutes >= 900 AND b.minutes >= 900 GROUP BY 1 ORDER BY 1;
+\echo o mesmo na regua pais (a que o site mostra), so Brasil
+SELECT c.name, count(*) AS n, round(avg(o.score_country), 1) AS nivel_antes, round(avg(l.score_country), 1) AS nivel_depois
+FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.competition c USING (competition_id)
+WHERE role = 'gk' AND l.minutes_role >= 900 AND c.country = 'Brazil' GROUP BY 1 ORDER BY 1;
+\echo variante: o goleiro tambem com o deslocamento gama*ln(Opta) no nivel (desconto duas vezes)
+CREATE TEMP TABLE gk_cru AS
+SELECT l.player_id, l.competition_id, l.season, l.minutes_role AS minutes, l.level + k * (SELECT value::float FROM etl.setting WHERE key = 'league_shift_gamma') * ln(coalesce(cs.strength_prior, 1)::float) AS v, k AS com_gama
+FROM mart.player_level l JOIN core.external_id x ON x.source = 'api_football' AND x.entity = 'competition' AND x.internal_id = l.competition_id
+JOIN mart.competition_strength cs ON cs.source = x.source AND cs.external_id = x.external_id CROSS JOIN (VALUES (0), (1)) g(k) WHERE l.role = 'gk';
+INSERT INTO n SELECT 'variante com gama', player_id, competition_id, season, 100 / (1 + exp(-1.7017 * (v - r.mu) / r.sd)), minutes
+FROM gk_cru JOIN (SELECT season, avg(v) AS mu, stddev_pop(v) AS sd FROM gk_cru WHERE com_gama = 1 AND minutes >= 900 GROUP BY 1) r USING (season) WHERE com_gama = 1;
+INSERT INTO t SELECT 'variante com gama', player_id, competition_id, season, s, minutes FROM t WHERE q = 'depois';
+SELECT c.name, round(avg(n.s)::numeric, 1) AS nivel_mundo_com_gama FROM n JOIN core.competition c USING (competition_id) WHERE q = 'variante com gama' AND n.minutes >= 900 GROUP BY 1 ORDER BY 2 DESC;
 \echo quem subiu da Serie B para a Serie A: nivel antes, score da temporada na A
 WITH x AS (SELECT internal_id AS comp, external_id AS ext FROM core.external_id WHERE entity = 'competition' AND source = 'api_football'),
 p AS (SELECT a.q, a.player_id, a.season, xa.ext, a.s AS antes, b.s AS depois, ln(least(greatest(a.s, 0.5), 99.5) / (100 - least(greatest(a.s, 0.5), 99.5))) / 1.7017 AS xz,
@@ -40,6 +54,9 @@ SELECT p.name, m.team, o.minutes_role AS min, o.score AS liga, o.score_adj AS mu
 FROM ensaio.nivel o JOIN mart.player_level l USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) JOIN mart.player_card m USING (player_id, competition_id, season)
 JOIN core.external_id x ON x.entity = 'competition' AND x.source = 'api_football' AND x.internal_id = competition_id AND x.external_id = '72'
 WHERE role = 'gk' AND season = 2026 AND o.minutes_role >= 900 ORDER BY 5 DESC LIMIT 15;
+\echo goleiros brasileiros no topo da regua pais em 2026 (900+ min)
+SELECT p.name, m.team, m.competition, o.score_country AS antes, l.score_country AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id)
+JOIN mart.player_card m USING (player_id, competition_id, season) JOIN core.competition c USING (competition_id) WHERE role = 'gk' AND season = 2026 AND c.country = 'Brazil' AND l.minutes_role >= 900 ORDER BY 5 DESC LIMIT 15;
 \echo goleiros no topo do mundo em 2026, depois (900+ min)
 SELECT p.name, m.team, m.competition, o.score_adj AS antes, l.score_adj AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id)
 JOIN mart.player_card m USING (player_id, competition_id, season) WHERE role = 'gk' AND season = 2026 AND l.minutes_role >= 900 ORDER BY 5 DESC LIMIT 20;
@@ -51,4 +68,4 @@ SELECT CASE WHEN c.position_group = 'gk' THEN 'goleiro' ELSE 'linha' END AS prec
 FROM mart.player_value n JOIN ensaio.valor o USING (player_id, competition_id, season) JOIN mart.player_card c USING (player_id, competition_id, season) GROUP BY 1;
 \echo jogadores de linha: maiores mudancas no nivel mundo
 SELECT p.name, l.season, l.role, o.score_adj AS antes, l.score_adj AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) WHERE role <> 'gk' ORDER BY abs(l.score_adj - o.score_adj) DESC NULLS LAST LIMIT 8;
-SELECT p.name, l.season, l.role, o.score_adj AS antes, l.score_adj AS depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) WHERE p.name ILIKE '%crystopher%' ORDER BY 2, 3;
+SELECT p.name, l.season, l.role, o.score_adj AS antes, l.score_adj AS depois, o.score_country AS pais_antes, l.score_country AS pais_depois FROM mart.player_level l JOIN ensaio.nivel o USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) WHERE p.name ILIKE '%crystopher%' ORDER BY 2, 3;

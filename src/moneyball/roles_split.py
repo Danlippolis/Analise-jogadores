@@ -29,6 +29,8 @@ from collections import defaultdict
 
 import psycopg
 
+from .metrics import apply_strength, league_strength
+
 log = logging.getLogger(__name__)
 
 FIELD_ROLES = ("cb", "fb", "dm", "b2b", "am", "w", "st")
@@ -109,7 +111,8 @@ def _add(t: dict, row: dict) -> None:
 def _settings(conn) -> dict:
     s = dict(conn.execute("SELECT key, value FROM etl.setting").fetchall())
     return {"chunk_min": float(s.get("role_chunk_min_minutes", 90)), "min_other": float(s.get("role_split_min_other", 180)),
-            "k_min": float(s.get("shrink_minutes", 600)), "k_att": float(s.get("shrink_attempts", 50))}
+            "k_min": float(s.get("shrink_minutes", 600)), "k_att": float(s.get("shrink_attempts", 50)),
+            "scale_defensive": s.get("league_scale_defensive", "0") == "1"}
 
 
 class Ref:
@@ -168,7 +171,8 @@ def compute(conn: psycopg.Connection) -> dict:
     weights: dict[str, dict[str, float]] = defaultdict(dict)
     for prof, metric, w in conn.execute("SELECT profile, metric, weight::float FROM mart.profile_weight"):
         weights[prof][metric] = w
-    strength = dict(conn.execute("SELECT competition_id, strength::float FROM mart.competition_level"))
+    strength = {cid: (float(a), float(o)) for cid, a, o in conn.execute(
+        "SELECT competition_id, coalesce(strength_attack, strength)::float, coalesce(strength_other, strength)::float FROM mart.competition_level")}
     country = dict(conn.execute("SELECT competition_id, country FROM core.competition"))
     skill_w: dict[str, dict[str, float]] = defaultdict(dict)
     for sk, metric, w in conn.execute(
@@ -315,7 +319,7 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
             for c in [*STAT_COLS, *ADV_STAT, "minutes", "matches", "rating_sum", "rating_min"]:
                 total[c] += t[c]
         tot_vals = _match_metrics(total)
-        s = strength.get(comp, 1.0)
+        s_att, s_oth = strength.get(comp, (1.0, 1.0))
         res, cand_chunks, cand_metrics, cand_skills = {}, [], [], []
         for role, t in parts.items():
             vals = _match_metrics(t)
@@ -349,14 +353,8 @@ def _season(conn, season, cfg, kind, weights, skill_w, strength, country, groups
                     continue
                 pct_l[metric] = pct(ref_league, key, vm * d, pid)
                 zp_l[metric] = ref_league[key].zp(vm * d) if key in ref_league else None
-                if kd == "per90":
-                    va = vm * s if d == 1 else vm / s
-                elif kd == "rate":
-                    va = vm * math.sqrt(s) if d == 1 else vm / math.sqrt(s)
-                elif kd == "diff":
-                    va = vm
-                else:
-                    va = 6 + (vm - 6) * s
+                s = league_strength(metric, s_att, s_oth, cfg.get("scale_defensive", False))
+                va = apply_strength(vm, kd, d, s)
                 pct_w[metric] = pct(ref_world, (role, metric), va * d, pid)
                 pct_c[metric] = pct(ref_country, (country.get(comp), role, metric), va * d, pid)
                 zp_w[metric] = ref_world[(role, metric)].zp(va * d) if (role, metric) in ref_world else None

@@ -131,6 +131,11 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     if fit_bench(conn)["changed"]:
         with conn.transaction():
             conn.execute("SELECT mart.refresh()")
+    # gols misturados com npxG: o α sai dos gols/xG crus; se mudar, o valor tratado muda e o mart recalcula
+    from .xgblend import fit_xg_share
+    if fit_xg_share(conn)["changed"]:
+        with conn.transaction():
+            conn.execute("SELECT mart.refresh()")
     # K e nível usam os números brutos (não dependem um do outro nem dos percentis); os percentis dependem dos dois
     shrink_changed = fit_shrink(conn)["changed"]
     level_changed = calibrate(conn)["changed"]
@@ -155,6 +160,12 @@ def refresh_mart(conn: psycopg.Connection) -> float:
     value_for_production(conn)   # depois das checagens: grava a dele em mart.predictive_check
     from .level import compute as player_level
     player_level(conn)           # nível do jogador: junta temporadas; também grava sua checagem
+    from .uncertainty import compute as score_interval
+    score_interval(conn)         # faixa de 80% do score e do nível
+    from .regua import report as world_ruler
+    world_ruler(conn)            # diagnóstico da régua mundo; não altera γ
+    from .buildup import evaluate as build_up
+    build_up(conn)               # construção na PitchAPI: avalia e só liga se o parâmetro mandar
     from .traits import run as player_traits
     player_traits(conn)          # características de jogo (descritivas, fora do score)
     took = time.monotonic() - t

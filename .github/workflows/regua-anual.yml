@@ -1,0 +1,40 @@
+name: regua-anual
+# Diagnóstico da régua mundo. Não busca dados na API, não recalcula pesos e não altera γ.
+
+on:
+  schedule:
+    - cron: "17 11 8 1 *"     # 8 de janeiro, 08:17 em Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  regua:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: pg, POSTGRES_DB: moneyball }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:pg@localhost:5432/moneyball
+      DB_BACKUP_KEY: ${{ secrets.DB_BACKUP_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e .
+      - name: Restaurar banco
+        run: scripts/dbbackup.sh restore
+      - name: Relatório da régua mundo
+        run: python -m moneyball regua | tee regua-mundo.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: regua-mundo
+          path: regua-mundo.json

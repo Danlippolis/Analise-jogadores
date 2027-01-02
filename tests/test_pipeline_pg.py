@@ -325,6 +325,20 @@ def test_adjusted_score_and_history(conn, tmp_path):
     assert [h[0] for h in data["hist"][str(two[0])]] == [2025, SEASON]
     assert all(p["mins"] > 0 for p in data["players"])
     assert any(p.get("scoreAdj") is not None for p in data["players"])
+    # mesmos números: o nível mundo da Série B fica abaixo do da Série A
+    levels = conn.execute("""
+        SELECT a.score_adj, b.score_adj
+        FROM mart.player_level a
+        JOIN core.external_id xa ON xa.entity = 'player' AND xa.internal_id = a.player_id
+        JOIN core.external_id xb ON xb.entity = 'player' AND xb.external_id = (xa.external_id::int + 1000)::text
+        JOIN mart.player_level b ON b.player_id = xb.internal_id AND b.season = a.season AND b.role = a.role
+        WHERE a.season = %s AND a.competition_id <> b.competition_id
+          AND a.score_adj IS NOT NULL AND b.score_adj IS NOT NULL
+          AND xa.external_id::int < 51000""", (SEASON,)).fetchall()
+    assert levels
+    assert all(float(a) > float(b) for a, b in levels)
+    gamma = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'league_shift_gamma'").fetchone()[0])
+    assert gamma >= 0
 
 
 def test_current_season_per_league():
@@ -387,7 +401,7 @@ def test_pack_roundtrip_and_size(conn):
     full = export.build(conn)
     packed = export.pack(full)
     back = export.unpack(json.loads(json.dumps(packed)))
-    assert len(json.dumps(packed)) < 0.72 * len(json.dumps(full))   # nível e temporada (lv, ss) não encolhem
+    assert len(json.dumps(packed)) < 0.74 * len(json.dumps(full))   # nível, temporada e faixa (lv, ss, ci) não encolhem
     for a, b in zip(full["players"], back["players"]):
         assert set(a["m"]) == set(b["m"]) and set(a["sk"]) == set(b["sk"])
         for k, v in a["m"].items():
@@ -523,15 +537,22 @@ def test_level_scale_measured_with_movers(conn, monkeypatch):
     from moneyball import calibrate as cal
     monkeypatch.setattr(cal, "MIN_SCALE_MOVERS", 5)
     _movers_setup(conn)
-    lam = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale'").fetchone()[0])
-    assert 0.8 <= lam <= 1.0
-    used, full = conn.execute("SELECT strength::float, strength_full::float FROM mart.competition_strength WHERE external_id = '72'").fetchone()
-    assert abs(used - full ** lam) < 0.002
+    lam_a = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale_attack'").fetchone()[0])
+    lam_o = float(conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale_other'").fetchone()[0])
+    assert 0.0 <= lam_a <= 1.0 and 0.0 <= lam_o <= 1.0
+    used_a, used_o, full, prior = conn.execute("""SELECT strength_attack::float, strength_other::float, strength_full::float,
+                                                        strength_prior::float
+                                                 FROM mart.competition_strength WHERE external_id = '72'""").fetchone()
+    band = 0.05
+    assert prior / (1 + band) - 1e-6 <= used_a <= prior * (1 + band) + 1e-6
+    assert prior / (1 + band) - 1e-6 <= used_o <= prior * (1 + band) + 1e-6
+    assert full > 0
     monkeypatch.setattr(cal, "LAMBDAS", (0.0, 0.5))
     with conn.transaction():
         conn.execute("UPDATE etl.setting SET value = '0.3' WHERE key = 'level_scale_fixed'")
     cal.calibrate(conn)
-    assert conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale'").fetchone()[0] == "0.3"
+    assert conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale_attack'").fetchone()[0] == "0.3"
+    assert conn.execute("SELECT value FROM etl.setting WHERE key = 'level_scale_other'").fetchone()[0] == "0.3"
 
 
 def _movers_setup(conn):
@@ -570,7 +591,8 @@ def test_league_level_measured_with_movers(conn):
                           FROM mart.competition_strength WHERE external_id = '72'""").fetchone()
     used, measured, prior, movers = row
     assert movers >= 20 and 0.77 < measured < 0.83
-    assert min(measured, prior) <= used <= max(measured, prior)
+    # a força usada fica na faixa de 5% em torno do prior Opta, não necessariamente entre medido e prior
+    assert prior / 1.05 - 1e-6 <= used <= prior * 1.05 + 1e-6
     assert count(conn, "SELECT strength FROM mart.competition_strength WHERE external_id = '71'") == 1
     assert calibrate(conn)["changed"] is False                                          # estável ao repetir
 
