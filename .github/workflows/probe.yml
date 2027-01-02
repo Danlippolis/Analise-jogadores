@@ -190,6 +190,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       # duas cópias do banco, uma recalculada com o código da main e outra com o do branch: a diferença é só da mudança
       - run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ANALYZE"     # o banco restaurado vem sem estatísticas
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE antes TEMPLATE moneyball"
           git fetch -q --depth 1 origin main && git worktree add -q /tmp/main FETCH_HEAD
           # a correção do calibrate vale para os dois lados, para a diferença ser só dos goleiros
