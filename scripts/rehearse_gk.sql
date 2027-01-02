@@ -49,6 +49,26 @@ p AS (SELECT a.q, a.player_id, a.season, xa.ext, a.s AS antes, b.s AS depois, ln
 f AS (SELECT q, regr_slope(yz, xz) AS b, regr_intercept(yz, xz) AS a FROM p WHERE ext = '71' GROUP BY 1)
 SELECT q, count(*) AS n, round(avg(antes)::numeric, 1) AS nivel_na_b, round(avg(depois)::numeric, 1) AS temporada_na_a, round(avg(yz - f.a - f.b * xz)::numeric, 2) AS desvio, round((stddev_samp(yz - f.a - f.b * xz) / sqrt(count(*)))::numeric, 2) AS erro
 FROM p JOIN f USING (q) WHERE ext = '72' GROUP BY 1 ORDER BY 1;
+\echo teste neutro: nivel em t contra o score DENTRO DA LIGA em t+1 (igual nas duas versoes). desvio = quem chegou de outra divisao menos quem ja estava, com o mesmo nivel; 0 = regua certa
+CREATE TEMP TABLE neutro AS
+WITH x AS (SELECT internal_id AS comp, external_id AS ext FROM core.external_id WHERE entity = 'competition' AND source = 'api_football'),
+r AS (SELECT v.*, ln(least(greatest(s, 0.5), 99.5) / (100 - least(greatest(s, 0.5), 99.5))) / 1.7017 AS xz FROM (
+        SELECT 'pais antes' AS q, player_id, competition_id, season, score_country::float AS s, minutes_role AS m FROM ensaio.nivel WHERE role = 'gk'
+        UNION ALL SELECT 'pais depois', player_id, competition_id, season, score_country::float, minutes_role FROM mart.player_level WHERE role = 'gk'
+        UNION ALL SELECT 'mundo antes', player_id, competition_id, season, score_adj::float, minutes_role FROM ensaio.nivel WHERE role = 'gk'
+        UNION ALL SELECT 'mundo depois', player_id, competition_id, season, score_adj::float, minutes_role FROM mart.player_level WHERE role = 'gk'
+        UNION ALL SELECT 'mundo variante', player_id, competition_id, season, s, minutes FROM n WHERE q = 'variante com gama') v)
+SELECT r.q, xa.ext AS de, xb.ext AS para, r.xz, ln(least(greatest(c.score::float, 0.5), 99.5) / (100 - least(greatest(c.score::float, 0.5), 99.5))) / 1.7017 AS yz
+FROM r JOIN x xa ON xa.comp = r.competition_id JOIN ensaio.card c ON c.player_id = r.player_id AND c.season = r.season + 1 AND c.minutes >= 900 AND c.position_group = 'gk'
+JOIN x xb ON xb.comp = c.competition_id WHERE r.m >= 900 AND r.s IS NOT NULL AND c.score IS NOT NULL AND xa.ext IN ('71', '72') AND xb.ext IN ('71', '72');
+WITH f AS (SELECT q, para, regr_slope(yz, xz) AS b, regr_intercept(yz, xz) AS a, count(*) AS n FROM neutro WHERE de = para GROUP BY 1, 2)
+SELECT q, CASE para WHEN '71' THEN 'subiu para a A' ELSE 'caiu para a B' END AS quem, max(f.n) AS ja_estavam, count(*) AS n, round(avg(yz - a - b * xz)::numeric, 2) AS desvio, round((stddev_samp(yz - a - b * xz) / sqrt(count(*)))::numeric, 2) AS erro
+FROM neutro JOIN f USING (q, para) WHERE de <> para GROUP BY 1, 2 ORDER BY 2, 1;
+SELECT q, CASE para WHEN '71' THEN 'na Serie A em t+1' ELSE 'na Serie B em t+1' END AS destino, count(*) AS n, round(corr(xz, yz)::numeric, 3) AS corr FROM neutro GROUP BY 1, 2 ORDER BY 2, 1;
+\echo jogador de linha: o nivel pais preve o score na liga do ano seguinte (quem ficou)?
+SELECT q, count(*) AS n, round(corr(s, y)::numeric, 4) AS corr FROM (
+  SELECT 'antes' AS q, o.score_country::float AS s, c.score::float AS y FROM ensaio.nivel o JOIN ensaio.card c ON c.player_id = o.player_id AND c.season = o.season + 1 AND c.competition_id = o.competition_id AND c.position_group = o.role WHERE o.role <> 'gk' AND o.minutes_role >= 900 AND c.minutes >= 900
+  UNION ALL SELECT 'depois', o.score_country::float, c.score::float FROM mart.player_level o JOIN ensaio.card c ON c.player_id = o.player_id AND c.season = o.season + 1 AND c.competition_id = o.competition_id AND c.position_group = o.role WHERE o.role <> 'gk' AND o.minutes_role >= 900 AND c.minutes >= 900) z GROUP BY 1 ORDER BY 1;
 \echo goleiros da Serie B em 2026 com 900+ min: nivel mundo e pais
 SELECT p.name, m.team, o.minutes_role AS min, o.score AS liga, o.score_adj AS mundo_antes, l.score_adj AS mundo_depois, o.score_country AS pais_antes, l.score_country AS pais_depois
 FROM ensaio.nivel o JOIN mart.player_level l USING (player_id, competition_id, season, role) JOIN core.player p USING (player_id) JOIN mart.player_card m USING (player_id, competition_id, season)

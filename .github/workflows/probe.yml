@@ -192,6 +192,9 @@ jobs:
       - run: |
           psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE antes TEMPLATE moneyball"
           git fetch -q --depth 1 origin main && git worktree add -q /tmp/main FETCH_HEAD
+          # a correção do calibrate vale para os dois lados, para a diferença ser só dos goleiros
+          cp src/moneyball/calibrate.py /tmp/main/src/moneyball/calibrate.py
+          psql "$ANTES" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.publicado AS SELECT player_id, competition_id, season, position_group, score_adj_base::float AS mundo, score_country_base::float AS pais FROM mart.player_card"
           (cd /tmp/main && export PYTHONPATH=/tmp/main/src DATABASE_URL="$ANTES" && python -c "import moneyball; assert moneyball.__file__.startswith('/tmp/main')" && python -m moneyball refresh) > /tmp/antes.log 2>&1 & A=$!
           python -m moneyball refresh; B=$?
           wait $A; A=$?; cat /tmp/antes.log; [ $A = 0 ] && [ $B = 0 ]
