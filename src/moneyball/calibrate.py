@@ -491,6 +491,8 @@ def calibrate(conn: psycopg.Connection) -> dict:
         written, ch = _write_strengths(conn, prior, movers, full, lam_a, lam_o, band)
         changed |= ch
         out.update(written)
+    if n0_fit["grid"]:
+        _refresh_scores(conn)     # a grade deixou os scores com a força do último n0 testado, não com a do escolhido
     log.info("nível das ligas: %s", out)
     return {"leagues": out, "changed": changed, "equations": len(eqs),
             "scale": round((lam_a + lam_o) / 2, 3), "scale_attack": lam_a, "scale_other": lam_o, "n0": n0,
